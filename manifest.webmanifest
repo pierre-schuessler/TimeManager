@@ -1,0 +1,24 @@
+{
+  "name": "Time Manager",
+  "short_name": "Time Manager",
+  "description": "Balance the work you want to do against the time you have available.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#d1d1d1",
+  "theme_color": "#d1d1d1",
+  "icons": [
+    {
+      "src": "./icons/time-manager-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/time-manager-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

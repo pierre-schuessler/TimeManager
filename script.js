@@ -3,6 +3,13 @@ import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.16.0/firebas
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js";
 import { getDatabase, ref, set, get, child, onValue, update as firebaseUpdate, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-database.js";
 
+if ("serviceWorker" in navigator) {
+  const serviceWorkerUrl = new URL("./service-worker.js", import.meta.url);
+  const appScope = new URL("./", import.meta.url);
+  navigator.serviceWorker.register(serviceWorkerUrl, { scope: appScope.pathname })
+    .catch((error) => console.error("Service worker registration failed:", error));
+}
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
     "&": "&amp;",

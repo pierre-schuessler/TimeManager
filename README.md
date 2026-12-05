@@ -50,6 +50,10 @@ This project is a static front-end app. There is no package installation or buil
 
 Using a local server is recommended because the app loads JavaScript modules and browser assets from the project directory.
 
+## Installing the app
+
+Time Manager includes a web app manifest, install icons, and a service worker for its cached app shell and offline page. Installability requires a secure context: use HTTPS in deployment (or `localhost` during development). The manifest and service-worker URLs are relative to the app, so the app can also be hosted under a subdirectory.
+
 ## Data storage
 
 The app supports two storage modes:
@@ -65,4 +69,6 @@ The UI also includes a migration action to copy local data to the active Firebas
 - `style.css` — application styling.
 - `script.js` — app state, rendering logic, task/time-scale behavior, agenda interactions, timer logic, and Firebase integration.
 - `timerWorker.js` — background timer worker used to keep elapsed work tracking accurate.
+- `manifest.webmanifest`, `service-worker.js`, and `offline.html` — PWA metadata, cached app shell, and offline fallback.
+- `icons/` — app logo and PNG install icons.
 - `ding.mp3` and `ring.mp3` — sound effects used for milestone and reminder notifications.
