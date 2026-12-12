@@ -1145,6 +1145,57 @@ table > * {
     }
 }
 
+@media (max-width: 600px) {
+    main > div,
+    .time-scale {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .task-title-row > .task-progress-list {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        flex: 0 1 100%;
+        grid-template-columns: repeat(auto-fit, minmax(2.55rem, 1fr));
+        order: 3;
+    }
+
+    .task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded)) {
+        grid-template-columns: minmax(0, 1fr);
+        order: 2;
+    }
+
+    .time-scale-progress-section {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        grid-template-columns: repeat(auto-fit, minmax(3.4rem, 1fr));
+    }
+
+    .time-scale-progress-section:is(.hover-expanded, :has(> .expanded)) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .task-progress-summary,
+    .time-scale-progress-summary {
+        gap: 0.1rem;
+        padding: 0 0.25rem;
+    }
+
+    .task-progress-summary > span,
+    .time-scale-progress-summary > span {
+        box-sizing: border-box;
+        min-width: 0;
+        max-width: 48%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
 /* Compact layout overrides */
 :root {
     --spacing-xs: 0.15rem;
@@ -1386,7 +1437,7 @@ textarea {
     height: 1.1rem; line-height: 1.1rem; font-size: 0.78rem; text-align: left;
 }
 .time-scale-progress-section:not(:is(.hover-expanded, :has(> .expanded))) .time-scale-progress-meta {
-    width: max-content; max-width: 3rem; justify-self: center; overflow: visible; text-overflow: clip;
+    width: max-content; max-width: 3rem; justify-self: center; overflow: hidden; text-overflow: ellipsis;
 }
 .task-progress-summary, .time-scale-progress-summary {
     position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
@@ -1396,8 +1447,8 @@ textarea {
     clip-path: inset(0 calc((1 - var(--reveal)) * 100%) 0 0);
 }
 .task-progress-summary > span, .time-scale-progress-summary > span {
-    padding: 0.1rem 0.3rem; border-radius: 999px; background: rgba(255, 255, 255, 0.96);
-    color: #111; text-shadow: none;
+    padding: 0.1rem 0.3rem; border: 1px solid rgba(15, 23, 42, 0.14); border-radius: 999px;
+    background: rgba(255, 255, 255, 0.76); color: #111; text-shadow: none;
 }
 
 .time-scale-period { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
