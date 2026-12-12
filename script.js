@@ -1,3 +1,5 @@
+import { expandedProgressGroups, hoverOnlyProgressGroups, taskProgressGroupKey, timeScaleProgressGroupKey,
+  updateProgressIndicator, attachProgressHover, setAllProgressItemsExpanded } from "./progress-morph.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-app.js";
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-analytics.js"; 
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js";
@@ -1727,6 +1729,7 @@ function attachSubtaskDeadlineTooltips() {
   });
 }
 
+
 function RenderTasks() {
   const container = document.getElementById("root-tasks");
   let firstRender = container.innerHTML == '';
@@ -1740,13 +1743,65 @@ function RenderTasks() {
       <div class="task" style="text-align: center; cursor: pointer;" onclick="createNewTask()">+ New Task</div>
       ${sortedTasks.map((task)=>{
         const sTaskId = escapeStr(task.id);
-        
+        const progressKey = taskProgressGroupKey(task.id);
+        const groupExpanded = expandedProgressGroups.has(progressKey);
+        const hoverOnly = hoverOnlyProgressGroups.has(progressKey);
+        const itemExpanded = groupExpanded && !hoverOnly;
+        const taskProgressList = `
+          <div class="task-progress-list${hoverOnly ? " hover-expanded" : ""}">
+            ${Object.values(state.timeScales).map((scale)=>{
+              if (!task.times[scale.id] || getProgressGoal(task, scale.id) <= 0) return "";
+              const progress = !firstRender
+                ? task.isHabit
+                  ? getHabitProgress(task, scale.id)
+                  : (task.times[scale.id].elapsed / task.times[scale.id].goal) * 100
+                : 0;
+              const circleProgress = Math.max(0, Math.min(100, progress));
+
+              const elapsed = new Date(task.times[scale.id].elapsed * 1000).toISOString().substring(11, 19);
+              const goal = new Date(task.times[scale.id].goal * 1000).toISOString().substring(11, 19);
+              const remaining = new Date(Math.max(0, task.times[scale.id].goal - task.times[scale.id].elapsed) * 1000).toISOString().substring(11, 19);
+              let labelMiddle = `${progress.toFixed(1)}%`;
+              let labelRight = `${remaining} left`;
+              let expandedDetail = `${elapsed} / ${goal}`;
+              if (task.isHabit) {
+                labelMiddle = `${task.times[scale.id].sessions} / ${task.times[scale.id].targetSessions}`;
+                const sessionsLeft = Math.max(0, task.times[scale.id].targetSessions - task.times[scale.id].sessions);
+                labelRight = `${sessionsLeft} session${sessionsLeft === 1 ? "" : "s"} left`;
+                expandedDetail = `${task.times[scale.id].sessions} / ${task.times[scale.id].targetSessions} sessions · ${elapsed} tracked`;
+              }
+
+              return `
+                <button type="button" class="task-progress-row${itemExpanded ? " expanded" : ""}" data-scale-id="${scale.id}" data-task-id="${sTaskId}" aria-expanded="${groupExpanded}" onclick="event.stopPropagation(); window.toggleProgressGroup(this, '.task-progress-row', '.task-progress-details');">
+                  <span class="task-progress-expanded-content">
+                    <span class="task-progress-title">${scale.name}</span>
+                    <span class="progress-bar task-progress-bar" data-progress="${circleProgress / 100}">
+                      <span class="progress-bar-fill" style="width: ${Math.min(progress, 100)}%;"></span>
+                      <svg class="progress-morph-shape" aria-hidden="true" focusable="false" preserveAspectRatio="none">
+                        <path class="progress-morph-track" fill-rule="evenodd"></path>
+                        <path class="progress-morph-fill" fill-rule="evenodd"></path>
+                      </svg>
+                      <span class="progress-indicator-value" aria-hidden="${groupExpanded}">${Math.round(circleProgress)}%</span>
+                      <span class="task-progress-summary">
+                        <span class="task-progress-percent">${labelMiddle}</span>
+                        <span class="task-progress-remaining">${labelRight}</span>
+                      </span>
+                    </span>
+                    <span class="task-progress-details" aria-hidden="${!groupExpanded}">${expandedDetail}</span>
+                  </span>
+                </button>
+              `
+            }).join("")}
+          </div>
+        `;
+
         return `
           <div class="task ${task.running ? "active" : ""}" style="cursor: pointer;" onclick="if (event.target.classList.contains('edit-icon') || event.target.closest('.subtask-area') || event.target.classList.contains('btn-snap')) { return; } toggleTask('${sTaskId}', this)">
             <div class="task-main-content">
               <div class="task-title-row">
                 <h3 class="task-title">${task.name}</h3>
-                <div style="display: flex; gap: 10px;">
+                ${taskProgressList}
+                <div class="task-title-actions" style="display: flex; gap: 10px;">
                   ${task.isHabit ? `<button class="btn btn-primary btn-sm btn-snap" onclick="snapSession('${sTaskId}'); event.stopPropagation();">+1</button>` : ''}
                   <div class="task-actions edit-icon" onclick="editTask('${sTaskId}')">⚙</div>
                 </div>
@@ -1837,44 +1892,13 @@ function RenderTasks() {
                     </div>`
                 }).join("")}
               </div>
-              <div class="task-progress-list">
-                ${Object.values(state.timeScales).map((scale)=>{
-                  if (!task.times[scale.id] || getProgressGoal(task, scale.id) <= 0) return "";
-                  const progress = !firstRender
-                    ? task.isHabit
-                      ? getHabitProgress(task, scale.id)
-                      : (task.times[scale.id].elapsed / task.times[scale.id].goal) * 100
-                    : 0;
-                  
-                  let labelMiddle = `${progress.toFixed(1)}%`;
-                  let labelRight = `${new Date(task.times[scale.id].elapsed * 1000).toISOString().substring(11, 19)} / ${new Date(task.times[scale.id].goal * 1000).toISOString().substring(11, 19)}`;
-                  if (task.isHabit) {
-                    labelMiddle = `${task.times[scale.id].sessions} / ${task.times[scale.id].targetSessions}`;
-                    labelRight = `${new Date(task.times[scale.id].elapsed * 1000).toISOString().substring(11, 19)}`;
-                  } else {
-                    labelRight += ` (${new Date(Math.max(0, task.times[scale.id].goal - task.times[scale.id].elapsed) * 1000).toISOString().substring(11, 19)} left)`;
-                  }
-
-                  return `
-                    <div class="task-progress-row" data-scale-id="${scale.id}" data-task-id="${sTaskId}">
-                      <div class="task-progress-meta">
-                        <span>${scale.name}</span>
-                        <span>${labelMiddle}</span>
-                        <span>${labelRight}</span>
-                      </div>
-                      <div class="progress-bar task-progress-bar">
-                        <div class="progress-bar-fill" style="width: ${Math.min(progress, 100)}%;"></div>
-                      </div>
-                    </div>
-                  `
-                }).join("")}
-              </div>
             </div>
           </div>
         `
       }).join("")}
     </div>
   `
+  attachProgressHover(container, ".task-progress-list", ".task-title-row");
   if (firstRender){ 
     requestAnimationFrame(() => { 
         requestAnimationFrame(() => { 
@@ -1911,18 +1935,28 @@ function UpdateTasksRender() {
       else{
         progress= task.times[scale.id].goal > 0 ? (task.times[scale.id].elapsed / task.times[scale.id].goal) * 100 : 0;
       }
-      let metaSpans = row.querySelectorAll(".task-progress-meta span");
-      if (metaSpans.length >= 3) {
-        if (task.isHabit) {
-          metaSpans[1].textContent = `${task.times[scale.id].sessions} / ${task.times[scale.id].targetSessions}`;
-          metaSpans[2].textContent = `${new Date(task.times[scale.id].elapsed * 1000).toISOString().substring(11, 19)}`;
-        } else {
-          metaSpans[1].textContent = `${progress.toFixed(1)}%`;
-          metaSpans[2].textContent = `${new Date(task.times[scale.id].elapsed * 1000).toISOString().substring(11, 19)} / ${new Date(task.times[scale.id].goal * 1000).toISOString().substring(11, 19)} (${new Date(Math.max(0, task.times[scale.id].goal - task.times[scale.id].elapsed) * 1000).toISOString().substring(11, 19)} left)`;
-        }
+      const elapsed = new Date(task.times[scale.id].elapsed * 1000).toISOString().substring(11, 19);
+      const goal = new Date(task.times[scale.id].goal * 1000).toISOString().substring(11, 19);
+      const remaining = new Date(Math.max(0, task.times[scale.id].goal - task.times[scale.id].elapsed) * 1000).toISOString().substring(11, 19);
+      const percentLabel = row.querySelector(".task-progress-percent");
+      const remainingLabel = row.querySelector(".task-progress-remaining");
+      const detailLabel = row.querySelector(".task-progress-details");
+      const progressIndicator = row.querySelector(".task-progress-bar");
+      if (task.isHabit) {
+        const sessionsLeft = Math.max(0, task.times[scale.id].targetSessions - task.times[scale.id].sessions);
+        if (percentLabel) percentLabel.textContent = `${task.times[scale.id].sessions} / ${task.times[scale.id].targetSessions}`;
+        if (remainingLabel) remainingLabel.textContent = `${sessionsLeft} session${sessionsLeft === 1 ? "" : "s"} left`;
+        if (detailLabel) detailLabel.textContent = `${task.times[scale.id].sessions} / ${task.times[scale.id].targetSessions} sessions · ${elapsed} tracked`;
+      } else {
+        if (percentLabel) percentLabel.textContent = `${progress.toFixed(1)}%`;
+        if (remainingLabel) remainingLabel.textContent = `${remaining} left`;
+        if (detailLabel) detailLabel.textContent = `${elapsed} / ${goal}`;
       }
       let progressBarFill = row.querySelector(".progress-bar-fill");
       if (progressBarFill) progressBarFill.style.width = `${Math.min(100, progress)}%`;
+      if (progressIndicator && progressBarFill) {
+        updateProgressIndicator(progressIndicator, progress, getComputedStyle(progressBarFill).backgroundColor);
+      }
     });
   });
 }
@@ -2053,7 +2087,39 @@ window.shiftAgenda = shiftAgenda;
 function RenderTimeScales(agendaData = state.agenda) {
   if (checkTimeScaleDone()) return;
   const container = document.getElementById("root-time-scales");
-  const detailsDisplay = isTimeScaleDetailsVisible ? "block" : "none";
+  const progressBlockDefinitions = [
+    { label: "Tasks" },
+    { label: "Pace", detail: true, fillClass: "center-origin-fill positive" },
+    { label: "Needed pace to complete", detail: true },
+    { label: "Free time used" },
+    { label: "Time" }
+  ];
+  const renderProgressBlocks = (scaleId) => {
+    const progressKey = timeScaleProgressGroupKey(scaleId);
+    const groupExpanded = expandedProgressGroups.has(progressKey);
+    const hoverOnly = hoverOnlyProgressGroups.has(progressKey);
+    const itemExpanded = groupExpanded && !hoverOnly;
+    return progressBlockDefinitions.map(({ label, detail = false, fillClass = "" }) => `
+    <button type="button" class="time-scale-progress-block${detail ? " detail" : ""}${itemExpanded ? " expanded" : ""}" data-progress-label="${label}" ${detail && !isTimeScaleDetailsVisible ? 'style="display: none;"' : ""} aria-expanded="${groupExpanded}" onclick="event.stopPropagation(); window.toggleProgressGroup(this, '.time-scale-progress-block', '.time-scale-progress-expanded');">
+      <span class="time-scale-progress-expanded-content">
+        <span class="time-scale-progress-meta">${label}</span>
+        <span class="progress-bar time-scale-progress-bar" data-progress="0">
+          <span class="progress-bar-fill ${fillClass}" style="width: 0%;"></span>
+          <svg class="progress-morph-shape" aria-hidden="true" focusable="false" preserveAspectRatio="none">
+            <path class="progress-morph-track" fill-rule="evenodd"></path>
+            <path class="progress-morph-fill" fill-rule="evenodd"></path>
+          </svg>
+          <span class="progress-indicator-value" aria-hidden="${groupExpanded}">0%</span>
+          <span class="time-scale-progress-summary">
+            <span class="time-scale-progress-value"></span>
+            <span class="time-scale-progress-remaining"></span>
+          </span>
+        </span>
+        <span class="time-scale-progress-expanded" aria-hidden="${!groupExpanded}"></span>
+      </span>
+    </button>
+    `).join("");
+  };
   container.innerHTML = `
     <h3>Time Scales</h3>
     <div id="time-scale-list-container">
@@ -2070,10 +2136,29 @@ function RenderTimeScales(agendaData = state.agenda) {
         if (isCompleted) {
           streakClass += " completed";
         }
+        const startDate = new Date(scale.start);
+        const endDate = addCalendarDays(startDate, scale.duration - 1);
+        const startDateLabel = startDate.toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          ...(startDate.getFullYear() !== endDate.getFullYear() ? { year: "numeric" } : {})
+        });
+        const endDateLabel = endDate.toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric"
+        });
+        const periodLabel = scale.duration === 1
+          ? startDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+          : `${startDateLabel} – ${endDateLabel}`;
         return `
           <div class="time-scale" data-scale-id="${scale.id}">
             <div class="time-scale-header" style="display: flex; align-items: center; gap: 8px;">
               <h3 style="margin: 0;">${scale.name}</h3>
+              <div class="time-scale-period">
+                <span class="time-scale-duration-badge">${scale.duration} day${scale.duration !== 1 ? "s" : ""}</span>
+                <span class="time-scale-period-range">${periodLabel}</span>
+              </div>
               <div class="streak-badge ${streakClass}" style="margin-right: auto; transform: scale(0.75); transform-origin: left center;">
                 <svg class="flame-icon" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
                   <path d="M12 24C17.5228 24 22 19.5228 22 14C22 8 15 2 13 0C13 0 13.5 3 12 5C10.5 7 2 9 2 15C2 19.9706 6.47715 24 12 24Z"/>
@@ -2083,46 +2168,22 @@ function RenderTimeScales(agendaData = state.agenda) {
               <div onclick="openTimeScaleStatistics('${scale.id}')" class="stats-icon" style="cursor: pointer;">📊</div>
               <div onclick="editTimeScale('${scale.id}')" class="edit-icon" style="cursor: pointer;">⚙</div>
             </div>
-            <div style="display:flex; gap: 10px; margin-top: 5px; flex-wrap: wrap; justify-content: space-between; align-items: center;">
-            <div>Duration: ${scale.duration} day${scale.duration !== 1 ? "s" : ""}</div>
-            <div>
-              ${scale.duration != 1 ? `<div>Start: ${new Date(scale.start).toLocaleDateString('en-GB')}</div><div>End: ${addCalendarDays(new Date(scale.start), scale.duration - 1).toLocaleDateString('en-GB')}</div>` : `<div>Date: ${new Date(scale.start).toLocaleDateString('en-GB')}</div>`}
-            </div>
-            </div>
-            <div class="time-scale-progress-section">
-              <div class="time-scale-progress-block">
-                <div class="time-scale-progress-meta"><span>Tasks</span><span></span><span></span></div>
-                <div class="progress-bar"><div class="progress-bar-fill" style="width: 0%;"></div></div>
-              </div>
-              <div class="time-scale-progress-block detail" style="display: ${detailsDisplay};">
-                <div class="time-scale-progress-meta"><span>Pace</span><span></span><span></span></div>
-                <div class="progress-bar"><div class="progress-bar-fill center-origin-fill positive" style="width: 0%;"></div></div>
-              </div>
-              <div class="time-scale-progress-block detail" style="display: ${detailsDisplay};">
-                <div class="time-scale-progress-meta"><span>Needed pace to complete</span><span></span><span></span></div>
-                <div class="progress-bar"><div class="progress-bar-fill" style="width: 0%;"></div></div>
-              </div>
-              <div class="time-scale-progress-block">
-                <div class="time-scale-progress-meta"><span>Free time used</span><span></span><span></span></div>
-                <div class="progress-bar"><div class="progress-bar-fill" style="width: 0%;"></div></div>
-              </div>
-              <div class="time-scale-progress-block">
-                <div class="time-scale-progress-meta"><span>Time</span><span></span><span></span></div>
-                <div class="progress-bar"><div class="progress-bar-fill" style="width: 0%;"></div></div>
-              </div>
+            <div class="time-scale-progress-section${hoverOnlyProgressGroups.has(timeScaleProgressGroupKey(scale.id)) ? " hover-expanded" : ""}">
+              ${renderProgressBlocks(scale.id)}
             </div>
           </div>
         `
       }).join("")}
     </div>
   `
+  attachProgressHover(container, ".time-scale-progress-section", ".time-scale-progress-section");
   requestAnimationFrame(() => { requestAnimationFrame(() => { UpdateTimeScalesRender(agendaData); }); });
 }
 
 function toggleDetails(){
-  isTimeScaleDetailsVisible = !isTimeScaleDetailsVisible;
-  document.querySelectorAll(".detail").forEach(list => {
-    list.style.display = isTimeScaleDetailsVisible ? "block" : "none";
+  const expanded = !isTimeScaleDetailsVisible;
+  setAllProgressItemsExpanded(expanded, () => {
+    isTimeScaleDetailsVisible = expanded;
   });
   
   const button = document.getElementById("toggle-details-button");
@@ -2326,31 +2387,6 @@ function simulateWorkAllocation(agendaData = state.agenda, horizonMs = null, onl
   return { markers, requiredWorkTodayMs, requiredSlotMs, overflowJobs };
 }
 
-function debugAgendaFree(scaleName) {
-  const scale = Object.values(state.timeScales).find(s => s.name === scaleName);
-  const now = Date.now();
-  const end = getCalendarDurationEnd(scale.start, scale.duration);
-  const slot = 15 * 60 * 1000;
-  let workable = 0, orange = 0, white = 0;
-
-  document.querySelectorAll('.agenda-cell').forEach(cell => {
-    const iso = cell.dataset.iso;
-    const s = new Date(iso).getTime();
-    const from = Math.max(s, now), to = Math.min(s + slot, end);
-    if (to <= from) return;                       // past, or after the scale ends
-    if (state.agenda[iso]?.busy) return;          // red
-    const avail = to - from;
-    const req = Math.min(window.currentRequiredSlots?.get(iso) || 0, avail);
-    workable += avail; orange += req; white += avail - req;
-  });
-
-  console.log(scaleName, {
-    workable: formatDuration(workable),
-    orange: formatDuration(orange),
-    white: formatDuration(white)
-  });
-}
-
 function getScaleFreeTimeMs(scale, agendaData = state.agenda) {
   const now = Date.now();
   const end = getCalendarDurationEnd(scale.start, scale.duration);
@@ -2368,13 +2404,7 @@ function getScaleFreeTimeMs(scale, agendaData = state.agenda) {
   required += Object.values(overflowByTask).reduce((a, b) => a + b, 0);
 
   const workable = getWorkableTimeBetween(now, end, agendaData);
-  console.log(scale.name, {
-    workable: formatDuration(workable),
-    required: formatDuration(required),
-    free: formatDuration(workable - required)
-  });
-  debugAgendaFree("Weekly")
-  return getWorkableTimeBetween(now, end, agendaData) - required;
+  return workable - required;
 }
 
 function getRequiredWorkByDeadlineMs(targetEndMs, agendaData = state.agenda) {
@@ -2457,16 +2487,25 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
 
     let blocks = timeScaleContainer.querySelectorAll(".time-scale-progress-block");
     blocks.forEach((block) => {
-      let meta_info = block.querySelector(".time-scale-progress-meta");
+      const label = block.dataset.progressLabel;
       let progressBarFill = block.querySelector(".progress-bar-fill");
-      let label = meta_info.children[0].textContent.trim();
+      const valueLabel = block.querySelector(".time-scale-progress-value");
+      const summaryLabel = block.querySelector(".time-scale-progress-remaining");
+      const expandedLabel = block.querySelector(".time-scale-progress-expanded");
+      const progressIndicator = block.querySelector(".time-scale-progress-bar");
+      let circlePercentage = 0;
 
       switch (label) {
         case "Tasks": {
           const displayedElapsed = Math.floor(totals.elapsed);
           const displayedRemaining = Math.max(0, totals.goal - displayedElapsed);
-          meta_info.children[1].textContent = `${taskPercentage.toFixed(1)}%`;
-          meta_info.children[2].textContent = `${new Date(displayedElapsed * 1000).toISOString().substring(11, 19)} / ${new Date(totals.goal * 1000).toISOString().substring(11, 19)} (${new Date(displayedRemaining * 1000).toISOString().substring(11, 19)} left)`;
+          const elapsedText = new Date(displayedElapsed * 1000).toISOString().substring(11, 19);
+          const goalText = new Date(totals.goal * 1000).toISOString().substring(11, 19);
+          const remainingText = new Date(displayedRemaining * 1000).toISOString().substring(11, 19);
+          valueLabel.textContent = `${taskPercentage.toFixed(1)}%`;
+          summaryLabel.textContent = `${remainingText} left`;
+          expandedLabel.textContent = `${elapsedText} / ${goalText}`;
+          circlePercentage = taskPercentage;
           progressBarFill.style.left = "0%";
           progressBarFill.style.width = `${Math.min(100, taskPercentage)}%`;
           progressBarFill.style.backgroundColor = "";
@@ -2476,13 +2515,17 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
           const catchUpPercent = totals.goal > 0 ? Math.min(100, Math.abs(additionalElapsedNeededMs) / (totals.goal * 1000) * 100) : 0;
           const directionIsPositive = additionalElapsedNeededMs <= 0;
           const fillWidth = Math.max(0, catchUpPercent);
+          const paceDifference = Math.abs(additionalElapsedNeededMs) > 0 ? formatDuration(Math.abs(additionalElapsedNeededMs)) : "0s";
+          const paceStatus = additionalElapsedNeededMs >= 5 * 60 * 1000 ? "Need to work" : additionalElapsedNeededMs <= -5 * 60 * 1000 ? "Ahead of pace" : "On track";
 
           progressBarFill.classList.remove("positive", "negative");
           progressBarFill.classList.add(directionIsPositive ? "positive" : "negative");
           progressBarFill.style.width = `${fillWidth}%`;
           progressBarFill.style.backgroundColor = additionalElapsedNeededMs > 0 ? "orange" : additionalElapsedNeededMs < 0 ? "#2ecc71" : "";
-          meta_info.children[1].textContent = `${Math.abs(additionalElapsedNeededMs) > 0 ? formatDuration(Math.abs(additionalElapsedNeededMs)) : "0s"}`;
-          meta_info.children[2].textContent = `${additionalElapsedNeededMs >= 5 * 60 * 1000 ? "Need to work" : additionalElapsedNeededMs <= -5 * 60 * 1000 ? "Ahead of pace" : "On track"}`;
+          valueLabel.textContent = paceDifference;
+          summaryLabel.textContent = "";
+          expandedLabel.textContent = paceStatus;
+          circlePercentage = catchUpPercent;
           break;
         }
         case "Needed pace to complete": {
@@ -2491,29 +2534,30 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
           const remainingWorkMs = Math.max(0, scaleGoalMs - rawElapsedMs);
           const baselineRatio = initialFreeTimeMs > 0 ? (scaleGoalMs / initialFreeTimeMs) : 0;
 
-          let ratioStr = "0.00x";
+          let ratioStr = "0x";
           let ratio = 0;
 
           if (remainingWorkMs === 0) {
-            ratioStr = "0.00x";
+            ratioStr = "0x";
             ratio = 0;
           } else if (trueCurrentFreeTimeMs <= 0) {
             ratioStr = "∞";
             ratio = Infinity;
           } else {
             ratio = remainingWorkMs / trueCurrentFreeTimeMs;
-            ratioStr = `${ratio.toFixed(2)}x`;
+            ratioStr = `${Number(ratio.toFixed(2))}x`;
           }
 
-          meta_info.children[1].textContent = ratioStr;
-
           const wiggleRoomStr = trueCurrentFreeTimeMs < 0 ? `-${formatDuration(Math.abs(trueCurrentFreeTimeMs))}` : formatDuration(trueCurrentFreeTimeMs);
-          meta_info.children[2].textContent = `${formatDuration(remainingWorkMs)} work / ${wiggleRoomStr} free time left`;
+          valueLabel.textContent = ratioStr;
+          summaryLabel.textContent = `${wiggleRoomStr} free`;
+          expandedLabel.textContent = `${formatDuration(remainingWorkMs)} work remaining`;
 
           progressBarFill.style.transition = "width 0.3s ease, background-color 0.3s ease";
           progressBarFill.style.left = "0%";
 
           const fillPercentage = remainingWorkMs === 0 ? 0 : (ratio === Infinity ? 100 : (ratio / (ratio + 1)) * 100);
+          circlePercentage = fillPercentage;
           progressBarFill.style.width = `${fillPercentage}%`;
 
           if (trueCurrentFreeTimeMs < 0) {
@@ -2529,22 +2573,35 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
           break;
         }
         case "Free time used": {
-          meta_info.children[1].textContent = `${freeTimeUsedPercentage.toFixed(1)}%`;
+          valueLabel.textContent = `${freeTimeUsedPercentage.toFixed(1)}%`;
           const wiggleRoomStr = currentFreeTimeMs < 0 ? `-${formatDuration(Math.abs(currentFreeTimeMs))}` : formatDuration(currentFreeTimeMs);
-          meta_info.children[2].textContent = `${formatDuration(freeTimeUsedMs)} / ${formatDuration(Math.max(0, initialFreeTimeMs))} (${wiggleRoomStr} left)`;
+          summaryLabel.textContent = `${wiggleRoomStr} free left`;
+          expandedLabel.textContent = `${formatDuration(freeTimeUsedMs)} / ${formatDuration(Math.max(0, initialFreeTimeMs))}`;
+          circlePercentage = freeTimeUsedPercentage;
           progressBarFill.style.left = "0%";
           progressBarFill.style.width = `${Math.min(100, freeTimeUsedPercentage)}%`;
           progressBarFill.style.backgroundColor = currentFreeTimeMs < 0 ? "darkred" : "";
           break;
         }
         case "Time": {
-          meta_info.children[1].textContent = `${timePercentage.toFixed(1)}%`;
-          meta_info.children[2].textContent = `${formatDuration(timeUsed)} / ${formatDuration(totalTimeMs)} (${formatDuration(Math.max(0, totalTimeMs - timeUsed))} left)`;
+          valueLabel.textContent = `${timePercentage.toFixed(1)}%`;
+          summaryLabel.textContent = `${formatDuration(Math.max(0, totalTimeMs - timeUsed))} left`;
+          expandedLabel.textContent = `${formatDuration(timeUsed)} / ${formatDuration(totalTimeMs)}`;
+          circlePercentage = timePercentage;
           progressBarFill.style.left = "0%";
           progressBarFill.style.width = `${Math.min(100, timePercentage)}%`;
           progressBarFill.style.backgroundColor = "";
           break;
         }
+      }
+      if (progressIndicator && progressBarFill) {
+        const indicatorLabel = label === "Needed pace to complete" ? valueLabel.textContent : null;
+        updateProgressIndicator(
+          progressIndicator,
+          circlePercentage,
+          getComputedStyle(progressBarFill).backgroundColor,
+          indicatorLabel
+        );
       }
     });
 

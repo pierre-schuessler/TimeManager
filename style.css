@@ -1,4 +1,6 @@
 :root {
+    --progress-morph-duration: 750ms;
+    --progress-morph-fade-duration: 0.8s;
     --background1: hsl(0, 0%, 82%);
     --background2: hsl(0, 0%, 88%);
     --background3: hsl(0, 0%, 100%);
@@ -1140,5 +1142,306 @@ table > * {
 
     .modal-header, .modal-body, .modal-footer {
         padding: var(--spacing-xl);
+    }
+}
+
+/* Compact layout overrides */
+:root {
+    --spacing-xs: 0.15rem;
+    --spacing-sm: 0.25rem;
+    --spacing-md: 0.35rem;
+    --spacing-lg: 0.5rem;
+    --spacing-xl: 0.65rem;
+    --spacing-2xl: 0.85rem;
+    --radius-xl: 0.65em;
+}
+
+body {
+    margin: 0.5rem;
+}
+
+header {
+    min-height: 0;
+    padding: 0.35rem 0;
+}
+
+header > * {
+    margin: 0 0.5rem;
+}
+
+header > div {
+    gap: 0.25rem;
+}
+
+.btn {
+    padding: 0.35rem 0.55rem;
+    line-height: 1.1;
+}
+
+main {
+    gap: 0.5rem;
+    margin: 0.5rem 0;
+}
+
+main > div {
+    padding: 0.5rem;
+}
+
+.task {
+    padding: 0.4rem 0.55rem;
+    margin: 0.25rem 0;
+}
+
+.task:not(:first-child) {
+    margin-top: 0.25rem;
+}
+
+.task-main-content {
+    gap: 0.25rem;
+}
+
+.task-title-row {
+    gap: 0.5rem;
+}
+
+.task-title-row > div {
+    gap: 0.25rem !important;
+}
+
+.subtask-area {
+    margin: 0.35rem 0 !important;
+}
+
+.subtask-area > .task {
+    margin-bottom: 0.25rem !important;
+    padding: 0.2rem 0.35rem !important;
+}
+
+.subtask-row {
+    gap: 0.35rem !important;
+    margin-bottom: 0.15rem !important;
+    padding: 0.25rem 0.35rem !important;
+}
+
+.subtask-row > div {
+    gap: 0.35rem !important;
+}
+
+.subtask-description-content::before {
+    height: 0.15rem;
+}
+
+.task-progress-list {
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.25rem;
+}
+
+.task-progress-row {
+    gap: 0.15rem;
+    padding: 0.25rem 0.35rem;
+}
+
+.task-progress-bar {
+    height: 0.55rem;
+}
+
+.progress-bar {
+    height: 0.65rem;
+}
+
+.time-scale {
+    gap: 0.25rem;
+    padding: 0.5rem;
+    margin: 0.25rem 0;
+}
+
+.time-scale-header {
+    gap: 0.35rem;
+}
+
+.time-scale-progress-section {
+    gap: 0.25rem;
+}
+
+.time-scale-progress-meta,
+.task-progress-meta {
+    line-height: 1.1;
+}
+
+.agenda-item {
+    padding: 0.25rem 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+#root-agenda > div {
+    margin-bottom: 0.35rem !important;
+}
+
+.modal-header,
+.modal-body,
+.modal-footer {
+    padding: 0.75rem;
+}
+
+.modal-footer {
+    gap: 0.45rem;
+}
+
+.form-group {
+    gap: 0.35rem;
+}
+
+input[type="text"],
+input[type="number"],
+input[type="email"],
+input[type="password"],
+input[type="datetime-local"],
+input[type="date"],
+select,
+textarea {
+    padding: 0.35rem 0.5rem;
+}
+
+textarea {
+    min-height: 60px;
+}
+
+.streak-badge {
+    width: 40px;
+    height: 40px;
+}
+
+.streak-number {
+    padding-top: 9px;
+}
+
+.give-up-lockout-card {
+    padding: 0.65rem 1.25rem;
+}
+
+.give-up-lockout-subtitle {
+    margin-top: 0.25rem;
+}
+
+.task-title-row { justify-content: flex-start; flex-wrap: wrap; align-content: flex-start; gap: 0.35rem; }
+.task-title { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-title-actions { order: 2; margin-left: auto; }
+
+.task-title-row > .task-progress-list {
+    display: grid; grid-template-columns: repeat(auto-fit, 2.55rem); grid-auto-rows: 2.55rem;
+    flex: 0 1 auto; max-width: 14rem; gap: 0.12rem; order: 1;
+}
+.time-scale-progress-section {
+    display: grid; grid-template-columns: repeat(auto-fit, 3.4rem); grid-auto-rows: 3.4rem;
+    justify-content: space-around; align-content: start; gap: 0.3rem;
+}
+.task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded)),
+.time-scale-progress-section:is(.hover-expanded, :has(.expanded)) {
+    grid-template-columns: minmax(0, 1fr); grid-auto-rows: 4.5rem;
+}
+.task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded)) { flex-basis: 100%; max-width: none; order: 2; }
+.task-title-row:has(.hover-expanded, .expanded) .task-title-actions { order: 1; }
+
+.task-progress-row, .time-scale-progress-block {
+    --t: 0; --reveal: 0;
+    display: grid; place-items: center; box-sizing: border-box; width: 100%; height: 100%; min-width: 0;
+    padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.task-progress-row:focus-visible, .time-scale-progress-block:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.task-progress-expanded-content, .time-scale-progress-expanded-content {
+    display: grid; width: 100%; min-width: 0; grid-template-rows: 0 2.25rem 0;
+}
+:is(.hover-expanded, :has(> .expanded)) > :is(.task-progress-row, .time-scale-progress-block) > span {
+    grid-template-rows: 1.1rem 1.4rem 1.1rem; gap: 0.12rem;
+}
+.task-progress-bar, .time-scale-progress-bar {
+    --circle-size: 2.45rem;
+    position: relative; justify-self: center; width: var(--circle-size); height: var(--circle-size); overflow: visible; background: transparent;
+}
+.time-scale-progress-bar { --circle-size: 2rem; }
+:is(.hover-expanded, :has(> .expanded)) > * :is(.task-progress-bar, .time-scale-progress-bar) { width: 100%; height: 1.4rem; }
+
+.progress-morph-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.progress-morph-track, .progress-morph-fill { fill: none; stroke-linecap: round; }
+.progress-morph-track { stroke: var(--border-lighter); }
+.progress-morph-fill { stroke: var(--progress-color, var(--primary)); }
+.task-progress-bar .progress-bar-fill, .time-scale-progress-bar .progress-bar-fill { display: none; }
+
+.progress-indicator-value {
+    position: absolute; inset: 0; z-index: 3; display: grid; place-items: center;
+    font-size: 0.7rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+    opacity: calc(1 - var(--t) * 6); pointer-events: none;
+}
+.task-progress-title, .time-scale-progress-meta, .task-progress-details, .time-scale-progress-expanded {
+    min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center;
+    font-size: 0.78rem; line-height: 1.1rem; opacity: calc((var(--t) - 0.65) * 3);
+}
+.task-progress-title, .time-scale-progress-meta { font-weight: 600; text-align: left; }
+.time-scale-progress-meta {
+    display: block; z-index: 4; align-self: start; height: 0.8rem; line-height: 0.8rem; font-size: 0.62rem; text-align: center; opacity: 1;
+    transform: translateY(var(--label-offset, 2.05rem));
+}
+.time-scale-progress-section:is(.hover-expanded, :has(> .expanded)) .time-scale-progress-meta {
+    height: 1.1rem; line-height: 1.1rem; font-size: 0.78rem; text-align: left;
+}
+.time-scale-progress-section:not(:is(.hover-expanded, :has(> .expanded))) .time-scale-progress-meta {
+    width: max-content; max-width: 3rem; justify-self: center; overflow: visible; text-overflow: clip;
+}
+.task-progress-summary, .time-scale-progress-summary {
+    position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 0.6rem; color: #172033; font-size: 0.72rem; font-weight: 600; white-space: nowrap;
+    text-shadow: 0 0 3px white; pointer-events: none;
+    opacity: calc((var(--t) - 0.7) * 4);
+    clip-path: inset(0 calc((1 - var(--reveal)) * 100%) 0 0);
+}
+.task-progress-summary > span, .time-scale-progress-summary > span {
+    padding: 0.1rem 0.3rem; border-radius: 999px; background: rgba(255, 255, 255, 0.96);
+    color: #111; text-shadow: none;
+}
+
+.time-scale-period { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
+.time-scale-duration-badge {
+    padding: 0.18rem 0.5rem; border-radius: 999px; background: rgba(59, 130, 246, 0.12);
+    color: hsl(217, 70%, 38%); font-size: 0.68rem; font-weight: 700; white-space: nowrap;
+}
+.time-scale-period-range { color: #475569; font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
+.time-scale-header { flex-wrap: wrap; }
+
+@media (max-width: 768px) {
+    body {
+        margin: 0.25rem;
+    }
+
+    header {
+        padding: 0.25rem;
+    }
+
+    header > div {
+        margin-top: 0.25rem;
+    }
+
+    main {
+        gap: 0.35rem;
+        margin: 0.35rem 0;
+    }
+
+    main > div {
+        padding: 0.35rem;
+    }
+
+    .task-progress-list {
+        grid-template-columns: repeat(auto-fit, minmax(3.4rem, 1fr));
+    }
+
+    .task-progress-list.hover-expanded,
+    .task-progress-list:has(.task-progress-row.expanded) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .modal-header,
+    .modal-body,
+    .modal-footer {
+        padding: 0.65rem;
     }
 }
