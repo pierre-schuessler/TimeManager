@@ -2162,10 +2162,6 @@ async function openFocusedTask(taskId) {
   return true;
 }
 
-async function openTaskAndCreateSubtask(taskId) {
-  if (await openFocusedTask(taskId)) createNewSubtask(taskId);
-}
-
 async function closeFocusedTask(instant = false, renderMain = true) {
   if (!focusedTaskId || (focusedTaskClosing && !instant)) return;
   const taskId = focusedTaskId;
@@ -2231,7 +2227,7 @@ function RenderTasks() {
                 </div>
               </div>
               <div class="subtask-area" style="margin: 15px 0;">
-                <div class="task" style="text-align: center; cursor: pointer; padding: 5px; font-size: 0.9em; margin-bottom: 10px;" onclick="event.stopPropagation(); openTaskAndCreateSubtask('${sTaskId}')">+ New subtask</div>
+                <div class="task" style="text-align: center; cursor: pointer; padding: 5px; font-size: 0.9em; margin-bottom: 10px;" onclick="event.stopPropagation(); createNewSubtask('${sTaskId}')">+ New subtask</div>
               </div>
             </div>
           </div>`;
@@ -4546,7 +4542,6 @@ window.toggleDetails = toggleDetails;
 window.openEditSubtaskModal = openEditSubtaskModal;
 window.markStudied = markStudied;
 window.openFocusedTask = openFocusedTask;
-window.openTaskAndCreateSubtask = openTaskAndCreateSubtask;
 window.closeFocusedTask = closeFocusedTask;
 
 window.addEventListener("resize", syncGlass);
