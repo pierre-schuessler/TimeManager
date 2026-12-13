@@ -163,6 +163,8 @@ const auth = getAuth(app);
 const db = getDatabase(app);
 
 let hasSyncedWithFirebase = false;
+let hasCompletedInitialLoad = false;
+let hasEvaluatedInitialTimeAlert = false;
 
 const GIVE_UP_LOCKOUT_MS = 7 * 24 * 60 * 60 * 1000;
 let giveUpLockoutInterval = null;
@@ -445,6 +447,7 @@ onAuthStateChanged(auth, async (user) => {
   RenderTasks();
   RenderTimeScales();
   RenderAgenda();
+  hasCompletedInitialLoad = true;
   
   openLoginButton.style.display = "";
   hideLoading();
@@ -2842,7 +2845,7 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
   const isLowFreeTimeWarning = requiredWorkTodayMs > 0 && (todayWorkableRemainingMs <= freeTimeWarningThresholdMs || isBehindSchedule);
   if (isLowFreeTimeWarning) {
     if (!hasRungToday) {
-      ring();
+      if (hasEvaluatedInitialTimeAlert) ring();
       const alert = buildTimeAlert(
         Math.max(0, todayWorkableRemainingMs),
         Math.max(0, requiredWorkTodayMs)
@@ -2858,6 +2861,7 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
   } else if (requiredWorkTodayMs <= 0 || todayWorkableRemainingMs > Math.max(requiredWorkTodayMs, freeTimeWarningThresholdMs)) {
     hasRungToday = false;
   }
+  if (hasCompletedInitialLoad) hasEvaluatedInitialTimeAlert = true;
 
   timeScaleContainers.forEach((timeScaleContainer) => {
     const scaleId = timeScaleContainer.dataset.scaleId;
