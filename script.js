@@ -2223,7 +2223,6 @@ function RenderTasks() {
                 ${taskProgressList}
                 <div class="task-title-actions" style="display: flex; gap: 10px;">
                   ${task.isHabit ? `<button class="btn btn-primary btn-sm btn-snap" onclick="snapSession('${sTaskId}'); event.stopPropagation();">+1</button>` : ""}
-                  <div class="task-actions edit-icon" onclick="editTask('${sTaskId}')">⚙</div>
                   <button type="button" class="open-task-button" aria-label="Open task" onclick="event.stopPropagation(); openFocusedTask('${sTaskId}')">
                     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
                   </button>
