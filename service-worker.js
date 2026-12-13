@@ -41,17 +41,17 @@ self.addEventListener("fetch", (event) => {
 
   if (request.method !== "GET" || requestUrl.origin !== self.location.origin) return;
 
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(async () => (
-        await caches.match(request) ||
-        await caches.match(OFFLINE_URL)
-      ))
-    );
-    return;
-  }
-
   event.respondWith(
-    caches.match(request).then((cachedResponse) => cachedResponse || fetch(request))
+    fetch(request).catch(async (networkError) => {
+      const cachedResponse = await caches.match(request);
+      if (cachedResponse) return cachedResponse;
+
+      if (request.mode === "navigate") {
+        const offlineResponse = await caches.match(OFFLINE_URL);
+        if (offlineResponse) return offlineResponse;
+      }
+
+      throw networkError;
+    })
   );
 });
