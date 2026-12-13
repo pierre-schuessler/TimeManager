@@ -1237,22 +1237,16 @@ async function editTask(id, creation = false) {
     </div>
 
     <div id="habit-view" style="display: ${task.isHabit ? 'block' : 'none'};">
+      <p class="duration-input-help">Use h, m, and s as needed (e.g. 1h 30m 15s). Bare numbers mean minutes, or seconds after minutes.</p>
       <div class="form-group">
         <label>Time per session <span style="color:red">*</span></label>
-        <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
-          <input type="number" id="modal-session-h" value="${Math.floor((task.sessionDuration||1800)/3600)}" min="0" placeholder="HH" style="width: 55px;"> h
-          <input type="number" id="modal-session-m" value="${Math.floor(((task.sessionDuration||1800)%3600)/60)}" min="0" max="59" placeholder="MM" style="width: 55px;"> m
-          <input type="number" id="modal-session-s" value="${(task.sessionDuration||1800)%60}" min="0" max="59" placeholder="SS" style="width: 55px;"> s
-        </div>
+        <input type="text" class="duration-input" id="modal-session-duration" value="${formatDurationInput(task.sessionDuration || 1800)}" placeholder="e.g. 1h 30m" aria-label="Time per session">
       </div>
       ${
         Object.values(state.timeScales).map(scale => {
           const ts = task.times[scale.id]?.targetSessions || 1;
           const currentSessions = task.times[scale.id]?.sessions || 0;
           const elapsedSeconds = Number(task.times[scale.id]?.elapsed) || 0;
-          const elapsedHours = Math.floor(elapsedSeconds / 3600);
-          const elapsedMinutes = Math.floor((elapsedSeconds % 3600) / 60);
-          const elapsedRemainderSeconds = elapsedSeconds % 60;
           return `
             <div style="display: flex; gap: 15px; margin-bottom: 10px; flex-wrap: wrap;">
               <div class="form-group" style="flex: 1; margin-bottom: 0;">
@@ -1265,11 +1259,7 @@ async function editTask(id, creation = false) {
               </div>
               <div class="form-group" style="flex: 1 1 100%; margin-bottom: 0;">
                 <label>${scale.name} Elapsed Time</label>
-                <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
-                  <input type="number" id="modal-elapsed-${scale.id}-h" value="${elapsedHours}" min="0" placeholder="HH" style="width: 55px;"> h
-                  <input type="number" id="modal-elapsed-${scale.id}-m" value="${elapsedMinutes}" min="0" max="59" placeholder="MM" style="width: 55px;"> m
-                  <input type="number" id="modal-elapsed-${scale.id}-s" value="${elapsedRemainderSeconds}" min="0" max="59" placeholder="SS" style="width: 55px;"> s
-                </div>
+                <input type="text" class="duration-input" id="modal-elapsed-${scale.id}" value="${formatDurationInput(elapsedSeconds)}" placeholder="e.g. 1h 30m" aria-label="${escapeHtml(scale.name)} elapsed time">
               </div>
             </div>
           `;
@@ -1278,29 +1268,25 @@ async function editTask(id, creation = false) {
     </div>
 
     <div id="standard-view" style="display: ${task.isHabit ? 'none' : 'block'};">
+      <p class="duration-input-help">Use h, m, and s as needed (e.g. 1h 30m 15s). Bare numbers mean minutes, or seconds after minutes.</p>
       ${
         Object.values(state.timeScales).map((scale) => {
           const elapsedSecs = task.times[scale.id]?.elapsed || 0;
-          const eh = Math.floor(elapsedSecs / 3600);
-          const em = Math.floor((elapsedSecs % 3600) / 60);
-          const es = elapsedSecs % 60;
-
           const goalSecs = task.times[scale.id]?.goal || 0;
-          const gh = Math.floor(goalSecs / 3600);
-          const gm = Math.floor((goalSecs % 3600) / 60);
-          const gs = goalSecs % 60;
 
           return `
             <div class="form-group">
-              <label>${scale.name} (Elapsed / Goal) <span style="color:red">*</span></label>
-              <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
-                <input type="number" id="modal-task-${scale.id}-elapsed-h" value="${eh}" min="0" placeholder="HH" style="width: 55px;"> h
-                <input type="number" id="modal-task-${scale.id}-elapsed-m" value="${em}" min="0" max="59" placeholder="MM" style="width: 55px;"> m
-                <input type="number" id="modal-task-${scale.id}-elapsed-s" value="${es}" min="0" max="59" placeholder="SS" style="width: 55px;"> s
-                <span style="font-size: 24px; font-weight: bold; margin: 0 8px; color: #555;">/</span>
-                <input type="number" id="modal-task-${scale.id}-goal-h" value="${gh}" min="0" placeholder="HH" style="width: 55px;"> h
-                <input type="number" id="modal-task-${scale.id}-goal-m" value="${gm}" min="0" max="59" placeholder="MM" style="width: 55px;"> m
-                <input type="number" id="modal-task-${scale.id}-goal-s" value="${gs}" min="0" max="59" placeholder="SS" style="width: 55px;"> s
+              <label>${scale.name} <span style="color:red">*</span></label>
+              <div class="duration-input-pair">
+                <div class="form-group">
+                  <label for="modal-task-${scale.id}-elapsed">Elapsed</label>
+                  <input type="text" class="duration-input" id="modal-task-${scale.id}-elapsed" value="${formatDurationInput(elapsedSecs)}" placeholder="e.g. 1h 30m">
+                </div>
+                <span class="duration-input-separator" aria-hidden="true">/</span>
+                <div class="form-group">
+                  <label for="modal-task-${scale.id}-goal">Goal</label>
+                  <input type="text" class="duration-input" id="modal-task-${scale.id}-goal" value="${formatDurationInput(goalSecs)}" placeholder="e.g. 2h">
+                </div>
               </div>
             </div>
           `;
@@ -1308,6 +1294,7 @@ async function editTask(id, creation = false) {
       }
     </div>
   `;
+  attachDurationInputGuards(document.getElementById("modal-body"));
 
   const moveUpButtonHTML = taskIndex > 0 
     ? `<button class="btn btn-secondary" id="move-up-button" onclick="moveTaskUp('${task.id}')" style="margin-right: 5px;">Move Up</button>` 
@@ -1331,49 +1318,50 @@ async function editTask(id, creation = false) {
       }
     }
 
-    task.name = newName;
-    task.isHabit = newIsHabit;
+    if (newIsHabit) {
+      const sessionDuration = readDurationInput("modal-session-duration");
+      if (sessionDuration === null) return;
+      const habitScaleValues = [];
+      for (const scale of Object.values(state.timeScales)) {
+        const elapsed = readDurationInput(`modal-elapsed-${scale.id}`);
+        if (elapsed === null) return;
+        habitScaleValues.push({
+          scale,
+          elapsed,
+          targetSessions: parseInt(document.getElementById(`modal-target-${scale.id}`).value) || 0,
+          completedSessions: parseInt(document.getElementById(`modal-completed-${scale.id}`).value) || 0
+        });
+      }
 
-    if (task.isHabit) {
-      const sh = parseInt(document.getElementById("modal-session-h").value) || 0;
-      const sm = parseInt(document.getElementById("modal-session-m").value) || 0;
-      const ss = parseInt(document.getElementById("modal-session-s").value) || 0;
-      task.sessionDuration = (sh * 3600) + (sm * 60) + ss;
-
-      Object.values(state.timeScales).forEach(scale => {
-        const targetSessions = parseInt(document.getElementById(`modal-target-${scale.id}`).value) || 0;
-        const completedSessions = parseInt(document.getElementById(`modal-completed-${scale.id}`).value) || 0;
-        const elapsedHours = parseInt(document.getElementById(`modal-elapsed-${scale.id}-h`).value) || 0;
-        const elapsedMinutes = parseInt(document.getElementById(`modal-elapsed-${scale.id}-m`).value) || 0;
-        const elapsedSeconds = parseInt(document.getElementById(`modal-elapsed-${scale.id}-s`).value) || 0;
-
+      task.sessionDuration = sessionDuration;
+      habitScaleValues.forEach(({ scale, elapsed, targetSessions, completedSessions }) => {
         task.times[scale.id].targetSessions = targetSessions;
         task.times[scale.id].sessions = completedSessions;
-        task.times[scale.id].elapsed = (elapsedHours * 3600) + (elapsedMinutes * 60) + elapsedSeconds;
+        task.times[scale.id].elapsed = elapsed;
         task.times[scale.id].goal = targetSessions * task.sessionDuration;
       });
 
     } else {
-      try {
-        task.times = Object.values(state.timeScales).reduce((acc, scale) => {
-          const eh = parseInt(document.getElementById(`modal-task-${scale.id}-elapsed-h`).value) || 0;
-          const em = parseInt(document.getElementById(`modal-task-${scale.id}-elapsed-m`).value) || 0;
-          const es = parseInt(document.getElementById(`modal-task-${scale.id}-elapsed-s`).value) || 0;
-          const gh = parseInt(document.getElementById(`modal-task-${scale.id}-goal-h`).value) || 0;
-          const gm = parseInt(document.getElementById(`modal-task-${scale.id}-goal-m`).value) || 0;
-          const gs = parseInt(document.getElementById(`modal-task-${scale.id}-goal-s`).value) || 0;
-
-          if (eh < 0 || em < 0 || es < 0 || gh < 0 || gm < 0 || gs < 0) throw new Error("Negative values");
-
-          acc[scale.id] = {
-            ...task.times[scale.id],
-            elapsed: (eh * 3600) + (em * 60) + es,
-            goal: (gh * 3600) + (gm * 60) + gs
-          };
-          return acc;
-        }, {});
-      } catch (error) { alert("Invalid time input."); return; }
+      const standardScaleValues = [];
+      for (const scale of Object.values(state.timeScales)) {
+        const elapsed = readDurationInput(`modal-task-${scale.id}-elapsed`);
+        if (elapsed === null) return;
+        const goal = readDurationInput(`modal-task-${scale.id}-goal`);
+        if (goal === null) return;
+        standardScaleValues.push({ scale, elapsed, goal });
+      }
+      task.times = standardScaleValues.reduce((acc, { scale, elapsed, goal }) => {
+        acc[scale.id] = {
+          ...task.times[scale.id],
+          elapsed,
+          goal
+        };
+        return acc;
+      }, {});
     }
+
+    task.name = newName;
+    task.isHabit = newIsHabit;
 
     const user = auth.currentUser;
     if (user) {
@@ -2383,6 +2371,94 @@ function formatDuration(ms) {
   const seconds = totalSeconds % 60;
   const formattedTime = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
   return days > 0 ? output + `${days.toString().padStart(2, "0")}:${formattedTime}` : output + formattedTime;
+}
+
+function formatDurationInput(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const units = [
+    ["h", Math.floor(seconds / 3600)],
+    ["m", Math.floor((seconds % 3600) / 60)],
+    ["s", seconds % 60]
+  ];
+  const formatted = units.filter(([, value]) => value > 0).map(([unit, value]) => `${value}${unit}`);
+  return formatted.length ? formatted.join(" ") : "0s";
+}
+
+function parseDurationInput(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return 0;
+
+  const match = text.match(/^\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?\s*(\d+)?\s*$/i);
+  if (!match || match.slice(1).every(part => part === undefined)) return null;
+
+  const [, hourPart, minutePart, secondPart, trailingNumber] = match;
+  const hours = hourPart || "0";
+  let minutes = minutePart || "0";
+  let seconds = secondPart || "0";
+  if (trailingNumber !== undefined) {
+    if (secondPart !== undefined) return null;
+    if (minutePart !== undefined) seconds = trailingNumber;
+    else minutes = trailingNumber;
+  }
+  const durationSeconds = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  return Number.isSafeInteger(durationSeconds) ? durationSeconds : null;
+}
+
+function isDurationInputPrefix(value) {
+  return /^\s*(?:(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?|(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*\d+)\s*$/i.test(value);
+}
+
+function isValidDurationInput(value) {
+  return isDurationInputPrefix(value) && parseDurationInput(value) !== null;
+}
+
+function attachDurationInputGuards(container) {
+  container.querySelectorAll(".duration-input").forEach(input => {
+    const wouldBeValue = insertedText => {
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? start;
+      return input.value.slice(0, start) + insertedText + input.value.slice(end);
+    };
+
+    input.addEventListener("beforeinput", event => {
+      if (!event.inputType.startsWith("insert") || event.data === null) return;
+      if (!isValidDurationInput(wouldBeValue(event.data))) event.preventDefault();
+    });
+
+    input.addEventListener("paste", event => {
+      const insertedText = event.clipboardData?.getData("text") ?? "";
+      if (!isValidDurationInput(wouldBeValue(insertedText))) event.preventDefault();
+    });
+
+    let lastValidValue = input.value;
+    input.addEventListener("input", () => {
+      if (isValidDurationInput(input.value)) {
+        lastValidValue = input.value;
+      } else {
+        input.value = lastValidValue;
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+    });
+    input.addEventListener("blur", () => {
+      const seconds = parseDurationInput(input.value);
+      if (seconds === null) return;
+      input.value = formatDurationInput(seconds);
+      input.setCustomValidity("");
+      lastValidValue = input.value;
+    });
+  });
+}
+
+function readDurationInput(id) {
+  const input = document.getElementById(id);
+  const seconds = parseDurationInput(input.value);
+  if (seconds === null) {
+    input.setCustomValidity("Enter a duration like 45m, 1h 30m, or 1h 30m 15s.");
+    input.reportValidity();
+    return null;
+  }
+  input.setCustomValidity("");
+  return seconds;
 }
 
 function getTimeScaleStreak(scaleId) {
@@ -3630,7 +3706,6 @@ function openWorkEditModal(isos) {
   if (!tasks.length) { alert("Create a task first."); return; }
 
   const def = isos.length * SLOT_SECONDS;
-  const h = Math.floor(def / 3600), m = Math.floor((def % 3600) / 60), s = def % 60;
   const escapeName = (n) => String(n).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
   document.getElementById("modal-title").innerText = `Edit work (${isos.length} slot${isos.length > 1 ? 's' : ''})`;
@@ -3647,11 +3722,8 @@ function openWorkEditModal(isos) {
     </div>
     <div class="form-group">
       <label>Amount of work to add / remove</label>
-      <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
-        <input type="number" id="work-edit-h" value="${h}" min="0" style="width: 55px;"> h
-        <input type="number" id="work-edit-m" value="${m}" min="0" max="59" style="width: 55px;"> m
-        <input type="number" id="work-edit-s" value="${s}" min="0" max="59" style="width: 55px;"> s
-      </div>
+      <input type="text" class="duration-input" id="work-edit-duration" value="${formatDurationInput(def)}" placeholder="e.g. 1h 30m" aria-label="Amount of work">
+      <small class="duration-input-help">Use h, m, and s as needed (e.g. 1h 30m 15s). Bare numbers mean minutes, or seconds after minutes.</small>
       <p style="font-size: 0.85em; color: #666; margin: 6px 0 0;">
         This amount updates the task's elapsed time and the agenda. Enable the option below to leave task times unchanged.
       </p>
@@ -3665,6 +3737,8 @@ function openWorkEditModal(isos) {
       <p style="color: red;" id="warning-modal"></p>
     </div>
   `;
+
+  attachDurationInputGuards(document.getElementById("modal-body"));
 
   const updateAvailableWork = () => {
     const taskId = document.getElementById("work-edit-task").value;
@@ -3683,10 +3757,8 @@ function openWorkEditModal(isos) {
   document.getElementById("btn-submit").onclick = function () {
     const taskId = document.getElementById("work-edit-task").value;
     const add = document.querySelector('input[name="work-edit-action"]:checked').value === 'add';
-    const delta =
-      (parseInt(document.getElementById("work-edit-h").value) || 0) * 3600 +
-      (parseInt(document.getElementById("work-edit-m").value) || 0) * 60 +
-      (parseInt(document.getElementById("work-edit-s").value) || 0);
+    const delta = readDurationInput("work-edit-duration");
+    if (delta === null) return;
     const agendaOnly = document.getElementById("work-edit-agenda-only").checked;
 
     const warn = (msg) => {

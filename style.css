@@ -1850,3 +1850,110 @@ textarea {
         padding: 16px;
     }
 }
+
+#modal:has(.modal-body .form-group) .modal-content {
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-xl);
+    background: var(--background3);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+}
+
+#modal:has(.modal-body .form-group) .modal-header {
+    padding: 1rem 1.25rem;
+}
+
+#modal:has(.modal-body .form-group) #modal-title {
+    color: #1f2937;
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+#modal:has(.modal-body .form-group) .close-btn {
+    background: var(--background3);
+    border-color: var(--border-light);
+    transition: background-color var(--transition), transform var(--transition);
+}
+
+#modal:has(.modal-body .form-group) .close-btn:hover {
+    background: var(--border-lighter);
+    transform: translateY(-1px);
+}
+
+#modal:has(.modal-body .form-group) .modal-body {
+    padding: 1.25rem;
+    background: var(--background3);
+}
+
+#modal:has(.modal-body .form-group) .form-group {
+    gap: 0.45rem;
+}
+
+#modal:has(.modal-body .form-group) .form-group > label {
+    color: #374151;
+    font-weight: 600;
+}
+
+#modal:has(.modal-body .form-group) input[type="text"],
+#modal:has(.modal-body .form-group) input[type="number"],
+#modal:has(.modal-body .form-group) input[type="email"],
+#modal:has(.modal-body .form-group) input[type="password"],
+#modal:has(.modal-body .form-group) input[type="datetime-local"],
+#modal:has(.modal-body .form-group) input[type="date"],
+#modal:has(.modal-body .form-group) select,
+#modal:has(.modal-body .form-group) textarea {
+    min-height: 2.5rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: #f9fafb;
+    color: #111827;
+}
+
+#modal:has(.modal-body .form-group) input:focus,
+#modal:has(.modal-body .form-group) select:focus,
+#modal:has(.modal-body .form-group) textarea:focus {
+    border-color: var(--primary);
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+}
+
+#modal:has(.modal-body .form-group) input[type="checkbox"] {
+    width: auto;
+    min-height: 0;
+    accent-color: var(--primary);
+}
+
+#modal:has(.modal-body .form-group) .duration-input {
+    font-variant-numeric: tabular-nums;
+}
+
+#modal:has(.modal-body .form-group) .duration-input-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
+    gap: 0.65rem;
+}
+
+#modal:has(.modal-body .form-group) .duration-input-pair .form-group {
+    min-width: 0;
+    margin: 0;
+}
+
+#modal:has(.modal-body .form-group) .duration-input-separator {
+    padding-bottom: 0.45rem;
+    color: #64748b;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+#modal:has(.modal-body .form-group) .duration-input-help {
+    margin: 0 0 0.5rem;
+    color: #64748b;
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+
+#modal:has(.modal-body .form-group) .modal-footer {
+    flex-wrap: wrap;
+    padding: 1rem 1.25rem;
+}
