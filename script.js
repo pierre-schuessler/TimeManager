@@ -1237,10 +1237,10 @@ async function editTask(id, creation = false) {
     </div>
 
     <div id="habit-view" style="display: ${task.isHabit ? 'block' : 'none'};">
-      <p class="duration-input-help">Use h, m, and s as needed (e.g. 1h 30m 15s). Bare numbers mean minutes, or seconds after minutes.</p>
+      <p class="duration-input-help">Use h, min, and s as needed (e.g. 1h 30min 15s). Bare numbers mean minutes, or seconds after minutes.</p>
       <div class="form-group">
         <label>Time per session <span style="color:red">*</span></label>
-        <input type="text" class="duration-input" id="modal-session-duration" value="${formatDurationInput(task.sessionDuration || 1800)}" placeholder="e.g. 1h 30m" aria-label="Time per session">
+        <input type="text" class="duration-input" id="modal-session-duration" value="${formatDurationInput(task.sessionDuration || 1800)}" placeholder="e.g. 1h 30min" aria-label="Time per session">
       </div>
       ${
         Object.values(state.timeScales).map(scale => {
@@ -1259,7 +1259,7 @@ async function editTask(id, creation = false) {
               </div>
               <div class="form-group" style="flex: 1 1 100%; margin-bottom: 0;">
                 <label>${scale.name} Elapsed Time</label>
-                <input type="text" class="duration-input" id="modal-elapsed-${scale.id}" value="${formatDurationInput(elapsedSeconds)}" placeholder="e.g. 1h 30m" aria-label="${escapeHtml(scale.name)} elapsed time">
+                <input type="text" class="duration-input" id="modal-elapsed-${scale.id}" value="${formatDurationInput(elapsedSeconds)}" placeholder="e.g. 1h 30min" aria-label="${escapeHtml(scale.name)} elapsed time">
               </div>
             </div>
           `;
@@ -1268,7 +1268,7 @@ async function editTask(id, creation = false) {
     </div>
 
     <div id="standard-view" style="display: ${task.isHabit ? 'none' : 'block'};">
-      <p class="duration-input-help">Use h, m, and s as needed (e.g. 1h 30m 15s). Bare numbers mean minutes, or seconds after minutes.</p>
+      <p class="duration-input-help">Use h, min, and s as needed (e.g. 1h 30min 15s). Bare numbers mean minutes, or seconds after minutes.</p>
       ${
         Object.values(state.timeScales).map((scale) => {
           const elapsedSecs = task.times[scale.id]?.elapsed || 0;
@@ -1280,7 +1280,7 @@ async function editTask(id, creation = false) {
               <div class="duration-input-pair">
                 <div class="form-group">
                   <label for="modal-task-${scale.id}-elapsed">Elapsed</label>
-                  <input type="text" class="duration-input" id="modal-task-${scale.id}-elapsed" value="${formatDurationInput(elapsedSecs)}" placeholder="e.g. 1h 30m">
+                  <input type="text" class="duration-input" id="modal-task-${scale.id}-elapsed" value="${formatDurationInput(elapsedSecs)}" placeholder="e.g. 1h 30min">
                 </div>
                 <span class="duration-input-separator" aria-hidden="true">/</span>
                 <div class="form-group">
@@ -2377,7 +2377,7 @@ function formatDurationInput(totalSeconds) {
   const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const units = [
     ["h", Math.floor(seconds / 3600)],
-    ["m", Math.floor((seconds % 3600) / 60)],
+    ["min", Math.floor((seconds % 3600) / 60)],
     ["s", seconds % 60]
   ];
   const formatted = units.filter(([, value]) => value > 0).map(([unit, value]) => `${value}${unit}`);
@@ -2388,7 +2388,7 @@ function parseDurationInput(value) {
   const text = String(value ?? "").trim();
   if (!text) return 0;
 
-  const match = text.match(/^\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?\s*(\d+)?\s*$/i);
+  const match = text.match(/^\s*(?:(\d*)\s*h)?\s*(?:(\d*)\s*(?:min|mi|m))?\s*(?:(\d*)\s*s)?\s*(\d+)?\s*$/i);
   if (!match || match.slice(1).every(part => part === undefined)) return null;
 
   const [, hourPart, minutePart, secondPart, trailingNumber] = match;
@@ -2405,7 +2405,7 @@ function parseDurationInput(value) {
 }
 
 function isDurationInputPrefix(value) {
-  return /^\s*(?:(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?|(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*\d+)\s*$/i.test(value);
+  return /^\s*(?:(?:(\d*)\s*h)?\s*(?:(\d*)\s*(?:min|mi|m))?\s*(?:(\d*)\s*s)?|(?:(\d*)\s*h)?\s*(?:(\d*)\s*(?:min|mi|m))?\s*\d+)\s*$/i.test(value);
 }
 
 function isValidDurationInput(value) {
@@ -2453,7 +2453,7 @@ function readDurationInput(id) {
   const input = document.getElementById(id);
   const seconds = parseDurationInput(input.value);
   if (seconds === null) {
-    input.setCustomValidity("Enter a duration like 45m, 1h 30m, or 1h 30m 15s.");
+    input.setCustomValidity("Enter a duration like 45min, 1h 30min, or 1h 30min 15s.");
     input.reportValidity();
     return null;
   }
@@ -3722,8 +3722,8 @@ function openWorkEditModal(isos) {
     </div>
     <div class="form-group">
       <label>Amount of work to add / remove</label>
-      <input type="text" class="duration-input" id="work-edit-duration" value="${formatDurationInput(def)}" placeholder="e.g. 1h 30m" aria-label="Amount of work">
-      <small class="duration-input-help">Use h, m, and s as needed (e.g. 1h 30m 15s). Bare numbers mean minutes, or seconds after minutes.</small>
+      <input type="text" class="duration-input" id="work-edit-duration" value="${formatDurationInput(def)}" placeholder="e.g. 1h 30min" aria-label="Amount of work">
+      <small class="duration-input-help">Use h, min, and s as needed (e.g. 1h 30min 15s). Bare numbers mean minutes, or seconds after minutes.</small>
       <p style="font-size: 0.85em; color: #666; margin: 6px 0 0;">
         This amount updates the task's elapsed time and the agenda. Enable the option below to leave task times unchanged.
       </p>
