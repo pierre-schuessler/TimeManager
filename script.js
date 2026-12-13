@@ -2627,6 +2627,7 @@ function simulateWorkAllocation(agendaData = state.agenda, horizonMs = null, onl
   let markers = [];
   let pendingCompletedJobs = [];
   const requiredSlotMs = new Map();
+  const requiredWorkTodayByTask = new Map();
   let timeMarker = maxCycleEndMs;
   let requiredWorkTodayMs = 0;
   const endOfTodayMs = new Date(new Date().setHours(23, 59, 59, 999)).getTime();
@@ -2672,6 +2673,10 @@ function simulateWorkAllocation(agendaData = state.agenda, horizonMs = null, onl
 
         if (slotStartTime >= startOfTodayMs && slotEndTime <= endOfTodayMs) {
           requiredWorkTodayMs += alloc;
+          requiredWorkTodayByTask.set(
+            primaryJob.taskId,
+            (requiredWorkTodayByTask.get(primaryJob.taskId) || 0) + alloc
+          );
         }
 
         const newlyCompleted = activeJobs.filter(j => j.amountMs <= 0);
@@ -2730,11 +2735,12 @@ function simulateWorkAllocation(agendaData = state.agenda, horizonMs = null, onl
     overflowJobs.push(job);
   }
 
-  Object.values(taskOverflows).forEach(amount => {
+  Object.entries(taskOverflows).forEach(([taskId, amount]) => {
     requiredWorkTodayMs += amount;
+    requiredWorkTodayByTask.set(taskId, (requiredWorkTodayByTask.get(taskId) || 0) + amount);
   });
 
-  return { markers, requiredWorkTodayMs, requiredSlotMs, overflowJobs };
+  return { markers, requiredWorkTodayMs, requiredWorkTodayByTask, requiredSlotMs, overflowJobs };
 }
 
 function getScaleFreeTimeMs(scale, agendaData = state.agenda) {
@@ -2757,9 +2763,74 @@ function getScaleFreeTimeMs(scale, agendaData = state.agenda) {
   return workable - required;
 }
 
-function getRequiredWorkByDeadlineMs(targetEndMs, agendaData = state.agenda) {
-  const sim = simulateWorkAllocation(agendaData);
-  return sim.requiredWorkTodayMs;
+function formatAlertMinutes(totalMinutes) {
+  const m = Math.max(0, Math.round(totalMinutes));
+  if (m === 0) return "0m";
+  const days = Math.floor(m / 1440);
+  const hours = Math.floor((m % 1440) / 60);
+  const minutes = m % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours === 0) return `${minutes}m`;
+  if (minutes === 0) return `${hours}h`;
+  return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+}
+
+function buildTimeAlert(availableMs, requiredMs) {
+  const availableMin = Math.floor(Math.max(0, availableMs) / 60000);
+  const requiredMin = Math.ceil(Math.max(0, requiredMs) / 60000);
+  const isShort = requiredMin > availableMin;
+  const fmt = formatAlertMinutes;
+
+  if (isShort) {
+    const fitPct = (availableMin / requiredMin) * 100;
+    const shortMin = requiredMin - availableMin;
+    const top = availableMin > 0
+      ? `<div class="ta-group" style="width:${fitPct}%">
+           <span class="ta-label ta-green">${fmt(availableMin)} will fit</span>
+           <span class="ta-bracket ta-bracket-top"></span>
+         </div>`
+      : `<span class="ta-label ta-red">Nothing will fit</span>`;
+    return {
+      title: `You're ${fmt(shortMin)} short today`,
+      bodyHtml: `
+        <div class="ta-chart" role="img"
+          aria-label="${fmt(availableMin)} of ${fmt(requiredMin)} of work will fit in the time left today">
+          <div class="ta-row">${top}</div>
+          <div class="ta-bar ta-bar-short"><div class="ta-fill" style="width:${fitPct}%"></div></div>
+          <div class="ta-row">
+            <div class="ta-group" style="width:100%">
+              <span class="ta-bracket ta-bracket-bottom"></span>
+              <span class="ta-label">${fmt(requiredMin)} of work left</span>
+            </div>
+          </div>
+        </div>`
+    };
+  }
+
+  const spareMin = availableMin - requiredMin;
+  const workPct = (requiredMin / availableMin) * 100;
+  const sparePct = 100 - workPct;
+  const bottom = spareMin > 0
+    ? `<div class="ta-group ta-group-end" style="width:${sparePct}%">
+         <span class="ta-bracket ta-bracket-bottom"></span>
+         <span class="ta-label">${fmt(spareMin)} free</span>
+       </div>`
+    : "";
+  return {
+    title: spareMin > 0 ? `${fmt(spareMin)} free time left` : "No free time left",
+    bodyHtml: `
+      <div class="ta-chart" role="img"
+        aria-label="${fmt(requiredMin)} of work to do, ${fmt(spareMin)} of free time left">
+        <div class="ta-row">
+          <div class="ta-group" style="width:${workPct}%">
+            <span class="ta-label ta-green">${fmt(requiredMin)} of work to do</span>
+            <span class="ta-bracket ta-bracket-top"></span>
+          </div>
+        </div>
+        <div class="ta-bar"><div class="ta-fill" style="width:${workPct}%"></div></div>
+        <div class="ta-row">${bottom}</div>
+      </div>`
+  };
 }
 
 function UpdateTimeScalesRender(agendaData = state.agenda) {
@@ -2767,8 +2838,8 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
   let timeScaleContainers = document.querySelectorAll(".time-scale");
   const now = new Date();
   const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
-
-  const requiredWorkTodayMs = getRequiredWorkByDeadlineMs(endOfDay, agendaData);
+  const workAllocation = simulateWorkAllocation(agendaData);
+  const requiredWorkTodayMs = workAllocation.requiredWorkTodayMs;
   const todayWorkableRemainingMs = getWorkableTimeBetween(now.getTime(), endOfDay, agendaData);
   const freeTimeWarningThresholdMs = 5 * 60 * 1000;
   const isBehindSchedule = requiredWorkTodayMs > 0 && todayWorkableRemainingMs < requiredWorkTodayMs;
@@ -2776,12 +2847,14 @@ function UpdateTimeScalesRender(agendaData = state.agenda) {
   if (isLowFreeTimeWarning) {
     if (!hasRungToday) {
       ring();
-      document.getElementById("modal-title").innerText = "Time Alert";
-      const lowFreeTimeMessage = todayWorkableRemainingMs <= freeTimeWarningThresholdMs
-        ? `<p>Time to start working on your tasks!</p><p>You have less than 5 minutes of free time left today.</p>`
-        : `<p>Time to start working on your tasks!</p><p>You only have ${formatDuration(todayWorkableRemainingMs)} of workable time left today, but still need ${formatDuration(requiredWorkTodayMs)} to meet your goals.</p>`;
-      document.getElementById("modal-body").innerHTML = lowFreeTimeMessage;
-      document.getElementById("btn-submit").innerText = "I'll start working!";
+      const alert = buildTimeAlert(
+        Math.max(0, todayWorkableRemainingMs),
+        Math.max(0, requiredWorkTodayMs)
+      );
+      document.getElementById("modal-title").innerText = alert.title;
+      document.getElementById("modal-body").innerHTML = alert.bodyHtml;
+      document.getElementById("modal").classList.add("time-alert");
+      document.getElementById("btn-submit").innerText = "Got it";
       document.getElementById("btn-submit").onclick = function() { closeModal("modal"); };
       openModal("modal");
       hasRungToday = true;
@@ -4447,7 +4520,7 @@ const closeModal = (id) => {
   if (cancelButton) cancelButton.style.display = "";
   const closeButton = document.querySelector(".close-btn");
   if (closeButton) closeButton.style.display = "";
-  document.getElementById(id).classList.remove('active');
+  document.getElementById(id).classList.remove('active', 'time-alert');
 };
 
 function showLoading() { document.getElementById("loading-overlay").classList.remove("hidden"); }
