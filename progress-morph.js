@@ -11,7 +11,7 @@ const STAGGER = 55;
 const DETAIL_OVERLAY_PROPERTIES = ["position", "left", "top", "width", "height", "z-index", "pointer-events"];
 const detailOverlayStyles = new WeakMap();
 const clamp = (v) => Math.max(0, Math.min(1, v));
-const ease = (v) => { v = clamp(v); return v * v * v * (v * (v * 6 - 15) + 10); };
+export const ease = (v) => { v = clamp(v); return v * v * v * (v * (v * 6 - 15) + 10); };
 const lerp = (a, b, t) => a + (b - a) * t;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const duration = () => {
@@ -253,7 +253,7 @@ export function setAllProgressItemsExpanded(expanded, update = () => {}) {
   const current = ++version;
   update();
   const details = [...document.querySelectorAll(".detail")];
-  const groups = [...document.querySelectorAll(GROUPS)];
+  const groups = [...document.querySelectorAll(GROUPS)].filter((group) => !group.closest("#focused-task-root"));
   details.forEach((item) => {
     item.getAnimations().forEach((animation) => animation.cancel());
     restoreDetailOverlay(item);
@@ -299,5 +299,62 @@ export function setAllProgressItemsExpanded(expanded, update = () => {}) {
 
 window.toggleProgressGroup = (button) => {
   const group = button.parentElement;
+  if (group.closest("#focused-task-root")) return;
   morph([group], () => setGroup(group, !isOpen(group)));
 };
+
+export function flyProgress(group, cardBoxes, cardOpen, opening, time) {
+  return Promise.all([...group.querySelectorAll(BARS)].map((bar) => {
+    const item = bar.closest(ITEMS);
+    const card = item ? cardBoxes.get(item.dataset.scaleId) : null;
+    if (!card) return Promise.resolve();
+
+    bar._flyDone?.();
+    cancelAnimationFrame(bar._frame);
+    bar._frame = 0;
+    const full = box(bar);
+    const begin = performance.now();
+    return new Promise((done) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cancelAnimationFrame(bar._frame);
+        bar._frame = 0;
+        if (bar._flyDone === finish) delete bar._flyDone;
+        if (opening) {
+          delete bar._open;
+          delete bar._closed;
+        }
+        done();
+      };
+      bar._flyDone = finish;
+
+      const step = (now) => {
+        if (!bar.isConnected) return finish();
+        const k = time ? clamp((now - begin) / time) : 1;
+        const q = opening ? k : 1 - k;
+        if (cardOpen) {
+          const m = ease(q);
+          bar._t = 1;
+          bar._open = Object.fromEntries(["x", "y", "w", "h"].map((property) => [
+            property,
+            lerp(card[property], full[property], m)
+          ]));
+        } else {
+          bar._t = q;
+          bar._closed = card;
+          bar._open = full;
+        }
+        draw(bar);
+        if (k < 1) {
+          bar._frame = requestAnimationFrame(step);
+          return;
+        }
+        bar._frame = 0;
+        finish();
+      };
+      step(begin);
+    });
+  }));
+}

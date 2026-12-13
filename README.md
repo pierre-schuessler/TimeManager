@@ -11,6 +11,7 @@ The app is organized around three main views:
    - Assign a target amount of work to each task for each time scale.
    - Start and stop timers directly from the task list.
    - Mark tasks as habits and keep progress streaks for recurring work.
+   - Open a focused full-screen task view with progress details and subtasks.
    - Add subtasks with optional deadlines and study-day tracking.
 
 2. Time scales

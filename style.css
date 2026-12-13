@@ -579,6 +579,234 @@ h3 {
     opacity: 0.9;
 }
 
+body.focused-task-open {
+    overflow: hidden;
+}
+
+#focused-task-root {
+    position: fixed;
+    inset: 0;
+    display: none;
+    z-index: 20;
+    box-sizing: border-box;
+    background: none;
+}
+
+#focused-task-root.active {
+    display: grid;
+    place-items: center;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px 12px;
+}
+
+.focused-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background: rgba(15, 23, 42, 0.18);
+    backdrop-filter: blur(9px) saturate(1.6);
+    -webkit-backdrop-filter: blur(9px) saturate(1.6);
+}
+
+.focused-glass {
+    position: fixed;
+    z-index: 1;
+    box-sizing: border-box;
+    border-radius: 26px;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.55) 50%, rgba(255, 255, 255, 0.7));
+    backdrop-filter: blur(30px) saturate(1.8);
+    -webkit-backdrop-filter: blur(30px) saturate(1.8);
+    box-shadow: 0 30px 70px rgba(15, 23, 42, 0.35), inset 0 1px 1px #fff;
+    pointer-events: none;
+}
+
+#focused-task-root .focused-task-card,
+#focused-task-root .focused-task-card:hover,
+#focused-task-root .focused-task-card.active,
+#focused-task-root .focused-task-card.active:hover {
+    position: relative;
+    box-sizing: border-box;
+    width: min(640px, 100%);
+    height: auto;
+    min-height: 0;
+    max-height: calc(100dvh - 32px);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    z-index: 2;
+}
+
+#focused-task-root .focused-task-card::-webkit-scrollbar {
+    display: none;
+}
+
+#focused-task-root .focused-task-card.is-flying {
+    overflow: visible !important;
+}
+
+#focused-task-root:has(.focused-task-card.active) .focused-glass {
+    background: rgba(132, 238, 132, 0.75);
+}
+
+.focused-task-content {
+    box-sizing: border-box;
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 16px;
+}
+
+.focused-task-header {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+
+.focused-task-name {
+    flex: 1 1 10rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.focused-task-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: auto;
+}
+
+.focused-task-back,
+.focused-task-gear,
+.open-task-button,
+.focused-subtask-gear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: rgba(255, 255, 255, 0.75);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+}
+
+.focused-task-back,
+.focused-task-gear {
+    min-width: 2.2rem;
+    min-height: 2.2rem;
+}
+
+.focused-task-back {
+    font-size: 1.35rem;
+    line-height: 1;
+}
+
+.focused-task-progress-shell {
+    display: block;
+    margin: 0 0 1rem;
+}
+
+#focused-task-root .focused-task-progress-shell > .task-progress-list,
+#focused-task-root .focused-task-progress-shell > .task-progress-list:is(.hover-expanded, :has(.expanded)) {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    max-width: none;
+    flex-basis: 100%;
+    grid-auto-rows: 4.5rem;
+    order: 0;
+    gap: 0.45rem;
+}
+
+.focused-task-progress-shell .task-progress-row {
+    min-height: 4.5rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border-lighter);
+    background: rgba(255, 255, 255, 0.35);
+}
+
+.focused-task-subtasks {
+    margin: 1rem 0 0 !important;
+}
+
+.focused-new-subtask {
+    width: 100%;
+    margin: 0 0 0.65rem !important;
+}
+
+.focused-subtask-entry {
+    margin-bottom: 0.4rem;
+}
+
+.focused-subtask-row {
+    width: 100%;
+    box-sizing: border-box;
+    flex-wrap: wrap;
+}
+
+#focused-task-root .focused-subtask-row,
+#focused-task-root .focused-subtask-row:hover {
+    background: rgba(255, 255, 255, 0.65);
+}
+
+.focused-subtask-row > div:last-child {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.focused-subtask-row .subtask-description {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+
+.focused-subtask-row .subtask-description-indicator {
+    display: none;
+}
+
+.focused-subtask-gear {
+    min-width: 1.9rem;
+    min-height: 1.9rem;
+    transition: transform 0.2s ease;
+}
+
+.focused-subtask-gear:hover {
+    transform: rotate(45deg);
+}
+
+.open-task-button {
+    width: 2rem;
+    height: 2rem;
+    padding: 0.25rem;
+    transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.open-task-button:hover {
+    transform: translateX(3px);
+}
+
+.open-task-button svg {
+    width: 1.2rem;
+    height: 1.2rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .open-task-button,
+    .focused-subtask-gear {
+        transition: none;
+    }
+}
+
 @keyframes shake {
     0%, 100% { transform: translateX(0); }
     20%, 80% { transform: translateX(-5px); }
@@ -1144,6 +1372,11 @@ table > * {
         padding: var(--spacing-xl);
     }
 }
+
+html {
+    scrollbar-gutter: stable;
+}
+
 
 @media (max-width: 600px) {
     main > div,
