@@ -4519,6 +4519,10 @@ const closeModal = (id) => {
   document.getElementById(id).classList.remove('active', 'time-alert');
 };
 
+document.getElementById("modal").addEventListener("click", event => {
+  if (event.target === event.currentTarget) closeModal("modal");
+});
+
 function showLoading() { document.getElementById("loading-overlay").classList.remove("hidden"); }
 function hideLoading() { document.getElementById("loading-overlay").classList.add("hidden"); }
 
