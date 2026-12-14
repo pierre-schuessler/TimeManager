@@ -2957,13 +2957,15 @@ function UpdateTimeScalesRender(agendaData = previewAgenda || state.agenda) {
     const startTimeMs = new Date(scale.start).getTime() || currentTime;
     const durationDays = Number(scale.duration) || 0;
     const scaleEndMs = getCalendarDurationEnd(scale.start, durationDays);
-    const totalTimeMs = scaleEndMs - startTimeMs;
     const elapsedTimeEndMs = Math.min(currentTime, scaleEndMs);
-    const timeUsed = Math.max(0, elapsedTimeEndMs - startTimeMs);
     const scaleGoalMs = Object.values(state.tasks).reduce((sum, task) => {
       return sum + getProgressGoal(task, scale.id) * 1000;
     }, 0);
     const totalWorkableMs = getWorkableTimeBetween(startTimeMs, scaleEndMs, agendaData);
+    const usedWorkableMs = getWorkableTimeBetween(startTimeMs, elapsedTimeEndMs, agendaData);
+    const workableTimePercentage = totalWorkableMs > 0
+      ? Math.min(100, (usedWorkableMs / totalWorkableMs) * 100)
+      : 0;
     const rawElapsedMs = Object.values(state.tasks).reduce((sum, task) => {
       const elapsed = getProgressElapsed(task, scale.id);
       const goal = getProgressGoal(task, scale.id);
@@ -2977,7 +2979,6 @@ function UpdateTimeScalesRender(agendaData = previewAgenda || state.agenda) {
     const freeTimeUsedPercentage = initialFreeTimeMs > 0
       ? Math.min(100, Math.max(0, (freeTimeUsedMs / initialFreeTimeMs) * 100))
       : (freeTimeUsedMs > 0 ? 100 : 0);
-    const timePercentage = (totalTimeMs > 0 && !isNaN(timeUsed)) ? Math.min(100, Math.max(0, (timeUsed / totalTimeMs) * 100)) : 0;
 
     const requiredElapsedForFreeTimePercentage = (freeTimeUsedPercentage / 100) * totals.goal;
     const additionalElapsedNeeded = requiredElapsedForFreeTimePercentage - totals.elapsed;
@@ -3082,12 +3083,12 @@ function UpdateTimeScalesRender(agendaData = previewAgenda || state.agenda) {
           break;
         }
         case "Time": {
-          valueLabel.textContent = `${timePercentage.toFixed(1)}%`;
-          summaryLabel.textContent = `${formatDuration(Math.max(0, totalTimeMs - timeUsed))} left`;
-          expandedLabel.textContent = `${formatDuration(timeUsed)} / ${formatDuration(totalTimeMs)}`;
-          circlePercentage = timePercentage;
+          valueLabel.textContent = `${workableTimePercentage.toFixed(1)}%`;
+          summaryLabel.textContent = `${formatDuration(Math.max(0, totalWorkableMs - usedWorkableMs))} left`;
+          expandedLabel.textContent = `${formatDuration(usedWorkableMs)} / ${formatDuration(totalWorkableMs)}`;
+          circlePercentage = workableTimePercentage;
           progressBarFill.style.left = "0%";
-          progressBarFill.style.width = `${Math.min(100, timePercentage)}%`;
+          progressBarFill.style.width = `${workableTimePercentage}%`;
           progressBarFill.style.backgroundColor = "";
           break;
         }
