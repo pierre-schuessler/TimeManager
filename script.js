@@ -2907,7 +2907,7 @@ function buildTimeAlert(availableMs, requiredMs) {
   };
 }
 
-function UpdateTimeScalesRender(agendaData = state.agenda) {
+function UpdateTimeScalesRender(agendaData = previewAgenda || state.agenda) {
   checkTimeScaleDone();
   let timeScaleContainers = document.querySelectorAll(".time-scale");
   const now = new Date();
@@ -3235,7 +3235,7 @@ function getPastRequiredSlots(agendaData, overflowJobs) {
   return pastRequiredSlotMs;
 }
 
-function updateCurrentTimeLine(agendaData = state.agenda) {
+function updateCurrentTimeLine(agendaData = previewAgenda || state.agenda) {
   const container = document.getElementById("root-agenda");
   const table = document.getElementById("agenda-table");
   if (!container || !table) return;
@@ -3605,10 +3605,7 @@ const isinBox = (target, side1, side2) => {
   return (target.day >= Math.min(side1.day, side2.day) && target.day <= Math.max(side1.day, side2.day) && target.time >= Math.min(side1.time, side2.time) && target.time <= Math.max(side1.time, side2.time))
 }
 
-const updatePreview = (startCellData, currentHoverData) => {
-  const previewAgenda = (startCellData && currentHoverData) ? getPreviewAgenda(startCellData, currentHoverData) : state.agenda;
-  updateCurrentTimeLine(previewAgenda);
-};
+let previewAgenda = null; // non-null only while dragging in busy mode
 
 let agendaMode = 'busy';
 window.setAgendaMode = (mode) => { agendaMode = mode; RenderAgenda(); };
@@ -3786,6 +3783,16 @@ function buildAgendaSelector() {
   const table = document.getElementById("agenda-table");
   let startCellData = null; let currentHoverData = null;
 
+  // Clear anything left over if the agenda was re-rendered mid-drag
+  previewAgenda = null;
+  isEditingAgenda = false;
+
+  const showPreview = () => {
+    previewAgenda = getPreviewAgenda(startCellData, currentHoverData);
+    updateCurrentTimeLine();
+    UpdateTimeScalesRender();
+  };
+
   const getPreviewAgenda = (start, current) => {
     let previewAgenda = JSON.parse(JSON.stringify(state.agenda));
     document.querySelectorAll('.agenda-cell').forEach(cell => {
@@ -3816,8 +3823,7 @@ function buildAgendaSelector() {
       if (agendaMode === 'work') {
         drawWorkSelection(startCellData, currentHoverData);
       } else {
-        updatePreview(startCellData, currentHoverData);
-        UpdateTimeScalesRender(getPreviewAgenda(startCellData, currentHoverData));
+        showPreview();
       }
       isEditingAgenda = true;
     }
@@ -3829,8 +3835,7 @@ function buildAgendaSelector() {
       if (agendaMode === 'work') {
         drawWorkSelection(startCellData, currentHoverData);
       } else {
-        updatePreview(startCellData, currentHoverData);
-        UpdateTimeScalesRender(getPreviewAgenda(startCellData, currentHoverData));
+        showPreview();
       }
     }
   });
@@ -3864,7 +3869,8 @@ function buildAgendaSelector() {
         }
       });
       startCellData = null; currentHoverData = null; isEditingAgenda = false;
-      Save(true); UpdateTimeScalesRender(); updatePreview();
+      previewAgenda = null;
+      Save(true); UpdateTimeScalesRender(); updateCurrentTimeLine();
     }
   };
   document.addEventListener("mouseup", window.agendaMouseUpHandler);
