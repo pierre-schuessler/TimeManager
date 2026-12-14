@@ -1750,10 +1750,12 @@ function renderTaskProgressList(task, escapeStr, firstRender = false, inFocusedV
         const elapsed = new Date((Number(time.elapsed) || 0) * 1000).toISOString().substring(11, 19);
         const goal = new Date(goalValue * 1000).toISOString().substring(11, 19);
         const remaining = new Date(Math.max(0, goalValue - (Number(time.elapsed) || 0)) * 1000).toISOString().substring(11, 19);
+        let indicatorLabel = `${Math.round(progress)}%`;
         let labelMiddle = `${progress.toFixed(1)}%`;
         let labelRight = `${remaining} left`;
         let expandedDetail = `${elapsed} / ${goal}`;
         if (task.isHabit) {
+          indicatorLabel = `${time.sessions || 0} / ${time.targetSessions || 0}`;
           labelMiddle = `${time.sessions || 0} / ${time.targetSessions || 0}`;
           const sessionsLeft = Math.max(0, (time.targetSessions || 0) - (time.sessions || 0));
           labelRight = `${sessionsLeft} session${sessionsLeft === 1 ? "" : "s"} left`;
@@ -1770,7 +1772,7 @@ function renderTaskProgressList(task, escapeStr, firstRender = false, inFocusedV
                   <path class="progress-morph-track" fill-rule="evenodd"></path>
                   <path class="progress-morph-fill" fill-rule="evenodd"></path>
                 </svg>
-                <span class="progress-indicator-value" aria-hidden="${groupExpanded}">${Math.round(circleProgress)}%</span>
+                <span class="progress-indicator-value" aria-hidden="${groupExpanded}">${indicatorLabel}</span>
                 <span class="task-progress-summary">
                   <span class="task-progress-percent">${labelMiddle}</span>
                   <span class="task-progress-remaining">${labelRight}</span>
@@ -2257,6 +2259,9 @@ function updateTaskProgress(task, taskContainer) {
     const detailLabel = row.querySelector(".task-progress-details");
     const progressBarFill = row.querySelector(".progress-bar-fill");
     const progressIndicator = row.querySelector(".task-progress-bar");
+    const indicatorLabel = task.isHabit
+      ? `${time.sessions || 0} / ${time.targetSessions || 0}`
+      : `${Math.round(progress)}%`;
     if (task.isHabit) {
       const sessionsLeft = Math.max(0, (time.targetSessions || 0) - (time.sessions || 0));
       if (percentLabel) percentLabel.textContent = `${time.sessions || 0} / ${time.targetSessions || 0}`;
@@ -2269,7 +2274,7 @@ function updateTaskProgress(task, taskContainer) {
     }
     if (progressBarFill) progressBarFill.style.width = `${Math.min(100, progress)}%`;
     if (progressIndicator && progressBarFill) {
-      updateProgressIndicator(progressIndicator, progress, getComputedStyle(progressBarFill).backgroundColor);
+      updateProgressIndicator(progressIndicator, progress, getComputedStyle(progressBarFill).backgroundColor, indicatorLabel);
     }
   });
 }
