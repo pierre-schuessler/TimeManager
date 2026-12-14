@@ -34,6 +34,7 @@ header, main > *, footer {
 body {
     margin: var(--spacing-lg);
     background: var(--background1);
+    
 }
 
 body.active{
@@ -1496,6 +1497,7 @@ table > * {
 
 html {
     scrollbar-gutter: stable;
+    overflow-x: clip;
 }
 
 
@@ -1737,8 +1739,12 @@ textarea {
     flex: 0 1 auto; max-width: 14rem; gap: 0.12rem; order: 1; width: fit-content;
 }
 .time-scale-progress-section {
-    display: grid; grid-template-columns: repeat(auto-fit, 3.4rem); grid-auto-rows: 3.4rem;
-    justify-content: space-around; align-content: start; gap: 0.3rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(3.4rem, 1fr));
+  grid-auto-rows: 3.4rem;
+  justify-content: start;
+  align-content: start;
+  gap: 0.3rem;
 }
 .task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded)),
 .time-scale-progress-section:is(.hover-expanded, :has(.expanded)) {
