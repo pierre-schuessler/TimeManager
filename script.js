@@ -556,80 +556,117 @@ async function migrateToFirebase() {
 window.migrateToFirebase = migrateToFirebase;
 
 let isSavingLocally = false;
+function createDefaultTimeScales() {
+  const todayMidnight = new Date();
+  todayMidnight.setHours(0, 0, 0, 0);
+  const id = crypto.randomUUID();
+  return {
+    [id]: {
+      id,
+      name: "Daily",
+      duration: 1,
+      start: todayMidnight.toISOString()
+    }
+  };
+}
 
 function setupFirebaseListener() {
   const user = auth.currentUser;
   if (!user) return;
 
   const userRef = ref(db, `users/${user.uid}`);
-  
+
   onValue(userRef, (snapshot) => {
     if (isSavingLocally) {
-      isSavingLocally = false; 
+      isSavingLocally = false;
       hasSyncedWithFirebase = true;
     }
-    
-    if (snapshot.exists()) {
-      const fbData = snapshot.val();
-      let wasRunning = Object.values(state.tasks).find(t => t.running);
-      
-      let needsTasksRender = true;
-      let needsAgendaRender = true;
-      
-      const incomingTimeScales = fbData.timeScales || {};
-      let needsTimeScalesRender = JSON.stringify(state.timeScales) !== JSON.stringify(incomingTimeScales);
-      state.timeScales = incomingTimeScales;
 
-      let incomingTasks = fbData.tasks || {};
-      Object.entries(incomingTasks).forEach(([taskId, task]) => {
-        if (!task.id) task.id = taskId;
-        if (task.isHabit === undefined) task.isHabit = false;
-        if (task.sessionDuration === undefined) task.sessionDuration = 1800;
-        if (!task.times) task.times = {};
-        Object.keys(state.timeScales).forEach(scaleId => {
-          if (!task.times[scaleId]) task.times[scaleId] = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 };
-          if (task.times[scaleId].sessions === undefined) task.times[scaleId].sessions = 0;
-          if (task.times[scaleId].targetSessions === undefined) task.times[scaleId].targetSessions = 1;
-        });
-        
-        const existingSubtasks = state.tasks[task.id]?.subtasks || {};
-        const incomingNormalized = normalizeSubtasks(task.subtasks);
-        
-        Object.keys(incomingNormalized).forEach(subId => {
-          if (existingSubtasks[subId]?.deleteTimeout) {
-            incomingNormalized[subId].deleteTimeout = existingSubtasks[subId].deleteTimeout;
-            incomingNormalized[subId].done = true;
-          }
-        });
-        task.subtasks = incomingNormalized;
+    if (!snapshot.exists()) {
+      state.timeScales = createDefaultTimeScales();
+      state.tasks = {};
+      state.agenda = {};
+      state.statistics = {};
+      hasSyncedWithFirebase = true;
+
+      isSavingLocally = true;
+      set(userRef, {
+        timeScales: state.timeScales,
+        tasks: state.tasks,
+        agenda: state.agenda,
+        statistics: state.statistics
+      }).catch((error) => {
+        isSavingLocally = false;
+        console.error("Failed to initialize new user data:", error);
       });
-      state.tasks = incomingTasks;
-      
-      state.agenda = fbData.agenda || {};
-      state.statistics = fbData.statistics || {};
 
-      showGiveUpReminder();
-
-      let isRunningNow = Object.values(state.tasks).find(t => t.running);
-
-      if (isRunningNow && (!wasRunning || wasRunning.id !== isRunningNow.id)) {
-        document.body.classList.add("active");
-        startTime = isRunningNow.startedAt || new Date().getTime();
-        startCounters = getTimerBaseline(isRunningNow);
-        lastTime = getAgendaRecordedAt(isRunningNow, startTime);
-        catchUpLocalAgenda();
-        timerWorker.postMessage('start');
-      } else if (isRunningNow && wasRunning && wasRunning.id === isRunningNow.id) {
-        catchUpLocalAgenda();
-      } else if (!isRunningNow && wasRunning) {
-        document.body.classList.remove("active");
-        timerWorker.postMessage('stop');
-      }
-
-      if (needsTasksRender) RenderTasks();
-      if (needsTimeScalesRender) RenderTimeScales();
-      if (needsAgendaRender) RenderAgenda();
+      RenderTasks();
+      RenderTimeScales();
+      RenderAgenda();
+      return;
     }
+
+    const fbData = snapshot.val();
+    let wasRunning = Object.values(state.tasks).find(t => t.running);
+
+    let needsTasksRender = true;
+    let needsAgendaRender = true;
+
+    const incomingTimeScales = fbData.timeScales && Object.keys(fbData.timeScales).length > 0
+      ? fbData.timeScales
+      : createDefaultTimeScales();
+    let needsTimeScalesRender = JSON.stringify(state.timeScales) !== JSON.stringify(incomingTimeScales);
+    state.timeScales = incomingTimeScales;
+
+    let incomingTasks = fbData.tasks || {};
+    Object.entries(incomingTasks).forEach(([taskId, task]) => {
+      if (!task.id) task.id = taskId;
+      if (task.isHabit === undefined) task.isHabit = false;
+      if (task.sessionDuration === undefined) task.sessionDuration = 1800;
+      if (!task.times) task.times = {};
+      Object.keys(state.timeScales).forEach(scaleId => {
+        if (!task.times[scaleId]) task.times[scaleId] = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 };
+        if (task.times[scaleId].sessions === undefined) task.times[scaleId].sessions = 0;
+        if (task.times[scaleId].targetSessions === undefined) task.times[scaleId].targetSessions = 1;
+      });
+
+      const existingSubtasks = state.tasks[task.id]?.subtasks || {};
+      const incomingNormalized = normalizeSubtasks(task.subtasks);
+
+      Object.keys(incomingNormalized).forEach(subId => {
+        if (existingSubtasks[subId]?.deleteTimeout) {
+          incomingNormalized[subId].deleteTimeout = existingSubtasks[subId].deleteTimeout;
+          incomingNormalized[subId].done = true;
+        }
+      });
+      task.subtasks = incomingNormalized;
+    });
+    state.tasks = incomingTasks;
+
+    state.agenda = fbData.agenda || {};
+    state.statistics = fbData.statistics || {};
+
+    showGiveUpReminder();
+
+    let isRunningNow = Object.values(state.tasks).find(t => t.running);
+
+    if (isRunningNow && (!wasRunning || wasRunning.id !== isRunningNow.id)) {
+      document.body.classList.add("active");
+      startTime = isRunningNow.startedAt || new Date().getTime();
+      startCounters = getTimerBaseline(isRunningNow);
+      lastTime = getAgendaRecordedAt(isRunningNow, startTime);
+      catchUpLocalAgenda();
+      timerWorker.postMessage('start');
+    } else if (isRunningNow && wasRunning && wasRunning.id === isRunningNow.id) {
+      catchUpLocalAgenda();
+    } else if (!isRunningNow && wasRunning) {
+      document.body.classList.remove("active");
+      timerWorker.postMessage('stop');
+    }
+
+    if (needsTasksRender) RenderTasks();
+    if (needsTimeScalesRender) RenderTimeScales();
+    if (needsAgendaRender) RenderAgenda();
     hasSyncedWithFirebase = true;
   }, (error) => {
     console.error(error);
@@ -658,7 +695,7 @@ async function Load() {
       tasks: localStorage.getItem("tasks"),
       agenda: localStorage.getItem("agenda"),
       statistics: localStorage.getItem("statistics")
-    }
+    };
   }
 
   let todayMidnight = new Date();
@@ -666,8 +703,7 @@ async function Load() {
 
   state.timeScales = rawData.timeScales ? JSON.parse(rawData.timeScales) : {};
   if (Object.keys(state.timeScales).length === 0) {
-    const id = crypto.randomUUID();
-    state.timeScales[id] = { id: id, name: "Daily", duration: 1, start: todayMidnight.toISOString() };
+    state.timeScales = createDefaultTimeScales();
   }
 
   state.tasks = rawData.tasks ? JSON.parse(rawData.tasks) : {};
@@ -683,6 +719,7 @@ async function Load() {
     });
     task.subtasks = normalizeSubtasks(task.subtasks);
   });
+
   let rawAgenda = rawData.agenda ? JSON.parse(rawData.agenda) : {};
   state.agenda = {};
   Object.entries(rawAgenda).forEach(([iso, item]) => {
