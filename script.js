@@ -296,6 +296,55 @@ function isRealProgressStat(stat) {
   return !!stat && typeof stat === 'object' && stat.name !== 'User Gave Up';
 }
 
+let hasPrunedLeadingZeroStats = false;
+
+function getStatTotalWork(stat) {
+  const taskWork = (stat.tasks || []).reduce((sum, task) => {
+    const val = task.rawElapsed !== undefined ? Number(task.rawElapsed) : Number(task.elapsed) || 0;
+    return sum + Math.max(0, val);
+  }, 0);
+  return Math.max(taskWork, Number(stat.timeWorked) || 0);
+}
+
+function hasRecordedScaleWork(scaleId) {
+  return Object.values(state.statistics || {}).some(stat =>
+    isRealProgressStat(stat) && stat.scaleId === scaleId && getStatTotalWork(stat) > 0
+  );
+}
+
+function pruneLeadingZeroStats() {
+  if (hasPrunedLeadingZeroStats) return false;
+  hasPrunedLeadingZeroStats = true;
+
+  const entries = Object.entries(state.statistics || {});
+  const byScale = new Map();
+
+  entries.forEach(([statId, stat]) => {
+    if (!isRealProgressStat(stat) || !stat.scaleId) return;
+    if (!byScale.has(stat.scaleId)) byScale.set(stat.scaleId, []);
+    byScale.get(stat.scaleId).push([statId, stat]);
+  });
+
+  let removedAny = false;
+
+  byScale.forEach((scaleEntries) => {
+    scaleEntries.sort((a, b) => new Date(a[1].start) - new Date(b[1].start));
+
+    const firstWorkIndex = scaleEntries.findIndex(([, stat]) => getStatTotalWork(stat) > 0);
+    const cutoff = firstWorkIndex === -1 ? scaleEntries.length : firstWorkIndex;
+
+    for (let i = 0; i < cutoff; i++) {
+      const [statId] = scaleEntries[i];
+      if (getStatTotalWork(state.statistics[statId]) === 0) {
+        delete state.statistics[statId];
+        removedAny = true;
+      }
+    }
+  });
+
+  return removedAny;
+}
+
 function getGiveUpEvents() {
   return Object.values(state.statistics || {})
     .filter(stat => stat && typeof stat === 'object' && stat.name === 'User Gave Up' && stat.start)
@@ -703,7 +752,8 @@ async function Load() {
 
   state.timeScales = rawData.timeScales ? JSON.parse(rawData.timeScales) : {};
   if (Object.keys(state.timeScales).length === 0) {
-    state.timeScales = createDefaultTimeScales();
+    const id = crypto.randomUUID();
+    state.timeScales[id] = { id: id, name: "Daily", duration: 1, start: todayMidnight.toISOString() };
   }
 
   state.tasks = rawData.tasks ? JSON.parse(rawData.tasks) : {};
@@ -729,6 +779,9 @@ async function Load() {
   });
 
   state.statistics = rawData.statistics ? JSON.parse(rawData.statistics) : {};
+  if (pruneLeadingZeroStats()) {
+    Save(true);
+  }
   showGiveUpReminder();
 }
 
@@ -3992,31 +4045,33 @@ function checkTimeScaleDone() {
           missedThisCheck = true;
         }
 
-        const statId = crypto.randomUUID();
-        state.statistics[statId] = {
-          id: statId,
-          scaleId: scale.id,
-          name: scale.name,
-          timeWorked: totals.elapsed,
-          goal: totals.goal,
-          duration: scale.duration,
-          start: new Date(scaleStartMs).toISOString(),
-          tasks: Object.entries(state.tasks).map(([taskId, task]) => {
-            const elapsed = getRunningTaskElapsed(task, scaleStartMs, cycleEndMs, isFirstMissedCycle);
-            const rawElapsed = getRunningTaskRawElapsed(task, scaleStartMs, cycleEndMs, isFirstMissedCycle); 
+        if (totals.elapsed > 0 || hasRecordedScaleWork(scale.id)) {
+          const statId = crypto.randomUUID();
+          state.statistics[statId] = {
+            id: statId,
+            scaleId: scale.id,
+            name: scale.name,
+            timeWorked: totals.elapsed,
+            goal: totals.goal,
+            duration: scale.duration,
+            start: new Date(scaleStartMs).toISOString(),
+            tasks: Object.entries(state.tasks).map(([taskId, task]) => {
+              const elapsed = getRunningTaskElapsed(task, scaleStartMs, cycleEndMs, isFirstMissedCycle);
+              const rawElapsed = getRunningTaskRawElapsed(task, scaleStartMs, cycleEndMs, isFirstMissedCycle);
 
-            return { 
-              id: task.id || taskId,
-              name: task.name, 
-              isHabit: task.isHabit,
-              sessions: task.times[scale.id]?.sessions || 0,
-              targetSessions: task.times[scale.id]?.targetSessions || 0,
-              elapsed: Math.round(elapsed),
-              rawElapsed: Math.round(rawElapsed),
-              goal: Math.round(task.times[scale.id]?.goal || 0)
-            }
-          })
-        };
+              return {
+                id: task.id || taskId,
+                name: task.name,
+                isHabit: task.isHabit,
+                sessions: task.times[scale.id]?.sessions || 0,
+                targetSessions: task.times[scale.id]?.targetSessions || 0,
+                elapsed: Math.round(elapsed),
+                rawElapsed: Math.round(rawElapsed),
+                goal: Math.round(task.times[scale.id]?.goal || 0)
+              };
+            })
+          };
+        }
 
         scaleStartMs = cycleEndMs;
         scaleEndMs = getCalendarDurationEnd(new Date(scaleStartMs), scale.duration);
