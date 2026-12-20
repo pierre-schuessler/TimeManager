@@ -188,6 +188,10 @@ async function boot() {
     }
     if (meta?.source === "remote") {
       const structural = meta.structural || {};
+      // A task started or stopped on another device must also toggle the
+      // page-wide working background, not just the task card.
+      const anyRunning = Object.values(tasksMap()).some((task) => task?.running);
+      document.body.classList.toggle("active", anyRunning);
       // Firebase echoes our own tick writes. Only rebuild a view when its
       // structure actually changed (new/removed/renamed/edited tasks or
       // scales); otherwise patch progress values in place.

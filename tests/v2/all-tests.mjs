@@ -1867,6 +1867,42 @@ test('e2e / boot', 'a remote update to the visible agenda day repaints the grid'
   });
 });
 
+test('e2e / boot', 'a remote task start turns the page background green and a remote stop clears it', async () => {
+  const cloudTask = mkTask('t1', 'Cloud task');
+  const baseData = (running) => ({
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: {
+          t1: {
+            ...cloudTask,
+            running,
+            startedAt: NOW,
+            lastTimerUpdateAt: NOW,
+            agendaRecordedAt: NOW,
+          },
+        },
+        statistics: {},
+      },
+    },
+  });
+  await withApp({
+    now: NOW,
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data: baseData(false) },
+  }, async (h) => {
+    await h.settle(4);
+    eq(h.document.body.classList.contains('active'), false, 'page background idle initially');
+    h.sdk.replaceData(baseData(true));
+    await h.settle(4);
+    ok(h.document.body.classList.contains('active'), 'page background turns green on remote start');
+    ok(cardOf(h, 't1')?.classList.contains('active'), 'task card turns green too');
+    h.sdk.replaceData(baseData(false));
+    await h.settle(4);
+    eq(h.document.body.classList.contains('active'), false, 'page background clears on remote stop');
+    eq(cardOf(h, 't1')?.classList.contains('active'), false, 'task card clears too');
+  });
+});
+
 __section('e2e / tasks');
 
 test('e2e / tasks', 'creating a standard task via the modal persists under v2 keys and renders its card', async () => {
