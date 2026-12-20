@@ -119,6 +119,13 @@ export function orderByKey() {
   return registerOwner(lastSdk.orderByKey(), lastSdk);
 }
 
+export function startAt(value) {
+  if (!lastSdk || typeof lastSdk.startAt !== 'function') {
+    throw new Error('No Firebase SDK is configured for this test.');
+  }
+  return registerOwner(lastSdk.startAt(value), lastSdk);
+}
+
 export function limitToFirst(limit) {
   if (!lastSdk || typeof lastSdk.limitToFirst !== 'function') {
     throw new Error('No Firebase SDK is configured for this test.');

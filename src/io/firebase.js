@@ -20,6 +20,7 @@ import {
   onValue,
   query,
   orderByKey,
+  startAt,
   limitToFirst,
   update as firebaseUpdate,
   serverTimestamp,
@@ -124,7 +125,7 @@ export function resetFirebaseStats() {
 /**
  * Initialize (once) and return the SDK bag used across io/:
  * { app, auth, db, ref, set, get, child, onValue, query, orderByKey,
- *   limitToFirst, update, serverTimestamp, onAuthStateChanged,
+ *   startAt, limitToFirst, update, serverTimestamp, onAuthStateChanged,
  *   signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut }
  */
 export function initFirebase() {
@@ -145,6 +146,7 @@ export function initFirebase() {
     child,
     query,
     orderByKey,
+    startAt,
     limitToFirst,
     serverTimestamp,
     get: (target) => {

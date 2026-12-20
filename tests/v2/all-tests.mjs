@@ -1113,6 +1113,45 @@ check('firebase backend loadAgendaDay of a missing day only peeks one key, never
   ok(!sdk.calls.getDetails.some((c) => !c.isQuery && c.path === 'users/u9/agenda'), 'whole agenda not read');
 });
 
+check('firebase backend detects legacy entries in a mixed root where a year branch sorts first', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const legacyDay8 = new Date(2026, 2, 8, 8, 15).toISOString().split('.')[0] + 'Z';
+  const legacySameDay = new Date(2026, 2, 9, 8, 15).toISOString().split('.')[0] + 'Z';
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          agenda: {
+            '2026': {
+              '03': {
+                '09': { '08:00': { busy: true, tasksWorked: { t1: 999 } } },
+                '10': { '09:00': { busy: true, tasksWorked: {} } },
+              },
+            },
+            [legacyDay8]: { iso: legacyDay8, busy: true, tasksWorked: {} },
+            [legacySameDay]: { iso: legacySameDay, busy: false, tasksWorked: { t1: 60 } },
+          },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  // Day 8 only exists in the legacy flat map, so the year branch sorts first.
+  const day = await backend.loadAgendaDay('2026/03/08');
+  eq(day?.['08:15']?.busy, true, 'legacy-only day recovered');
+  const stored = sdk.data.users.u9.agenda;
+  eq(stored[legacyDay8], undefined, 'legacy day-8 ISO key migrated away');
+  eq(stored[legacySameDay], undefined, 'legacy day-9 ISO key migrated away');
+  ok(stored?.['2026']?.['03']?.['08']?.['08:15']?.busy, 'legacy day stored under its day');
+  eq(stored?.['2026']?.['03']?.['10']?.['09:00']?.busy, true, 'other nested day kept');
+  deepEq(stored?.['2026']?.['03']?.['09']?.['08:00'], { busy: true, tasksWorked: { t1: 999 } },
+    'nested slot preserved unchanged');
+  eq(stored?.['2026']?.['03']?.['09']?.['08:15']?.tasksWorked?.t1, 60,
+    'legacy slot merged onto the same nested day');
+});
+
 check('firebase backend loadSection("agenda") persists the converted tree immediately', async () => {
   const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
   const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
@@ -1958,6 +1997,56 @@ test('e2e / boot', 'signed-in boot with a legacy flat Firebase agenda rewrites i
     ok(!Array.isArray(user.tasks.lt1.subtasks), 'legacy subtasks stored as map in Firebase');
     eq(user.timeScales.s1.id, 's1', 'scale id persisted in Firebase');
     ok(cardOf(h, 'lt1'), 'legacy task still renders');
+  });
+});
+
+test('e2e / boot', 'mixed legacy+nested Firebase agenda survives boot and a timer start/stop without losing days', async () => {
+  const isoAt = (day, hour) => new Date(2026, 2, day, hour, 0).toISOString().split('.')[0] + 'Z';
+  const legacyDay8 = isoAt(8, 8);
+  const legacyDay9 = isoAt(9, 8);
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: { t1: mkTask('t1', 'Mixed test', 1080, 3600) },
+            statistics: {},
+            agenda: {
+              '2026': { '03': { '10': { '10:30': { busy: true, tasksWorked: {} } } } },
+              [legacyDay8]: { iso: legacyDay8, busy: true, tasksWorked: {} },
+              [legacyDay9]: { iso: legacyDay9, busy: false, tasksWorked: { t1: 900 } },
+            },
+          },
+        },
+      },
+    },
+  }, async (h) => {
+    await h.settle(6);
+    // Viewing a legacy-only day (day 8) triggers migration of the mixed root.
+    click(h.document.querySelector('[data-action="shift-prev"]'));
+    await h.settle(4);
+    click(h.document.querySelector('[data-action="shift-prev"]'));
+    await h.settle(6);
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title') || card);
+    await h.settle(4);
+    await h.advance(1200);
+    await h.settle(2);
+    await h.advance(3000);
+    await h.settle(2);
+    const running = cardOf(h, 't1');
+    click(running, running.querySelector('.task-title') || running);
+    await h.settle(4);
+    const stored = h.sdk.data.users.u9.agenda;
+    eq(stored[legacyDay8], undefined, 'old day-8 ISO key migrated');
+    eq(stored[legacyDay9], undefined, 'old day-9 ISO key migrated');
+    eq(stored?.['2026']?.['03']?.['08']?.['08:00']?.busy, true, 'day 8 busy slot preserved');
+    eq(stored?.['2026']?.['03']?.['09']?.['08:00']?.tasksWorked?.t1, 900, 'day 9 worked time preserved');
+    eq(stored?.['2026']?.['03']?.['10']?.['10:30']?.busy, true, 'existing day 10 slot preserved');
+    ok(stored?.['2026']?.['03']?.['10']?.['10:00']?.tasksWorked?.t1 > 0, 'stopped timer work stored on day 10');
   });
 });
 

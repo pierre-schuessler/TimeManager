@@ -51,17 +51,48 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       typeof sdk.limitToFirst === "function";
   }
 
+  function canRangePeekAgendaKeys() {
+    return canPeekAgendaKeys() && typeof sdk.startAt === "function";
+  }
+
+  function peekFirstAgendaKey(startAfter) {
+    const modifiers = [sdk.orderByKey()];
+    if (startAfter) modifiers.push(sdk.startAt(startAfter));
+    modifiers.push(sdk.limitToFirst(1));
+    return sdk
+      .get(sdk.query(refFor(`${base}/agenda`), ...modifiers))
+      .then((snap) => {
+        const peek = typeof snap?.val === "function" ? snap.val() : null;
+        if (!peek || typeof peek !== "object" || Array.isArray(peek)) return null;
+        return Object.keys(peek)[0] ?? null;
+      });
+  }
+
   function hasLegacyAgenda() {
     if (!legacyAgendaCheck) {
       legacyAgendaCheck = (async () => {
         if (!canPeekAgendaKeys()) return false;
-        const snap = await sdk.get(
-          sdk.query(refFor(`${base}/agenda`), sdk.orderByKey(), sdk.limitToFirst(1)),
-        );
-        const peek = typeof snap?.val === "function" ? snap.val() : null;
-        if (!peek || typeof peek !== "object" || Array.isArray(peek)) return false;
-        const firstKey = Object.keys(peek)[0];
-        return isLegacyAgendaKey(firstKey);
+        if (!canRangePeekAgendaKeys()) {
+          const firstKey = await peekFirstAgendaKey(null);
+          return isLegacyAgendaKey(firstKey);
+        }
+        // Root agenda keys are either legacy ISO timestamps or v2 year
+        // branches (`YYYY`). A year key sorts before its ISO descendants, so
+        // peek in order and jump past each year branch until a legacy key is
+        // found. This keeps reads to one key at a time and never downloads
+        // the whole agenda.
+        let cursor = null;
+        for (let attempt = 0; attempt < 64; attempt += 1) {
+          const key = await peekFirstAgendaKey(cursor);
+          if (!key) return false;
+          if (isLegacyAgendaKey(key)) return true;
+          if (/^\d{4}$/.test(key)) {
+            cursor = `${key}-`;
+            continue;
+          }
+          return false;
+        }
+        return false;
       })().catch((error) => {
         console.error("Firebase legacy agenda check failed:", error);
         return false;

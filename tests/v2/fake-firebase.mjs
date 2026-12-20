@@ -118,13 +118,17 @@ export function createFakeFirebaseSdk(options = {}) {
   function makeSnapshot(path, modifiers = []) {
     let node = getNode(path);
     if (node && typeof node === 'object' && !Array.isArray(node)) {
+      let entries = Object.entries(node).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
       for (const modifier of modifiers || []) {
         if (!modifier || typeof modifier !== 'object') continue;
-        if (modifier.__fakeModifier === 'limitToFirst') {
-          const entries = Object.entries(node).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-          node = Object.fromEntries(entries.slice(0, Math.max(0, modifier.limit)));
+        if (modifier.__fakeModifier === 'startAt') {
+          const bound = String(modifier.value ?? '');
+          entries = entries.filter(([key]) => key >= bound);
+        } else if (modifier.__fakeModifier === 'limitToFirst') {
+          entries = entries.slice(0, Math.max(0, modifier.limit));
         }
       }
+      node = Object.fromEntries(entries);
     }
     return {
       key: splitPath(path).at(-1) || null,
@@ -383,6 +387,9 @@ export function createFakeFirebaseSdk(options = {}) {
     },
     orderByKey() {
       return { __fakeModifier: 'orderByKey' };
+    },
+    startAt(value) {
+      return { __fakeModifier: 'startAt', value };
     },
     limitToFirst(limit) {
       return { __fakeModifier: 'limitToFirst', limit };

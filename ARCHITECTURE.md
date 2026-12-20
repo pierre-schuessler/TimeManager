@@ -56,7 +56,7 @@ This avoids downloading or parsing the user's entire history before showing the 
 
 When signed in, Firebase reads are scoped too. The store never subscribes to the whole `users/{uid}` tree. It keeps `onValue` listeners only on the sections it uses (`timeScales`, `tasks`, `statistics`) and on the agenda day nodes currently visible in the window. Shifting the agenda window unsubscribes the days that left and subscribes/loads the days that entered. Agenda history outside the window is neither watched nor downloaded.
 
-If a requested day node doesn't exist, the Firebase backend does a one-key `orderByKey().limitToFirst(1)` peek at the agenda root to detect legacy flat-format maps. Only when that peek indicates legacy data is the agenda read, converted, and rewritten immediately in the day-partitioned layout.
+If a requested day node doesn't exist, the Firebase backend peeks at the agenda root with one-key `orderByKey().startAt(...).limitToFirst(1)` queries to detect legacy flat-format maps. Year branches (`YYYY`) sort before ISO keys, so the peek skips past each year key in turn; this catches legacy entries in a mixed root where new day branches and old flat entries coexist. Only when a legacy key is found is the agenda read, converted, and rewritten immediately in the day-partitioned layout.
 
 ## Agenda layout
 
