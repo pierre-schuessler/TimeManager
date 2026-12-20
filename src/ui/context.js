@@ -5,6 +5,7 @@
 export const app = {
   store: null,
   auth: null,
+  friends: null,
   // timer session (owned by src/timer.js)
   startTime: undefined,
   startCounters: null,

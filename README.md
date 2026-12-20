@@ -34,6 +34,7 @@ The app is organized around three main views:
 - Detailed progress statistics and history for each time scale.
 - "Give up" lockout flow to help discourage overwork after a reset event.
 - Firebase authentication and real-time sync for account-backed data.
+- Friends: share an invite link or QR code to see friends' live working status, progress, and statistics.
 - Local migration tools for moving existing browser data into a Firebase account.
 
 ## Running the app
@@ -63,6 +64,15 @@ The app supports two storage modes:
 - Firebase-backed storage: when signed in, the app syncs the current state to Firebase Realtime Database.
 
 The UI also includes a migration action to copy local data to the active Firebase account.
+
+## Friends
+
+Friends require a signed-in Firebase account. Open **Friends** from the header to see a QR code and a copyable invite link of the form `https://<your-app>/?friend=CODE`.
+
+- **Adding friends:** Adding happens only by opening a shared invite link. Send your link through a messaging service, or let a friend scan the QR code with their phone camera, which opens the same link. Opening the link signs the visitor in if needed, adds the friend, opens the Friends panel, and removes the parameter from the URL. Opening your own link shows a playful reminder instead of adding anyone. There is no in-app code entry or scanner.
+- **Live status:** Friends see your current task while a timer runs, plus your public task, scale, and statistics summary. Updates are published on timer start/stop (and name changes), not on every tick, and only while you have friends or the Friends panel open.
+
+Firebase Realtime Database rules must allow authenticated reads of `friendCodes/{code}` and `users/{uid}/public`, owner-only writes to `profile`, `public`, and `friendCodes/{ownCode}`, and cross-user writes to `friends/{friendUid}` entries for the two people involved. See [ARCHITECTURE.md](ARCHITECTURE.md#friends) for the data model and rule details.
 
 ## Project structure
 

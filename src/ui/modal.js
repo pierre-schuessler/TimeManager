@@ -68,7 +68,11 @@ export function openModal(id = "modal") {
   document.getElementById(id)?.classList.add("active");
 }
 
+let modalOnClose = null;
+
 export function closeModal(id = "modal") {
+  const onClose = modalOnClose;
+  modalOnClose = null;
   document.getElementById("delete-button")?.remove();
   document.getElementById("move-up-button")?.remove();
   const submitButton = document.getElementById("btn-submit");
@@ -84,6 +88,13 @@ export function closeModal(id = "modal") {
   const closeButton = document.querySelector(".close-btn");
   if (closeButton) closeButton.style.display = "";
   document.getElementById(id)?.classList.remove("active", "time-alert");
+  if (typeof onClose === "function") {
+    try {
+      onClose();
+    } catch (error) {
+      console.error("modal close handler failed:", error);
+    }
+  }
 }
 
 export function showLoading() {
@@ -108,7 +119,10 @@ export function initModalChrome() {
  * Fill + show the shared modal. `onSubmit` is bound to #btn-submit;
  * `extraButtonsHtml` is inserted before #btn-submit (delete/move-up).
  */
-export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null }) {
+export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null, onClose = null }) {
+  modalOnClose = typeof onClose === "function" ? onClose : null;
+  // A normal modal replaces any time-alert styling left on the shell.
+  document.getElementById("modal")?.classList.remove("time-alert");
   document.getElementById("modal-title").innerText = title;
   document.getElementById("modal-body").innerHTML = bodyHtml;
   const submit = document.getElementById("btn-submit");

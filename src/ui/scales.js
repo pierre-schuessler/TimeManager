@@ -186,13 +186,16 @@ export function updateTimeScalesRender(agendaData = null) {
   const freeTimeWarningThresholdMs = 5 * 60 * 1000;
   const isBehindSchedule = requiredWorkTodayMs > 0 && todayWorkableRemainingMs < requiredWorkTodayMs;
   const isLowFreeTimeWarning = requiredWorkTodayMs > 0 && (todayWorkableRemainingMs <= freeTimeWarningThresholdMs || isBehindSchedule);
+  // Never hijack another open modal (task editor, Friends, etc.). The alert
+  // stays pending and appears on a later render once that modal is closed.
+  const modal = document.getElementById("modal");
+  const otherModalOpen = Boolean(modal?.classList.contains("active") && !modal.classList.contains("time-alert"));
   if (isLowFreeTimeWarning) {
-    if (!app.hasRungToday) {
+    if (!app.hasRungToday && !otherModalOpen) {
       if (app.hasEvaluatedInitialTimeAlert) ring();
       const alert = buildTimeAlert(Math.max(0, todayWorkableRemainingMs), Math.max(0, requiredWorkTodayMs));
       const titleEl = document.getElementById("modal-title");
       const bodyEl = document.getElementById("modal-body");
-      const modal = document.getElementById("modal");
       if (titleEl && bodyEl && modal) {
         titleEl.innerText = alert.title;
         bodyEl.innerHTML = alert.bodyHtml;

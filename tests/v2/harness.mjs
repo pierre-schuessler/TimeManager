@@ -200,17 +200,42 @@ export async function createApp(options = {}) {
     };
   }
 
+  const initialUrl = new URL(options.url || 'https://time-manager.test/');
   const location = {
-    href: 'https://time-manager.test/',
-    origin: 'https://time-manager.test',
-    pathname: '/',
-    search: '',
-    hash: '',
+    href: initialUrl.href,
+    origin: initialUrl.origin,
+    pathname: initialUrl.pathname,
+    search: initialUrl.search,
+    hash: initialUrl.hash,
     reloads: 0,
     reload() {
       location.reloads += 1;
     },
     assign() {},
+    replace(next) {
+      history.replaceState({}, '', next);
+    },
+  };
+
+  const applyLocationUrl = (next) => {
+    const resolved = new URL(String(next), location.href);
+    location.href = resolved.href;
+    location.origin = resolved.origin;
+    location.pathname = resolved.pathname;
+    location.search = resolved.search;
+    location.hash = resolved.hash;
+  };
+
+  const history = {
+    entries: [],
+    replaceState(state, title, next) {
+      history.entries.push({ type: 'replace', state, title, url: String(next) });
+      applyLocationUrl(next);
+    },
+    pushState(state, title, next) {
+      history.entries.push({ type: 'push', state, title, url: String(next) });
+      applyLocationUrl(next);
+    },
   };
 
   const windowListeners = new Map();
@@ -219,6 +244,7 @@ export async function createApp(options = {}) {
     localStorage: storage,
     navigator,
     location,
+    history,
     crypto,
     confirm,
     alert,
@@ -311,6 +337,7 @@ export async function createApp(options = {}) {
     localStorage: storage,
     navigator,
     location,
+    history,
     crypto,
     performance: { now: () => clock.performanceNow() },
     Date: clock.Date,
@@ -382,6 +409,7 @@ export async function createApp(options = {}) {
     controls,
     swRegistrations,
     location,
+    history,
     navigator,
     resizeObservers,
     workers,

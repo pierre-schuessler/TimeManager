@@ -126,13 +126,13 @@ const V2_FILES = [
   'src/main.js', 'src/timer.js', 'src/audio.js', 'src/progress-morph.js',
   'src/core/duration.js', 'src/core/dates.js', 'src/core/tasks.js',
   'src/core/stats.js', 'src/core/agenda.js', 'src/core/timer-math.js',
-  'src/core/sha256.js', 'src/debug-config.js',
+  'src/core/sha256.js', 'src/core/friends.js', 'src/core/qr.js', 'src/debug-config.js',
   'src/ui/modal.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
   'src/ui/tasks.js', 'src/ui/focused.js', 'src/ui/scales.js',
   'src/ui/agenda.js', 'src/ui/statistics.js', 'src/ui/help.js',
-  'src/ui/debug.js',
+  'src/ui/debug.js', 'src/ui/friends.js',
   'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js',
-  'src/io/local-backend.js', 'src/io/firebase-backend.js',
+  'src/io/local-backend.js', 'src/io/firebase-backend.js', 'src/io/friends.js',
   'ARCHITECTURE.md',
 ];
 
@@ -6884,6 +6884,1101 @@ test('e2e / remote sync', 'a task started on another device resumes in memory an
       .reduce((sum, slot) => sum + Object.values(slot?.tasksWorked || {}).reduce((a, b) => a + b, 0), 0);
     ok(work >= 600 && work <= 605, `agenda commits the away gap plus ~2s, got ${work}`);
     eq(h.document.body.classList.contains('active'), false, 'body inactive after stop');
+  });
+});
+
+/* =================================================================== */
+/*  LAYER 6 - FRIENDS: core helpers, QR encoder, io service, UI, e2e    */
+/* =================================================================== */
+
+__layer('__LAYER__ LAYER 6 - FRIENDS (core, QR, io, UI, e2e)');
+
+async function settleAsync(turns = 18) {
+  for (let i = 0; i < turns; i += 1) await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+function friendProfile(code, displayName) {
+  return {
+    friendCode: code,
+    displayName,
+    createdAt: '2026-03-01T00:00:00.000Z',
+    updatedAt: '2026-03-01T00:00:00.000Z',
+  };
+}
+
+function friendPublicRaw(displayName, overrides = {}) {
+  return {
+    displayName,
+    updatedAt: '2026-03-10T09:00:00.000Z',
+    working: false,
+    currentTask: null,
+    scales: {},
+    tasks: {},
+    statistics: { totalWork: 0, finishedTasks: 0, finishedCycles: 0, bestStreak: 0 },
+    ...overrides,
+  };
+}
+
+function friendsBaseData() {
+  return {
+    users: {
+      u9: {
+        profile: friendProfile('ABCD2345', 'Alex'),
+        public: friendPublicRaw('Alex'),
+        timeScales: dailyScale(),
+        tasks: { t1: mkTask('t1', 'Essay', 1800) },
+        statistics: {},
+        agenda: {},
+      },
+    },
+    friendCodes: { ABCD2345: { uid: 'u9' } },
+  };
+}
+
+function addFriendUser(data, uid, code, name, extra = {}) {
+  data.users[uid] = {
+    profile: friendProfile(code, name),
+    public: friendPublicRaw(name),
+    ...extra,
+  };
+  data.friendCodes[code] = { uid };
+  return data;
+}
+
+__section('friends / core');
+
+test('friends / core', 'friend codes normalize, format and generate from the safe alphabet', async () => {
+  const mod = await v2mod('src/core/friends.js', 'normalizeFriendCode');
+  const {
+    FRIEND_CODE_ALPHABET, FRIEND_CODE_LENGTH,
+    normalizeFriendCode, isValidFriendCode, formatFriendCode, generateFriendCode,
+    parseFriendPayload,
+  } = mod;
+  eq(FRIEND_CODE_LENGTH, 8);
+  ok(!/[ILO01]/.test(FRIEND_CODE_ALPHABET), 'alphabet omits ambiguous I/L/O/0/1');
+
+  eq(normalizeFriendCode('abcd-2345'), 'ABCD2345', 'formatted lowercase');
+  eq(normalizeFriendCode('  ABCD 2345 '), 'ABCD2345', 'spaces');
+  eq(normalizeFriendCode('timemanager://friend/ABCD2345'), 'ABCD2345', 'app scheme payload');
+  eq(normalizeFriendCode('https://time-manager.test/?friend=efgh-2345'), 'EFGH2345', 'invite URL');
+  eq(normalizeFriendCode('https://time-manager.test/path?x=1&friend=EFGH2345#frag'), 'EFGH2345', 'URL with extra params');
+  eq(parseFriendPayload('https://time-manager.test/?friend=EFGH2345'), 'EFGH2345', 'parseFriendPayload');
+  eq(normalizeFriendCode('ABCD234'), null, 'too short');
+  eq(normalizeFriendCode('ABCD23456'), null, 'too long');
+  eq(normalizeFriendCode('ABCD234O'), null, 'ambiguous O rejected');
+  eq(normalizeFriendCode(''), null, 'empty');
+  eq(normalizeFriendCode('https://time-manager.test/?friend=bad'), null, 'bad URL param');
+  eq(isValidFriendCode('ABCD2345'), true);
+  eq(isValidFriendCode('nope'), false);
+  eq(formatFriendCode('abcd2345'), 'ABCD-2345');
+  eq(formatFriendCode('x'), 'X', 'invalid format falls back to trimmed uppercase');
+
+  // Deterministic bytes: only 0..247 are accepted (31 * 8), so 250..255 are skipped.
+  const bytes = [250, 251, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  eq(generateFriendCode(() => bytes), '23456789', 'rejection sampling skips high bytes');
+  let calls = 0;
+  const generated = generateFriendCode((len) => {
+    calls += 1;
+    return new Uint8Array(len).fill((calls * 7) % 31);
+  });
+  eq(generated.length, 8);
+  ok([...generated].every((ch) => FRIEND_CODE_ALPHABET.includes(ch)), 'generated code uses the alphabet');
+  eq(normalizeFriendCode(generated), generated, 'generated code is valid');
+  const random = generateFriendCode();
+  eq(random.length, 8);
+  eq(normalizeFriendCode(random), random, 'default generator produces a valid code');
+});
+
+test('friends / core', 'invite URLs and QR payloads round-trip through the code parser', async () => {
+  const mod = await v2mod('src/core/friends.js', 'buildFriendInviteUrl');
+  const { buildFriendInviteUrl, buildFriendQrPayload, normalizeFriendCode } = mod;
+  eq(buildFriendInviteUrl('abcd2345', 'https://time-manager.test/'), 'https://time-manager.test/?friend=ABCD2345');
+  eq(buildFriendInviteUrl('ABCD2345', 'https://example.com/app/index.html?tab=1#top'),
+    'https://example.com/app/index.html?tab=1&friend=ABCD2345', 'keeps path + query, drops hash');
+  eq(buildFriendInviteUrl('ABCD2345', 'https://example.com/app/?friend=OLD'), 'https://example.com/app/?friend=ABCD2345',
+    'replaces an existing friend param');
+  eq(buildFriendInviteUrl('bad', 'https://x.test/'), '', 'invalid code yields empty string');
+
+  const link = buildFriendQrPayload('ABCD2345', 'https://time-manager.test/');
+  eq(link, 'https://time-manager.test/?friend=ABCD2345', 'QR encodes the shareable link');
+  eq(normalizeFriendCode(link), 'ABCD2345', 'link parses back to the code');
+  eq(buildFriendQrPayload('ABCD2345'), 'timemanager://friend/ABCD2345', 'app-less fallback payload');
+  assert.throws(() => buildFriendQrPayload('nope'), /valid friend code/, 'invalid code throws');
+});
+
+test('friends / core', 'display names sanitize, truncate and fall back sensibly', async () => {
+  const mod = await v2mod('src/core/friends.js', 'sanitizeDisplayName');
+  const { sanitizeDisplayName, defaultDisplayName, MAX_DISPLAY_NAME_LENGTH } = mod;
+  eq(MAX_DISPLAY_NAME_LENGTH, 32);
+  eq(sanitizeDisplayName('  Alex   Smith  '), 'Alex Smith', 'collapses whitespace');
+  eq(sanitizeDisplayName('Line\nBreak\tTab'), 'Line Break Tab', 'control characters become spaces');
+  eq(sanitizeDisplayName('   '), 'Friend', 'default fallback');
+  eq(sanitizeDisplayName('', 'Me'), 'Me', 'custom fallback');
+  eq(sanitizeDisplayName('x'.repeat(80)).length, 32, 'clamped to 32 chars');
+  eq(sanitizeDisplayName('\u0000\u0007'), 'Friend', 'control-only falls back');
+  eq(defaultDisplayName('alex.smith@example.com'), 'alex.smith');
+  eq(defaultDisplayName(''), 'Me', 'empty email fallback');
+});
+
+test('friends / core', 'public snapshot summarizes working state, scales, tasks and statistics', async () => {
+  const mod = await v2mod('src/core/friends.js', 'buildFriendPublicSnapshot');
+  const { buildFriendPublicSnapshot } = mod;
+  const tasks = {
+    t1: mkTask('t1', 'Writing', 1800, 3600),
+    t2: mkTask('t2', 'Reading', 3600, 3600),
+    t3: mkTask('t3', 'Running task', 600, 1200, { running: true }),
+  };
+  const scales = { s1: { id: 's1', name: 'Daily', duration: 1, start: new Date(NOW).toISOString() } };
+  const statistics = {
+    s1: {
+      id: 's1', scaleId: 's1', name: 'Daily', timeWorked: 5400, goal: 6000,
+      start: new Date(NOW).toISOString(),
+      tasks: [{ elapsed: 1800, goal: 3600 }, { elapsed: 3600, goal: 3600 }, { elapsed: 600, goal: 1200 }],
+    },
+    give: { id: 'give', name: 'User Gave Up', timeWorked: 9999 },
+  };
+  const pub = buildFriendPublicSnapshot({ profile: { displayName: '  Alex  ' }, tasks, scales, statistics, now: NOW });
+  eq(pub.displayName, 'Alex');
+  eq(Date.parse(pub.updatedAt), NOW, 'updatedAt is an ISO timestamp that parses back to now');
+  eq(pub.working, true, 'running task marks the user working');
+  deepEq(pub.currentTask, { name: 'Running task', elapsed: 600, goal: 1200 }, 'current task summary');
+  const scale = pub.scales.s1;
+  eq(scale.name, 'Daily');
+  eq(scale.elapsed, 6000, 'scale elapsed sums capped task times');
+  eq(scale.goal, 8400, 'scale goal sums task goals');
+  eq(scale.percent, 71.4, 'scale percent is rounded to one decimal');
+  eq(scale.streak, 1, 'streak read from real statistics');
+  eq(pub.tasks.t1.scales.s1.percent, 50);
+  eq(pub.tasks.t1.scales.s1.done, false);
+  eq(pub.tasks.t2.scales.s1.done, true, 'task at goal is done');
+  eq(pub.tasks.t3.running, true);
+  deepEq(pub.statistics, { totalWork: 6000, finishedTasks: 1, finishedCycles: 1, bestStreak: 1 },
+    'statistics ignore give-up entries');
+
+  const idle = buildFriendPublicSnapshot({ profile: {}, tasks: {}, scales: {}, statistics: {} });
+  eq(idle.displayName, 'Friend');
+  eq(idle.working, false);
+  eq(idle.currentTask, null);
+  deepEq(idle.scales, {});
+  deepEq(idle.tasks, {});
+  deepEq(idle.statistics, { totalWork: 0, finishedTasks: 0, finishedCycles: 0, bestStreak: 0 });
+});
+
+test('friends / core', 'remote public/profile/list shapes are sanitized defensively', async () => {
+  const mod = await v2mod('src/core/friends.js', 'normalizeFriendPublic');
+  const { normalizeFriendPublic, normalizeFriendProfile, normalizeFriendList } = mod;
+  eq(normalizeFriendPublic(null), null);
+  eq(normalizeFriendPublic([]), null);
+  eq(normalizeFriendProfile({ friendCode: 'nope' }), null, 'profile without a valid code is rejected');
+  eq(normalizeFriendProfile(null), null);
+
+  const pub = normalizeFriendPublic({
+    displayName: '  Bob\t\n ', updatedAt: 12345, working: 1,
+    currentTask: { name: 'X', elapsed: -5, goal: 'abc' },
+    scales: {
+      s1: { id: 's1', name: 'Daily', elapsed: 30.4, goal: 100, percent: 150, streak: 2 },
+      bad: null,
+      s2: { id: 's2', name: 'Second', elapsed: 5, goal: 10 },
+    },
+    tasks: {
+      t1: { id: 't1', name: 'T', running: 1, scales: { s1: { elapsed: 10, goal: 20, percent: 50, done: 1 }, bad: 'x' } },
+      t2: null,
+    },
+    statistics: { totalWork: 120, finishedTasks: 2, finishedCycles: 1, bestStreak: 3 },
+    injected: { evil: true },
+  });
+  eq(pub.displayName, 'Bob');
+  eq(pub.updatedAt, '', 'non-string timestamp dropped');
+  eq(pub.working, true);
+  deepEq(pub.currentTask, { name: 'X', elapsed: 0, goal: 0 });
+  eq(pub.scales.s1.elapsed, 30, 'rounded');
+  eq(pub.scales.s1.percent, 100, 'clamped');
+  eq(pub.scales.s1.streak, 2);
+  eq(pub.scales.bad, undefined, 'null entries dropped');
+  eq(pub.scales.s2.percent, 50, 'percent derived when missing');
+  eq(pub.tasks.t2, undefined);
+  eq(pub.tasks.t1.scales.s1.done, true);
+  eq(pub.tasks.t1.scales.bad, undefined);
+  deepEq(pub.statistics, { totalWork: 120, finishedTasks: 2, finishedCycles: 1, bestStreak: 3 });
+  eq(pub.injected, undefined, 'unknown fields dropped');
+
+  const profile = normalizeFriendProfile({
+    friendCode: 'abcd-2345', displayName: ' A  B ', createdAt: 7, updatedAt: 'x'.repeat(60),
+  });
+  eq(profile.friendCode, 'ABCD2345');
+  eq(profile.displayName, 'A B');
+  eq(profile.createdAt, '', 'non-string createdAt dropped');
+  eq(profile.updatedAt.length, 40, 'timestamps truncated');
+
+  deepEq(normalizeFriendList(null), {});
+  deepEq(normalizeFriendList([]), {});
+  deepEq(normalizeFriendList({ u2: { since: '2026-01-01' }, u3: 'weird' }),
+    { u2: { uid: 'u2', since: '2026-01-01' }, u3: { uid: 'u3', since: '' } }, 'list entries normalized');
+});
+
+test('friends / core', 'relative time and friend status labels describe activity', async () => {
+  const mod = await v2mod('src/core/friends.js', 'formatRelativeTime');
+  const { formatRelativeTime, describeFriendStatus, getFriendBestStreak } = mod;
+  eq(formatRelativeTime(NOW, NOW), 'just now');
+  eq(formatRelativeTime(NOW - 44 * SECOND, NOW), 'just now');
+  eq(formatRelativeTime(NOW - 5 * MINUTE, NOW), '5 min ago');
+  eq(formatRelativeTime(NOW - 2 * HOUR, NOW), '2h ago');
+  eq(formatRelativeTime(NOW - 3 * DAY, NOW), '3d ago');
+  eq(formatRelativeTime('not a date', NOW), '', 'invalid timestamp');
+
+  deepEq(describeFriendStatus(null, NOW), { working: false, label: 'No progress shared yet', updatedLabel: '' });
+  const working = describeFriendStatus({
+    working: true, currentTask: { name: 'Deep work' }, updatedAt: new Date(NOW - 5 * MINUTE).toISOString(),
+  }, NOW);
+  eq(working.working, true);
+  eq(working.label, 'Working on Deep work');
+  eq(working.updatedLabel, 'Updated 5 min ago');
+  eq(describeFriendStatus({ working: true }, NOW).label, 'Working now');
+  eq(describeFriendStatus({ working: false }, NOW).label, 'Not working right now');
+  eq(getFriendBestStreak({ scales: { a: { streak: 2 }, b: { streak: 5 } } }), 5);
+  eq(getFriendBestStreak(null), 0);
+});
+
+__section('friends / qr');
+
+test('friends / qr', 'QR encoder builds valid matrices with finder/timing patterns and a stable reference hash', async () => {
+  const { encodeQr, chooseQrVersion } = await v2mod('src/core/qr.js', 'encodeQr');
+  const payload = 'timemanager://friend/ABCD2345';
+  const qr = encodeQr(payload);
+  eq(qr.version, 3);
+  eq(qr.size, 29);
+  eq(qr.mask, 1);
+  eq(qr.size, 17 + qr.version * 4, 'module count formula');
+  eq(chooseQrVersion(payload), 3, 'chooseQrVersion agrees');
+
+  const m = qr.matrix;
+  eq(m.length, qr.size, 'matrix has one row per module');
+  eq(m.every((row) => row.length === qr.size), true, 'square matrix');
+  const finderAt = (ox, oy) => {
+    for (let y = 0; y < 7; y += 1) {
+      for (let x = 0; x < 7; x += 1) {
+        const ring = Math.max(Math.abs(x - 3), Math.abs(y - 3));
+        const dark = ring === 3 || ring <= 1;
+        if (Boolean(m[oy + y][ox + x]) !== dark) return false;
+      }
+    }
+    return true;
+  };
+  ok(finderAt(0, 0), 'top-left finder');
+  ok(finderAt(qr.size - 7, 0), 'top-right finder');
+  ok(finderAt(0, qr.size - 7), 'bottom-left finder');
+  for (let x = 8; x <= qr.size - 9; x += 1) {
+    eq(Boolean(m[6][x]), x % 2 === 0, `horizontal timing module ${x}`);
+    eq(Boolean(m[x][6]), x % 2 === 0, `vertical timing module ${x}`);
+  }
+
+  const bits = m.map((row) => row.map((v) => (v ? 1 : 0)).join('')).join('');
+  eq(createHash('sha256').update(bits).digest('hex'),
+    '73a9eccf59bc59186bbbc11a3b16da851b32ad648a64987c8811dcbce0fbcb0e',
+    'reference matrix fingerprint (guards encoder regressions)');
+});
+
+test('friends / qr', 'version selection covers versions 1-10, rejects oversize payloads, and SVG has quiet zone + label', async () => {
+  const { encodeQr, chooseQrVersion, qrToSvg, renderQrSvg } = await v2mod('src/core/qr.js', 'encodeQr');
+  eq(chooseQrVersion('hi'), 1);
+  eq(chooseQrVersion('x'.repeat(14)), 1);
+  eq(chooseQrVersion('x'.repeat(15)), 2);
+  eq(chooseQrVersion('x'.repeat(122)), 7);
+  eq(chooseQrVersion('x'.repeat(123)), 8);
+  eq(chooseQrVersion('x'.repeat(213)), 10);
+  eq(chooseQrVersion('x'.repeat(214)), null, 'beyond version 10');
+  assert.throws(() => encodeQr('x'.repeat(214)), /too long/, 'oversize payload throws');
+
+  const qr = encodeQr('hello');
+  eq(qr.size, 21);
+  const svg = qrToSvg(qr, { title: 'Scan <me>', border: 4 });
+  includes(svg, '<svg ', 'svg root');
+  includes(svg, 'viewBox="0 0 29 29"', '21 modules + 8 quiet border');
+  includes(svg, 'aria-label="Scan &lt;me&gt;"', 'title escaped');
+  includes(svg, 'role="img"');
+  includes(svg, '<path d="M', 'modules in a path');
+  includes(svg, '<rect width="29" height="29" fill="#ffffff"', 'light background covers quiet zone');
+  ok(!/d="[^"]*M[0-3][ ,]/.test(svg), 'no modules drawn inside the quiet zone');
+  const tight = qrToSvg(qr, { border: 0 });
+  includes(tight, 'viewBox="0 0 21 21"', 'custom border width');
+  const rendered = renderQrSvg('https://time-manager.test/?friend=ABCD2345');
+  includes(rendered, 'viewBox="0 0 37 37"', 'invite link payload fits version 3 with border 4');
+});
+
+__section('friends / io');
+
+async function makeFriendsService({ data = {}, generateCode, getPublicSnapshot } = {}) {
+  const sdk = createFakeFirebaseSdk({ data });
+  const mod = await v2mod('src/io/friends.js', 'createFriendsService');
+  const service = mod.createFriendsService({
+    sdk,
+    generateCode,
+    getPublicSnapshot: getPublicSnapshot || (() => ({ tasks: {}, scales: {}, statistics: {} })),
+  });
+  return { sdk, service, mod };
+}
+
+test('friends / io', 'activation creates profile, code index and public snapshot with scoped reads/listeners only', async () => {
+  const { sdk, service } = await makeFriendsService({ generateCode: () => 'WXYZ2345' });
+  eq((await service.addFriend('ABCD2345')).error, 'signed-out', 'addFriend before activation');
+  eq((await service.removeFriend('u2')).error, 'signed-out');
+  eq((await service.publishPublic()).error, 'signed-out');
+
+  await service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  const state = service.getState();
+  eq(state.status, 'ready');
+  eq(state.uid, 'u9');
+  eq(state.profile.friendCode, 'WXYZ2345');
+  eq(state.profile.displayName, 'alex', 'display name defaults from the email local part');
+  ok(state.profile.createdAt && state.profile.updatedAt, 'profile timestamps set');
+  ok(Number.isFinite(Date.parse(state.profile.createdAt)), 'createdAt ISO');
+
+  eq(sdk.data.users.u9.profile.friendCode, 'WXYZ2345');
+  deepEq(sdk.data.friendCodes.WXYZ2345, { uid: 'u9' }, 'code index written');
+  eq(sdk.data.users.u9.public.displayName, 'alex', 'public snapshot written');
+  eq(sdk.data.users.u9.public.working, false);
+  ok(sdk.data.users.u9.public.updatedAt, 'public snapshot timestamp set');
+
+  // Only scoped reads: no whole-user or agenda reads.
+  for (const read of sdk.calls.get) {
+    ok(read === 'users/u9/profile' || read === 'users/u9/public' || read.startsWith('friendCodes/'),
+      `unexpected read path ${read}`);
+  }
+  ok(!sdk.calls.get.includes('users/u9'), 'no whole-user read');
+  deepEq(sdk.listenerPaths, ['users/u9/friends'], 'only the own friends list has a listener');
+
+  await service.activate(null);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, [], 'logout clears listeners');
+  eq(service.getState().status, 'signed-out');
+});
+
+test('friends / io', 'existing profile/index/public are preserved; missing index is repaired and conflicting index mints a new code', async () => {
+  const publicSnapshot = friendPublicRaw('Alex');
+  const existing = {
+    users: { u9: { profile: friendProfile('ABCD2345', 'Alex'), public: publicSnapshot } },
+    friendCodes: { ABCD2345: { uid: 'u9' } },
+  };
+  const first = await makeFriendsService({ data: existing, generateCode: () => 'WXYZ2345' });
+  await first.service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(first.service.getState().profile.friendCode, 'ABCD2345', 'existing code kept');
+  eq(first.service.getState().profile.displayName, 'Alex');
+  eq(first.sdk.calls.set.length, 0, 'no writes when everything exists');
+  eq(first.sdk.calls.update.length, 0);
+  ok(first.sdk.calls.get.includes('users/u9/profile'));
+  ok(first.sdk.calls.get.includes('users/u9/public'));
+
+  const unchanged = await first.service.publishPublic();
+  eq(unchanged.ok, true);
+  eq(first.sdk.calls.set.length, 0, 'identical public content is not rewritten');
+  await first.service.activate(null);
+
+  const missingIndex = {
+    users: { u9: { profile: friendProfile('ABCD2345', 'Alex'), public: publicSnapshot } },
+    friendCodes: {},
+  };
+  const second = await makeFriendsService({ data: missingIndex, generateCode: () => 'WXYZ2345' });
+  await second.service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  deepEq(second.sdk.data.friendCodes.ABCD2345, { uid: 'u9' }, 'missing index entry repaired');
+  eq(second.sdk.calls.set.length, 1, 'only the index was written');
+  eq(second.sdk.calls.set[0].path, 'friendCodes/ABCD2345');
+  eq(second.sdk.data.users.u9.public.displayName, 'Alex', 'existing public kept');
+  await second.service.activate(null);
+
+  const conflict = {
+    users: { u9: { profile: friendProfile('ABCD2345', 'Alex') } },
+    friendCodes: { ABCD2345: { uid: 'someone-else' } },
+  };
+  const third = await makeFriendsService({ data: conflict, generateCode: () => 'WXYZ2345' });
+  await third.service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(third.service.getState().profile.friendCode, 'WXYZ2345', 'fresh code minted');
+  eq(third.sdk.data.users.u9.profile.friendCode, 'WXYZ2345');
+  deepEq(third.sdk.data.friendCodes.WXYZ2345, { uid: 'u9' });
+  await third.service.activate(null);
+});
+
+test('friends / io', 'addFriend writes mutual entries in one root update, rejects bad codes, and removeFriend clears both sides', async () => {
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  const { sdk, service } = await makeFriendsService({ data });
+  await service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(sdk.calls.set.length, 0, 'seeded profile/index/public cause no writes');
+  eq(sdk.calls.update.length, 0);
+
+  eq((await service.addFriend('bad')).error, 'invalid');
+  eq((await service.addFriend('ABCD-2345')).error, 'self', 'own raw code rejected');
+  eq((await service.addFriend('https://time-manager.test/?friend=ABCD2345')).error, 'self', 'own link rejected');
+  const missing = await service.addFriend('ZZZZ2345');
+  eq(missing.error, 'not-found');
+  includes(missing.message, 'No account', 'friendly not-found message');
+  eq(sdk.calls.update.length, 0, 'failed adds write nothing');
+
+  const added = await service.addFriend('https://time-manager.test/?friend=EFGH-2345');
+  eq(added.ok, true);
+  eq(added.friend.uid, 'u2');
+  eq(sdk.calls.update.length, 1, 'one multi-path update');
+  eq(sdk.calls.set.length, 0, 'no separate set writes');
+  const updateCall = sdk.calls.update[0];
+  eq(updateCall.path, '', 'root multi-path update');
+  deepEq(Object.keys(updateCall.updates).sort(), ['users/u2/friends/u9', 'users/u9/friends/u2'],
+    'writes both users\' friend entries');
+  eq(sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'own entry stores the friend\'s code');
+  eq(sdk.data.users.u2.friends.u9.code, 'ABCD2345', 'their entry stores our code');
+  eq(sdk.data.users.u9.friends.u2.since, sdk.data.users.u2.friends.u9.since, 'shared since timestamp');
+  eq(service.getState().friends.length, 1);
+  eq(service.getState().friends[0].uid, 'u2');
+
+  eq((await service.addFriend('EFGH2345')).error, 'already', 'duplicate code rejected');
+
+  const removed = await service.removeFriend('u2');
+  eq(removed.ok, true);
+  eq(sdk.calls.update.length, 2, 'one multi-path update for removal');
+  eq(sdk.calls.update[1].path, '');
+  deepEq(Object.keys(sdk.calls.update[1].updates).sort(), ['users/u2/friends/u9', 'users/u9/friends/u2']);
+  eq(sdk.calls.update[1].updates['users/u9/friends/u2'], null, 'own entry deleted');
+  eq(sdk.calls.update[1].updates['users/u2/friends/u9'], null, 'their entry deleted');
+  eq(sdk.data.users.u9.friends?.u2, undefined);
+  eq(sdk.data.users.u2.friends?.u9, undefined);
+  eq(service.getState().friends.length, 0);
+  eq((await service.removeFriend('')).error, 'failed', 'empty uid rejected');
+});
+
+test('friends / io', 'listeners stay scoped: own friends list always, friend publics only while the panel is open, cleared on logout', async () => {
+  const data = friendsBaseData();
+  const date = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since: date, code: 'EFGH2345' }, u3: { since: date, code: 'MNPQ2345' } };
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since: date, code: 'ABCD2345' } } });
+  addFriendUser(data, 'u3', 'MNPQ2345', 'Carl', { friends: { u9: { since: date, code: 'ABCD2345' } } });
+  addFriendUser(data, 'u4', 'RSTU2345', 'Dana', { friends: {} });
+  const { sdk, service } = await makeFriendsService({ data });
+  await service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  deepEq(sdk.listenerPaths, ['users/u9/friends'], 'only own friend list before opening the panel');
+  eq(service.getState().friends.length, 2);
+  ok(!sdk.listenerPaths.some((p) => p.endsWith('/public')), 'no friend public listeners yet');
+  ok(!sdk.calls.get.includes('users/u9'), 'never reads the whole user node');
+
+  service.setPanelOpen(true);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u3/public', 'users/u9/friends'],
+    'panel open adds listeners only for existing friends');
+  const bella = () => service.getState().friends.find((f) => f.uid === 'u2');
+  eq(bella().public.displayName, 'Bella', 'friend public loaded');
+
+  await sdk.set(sdk.ref(sdk.database, 'users/u2/public'), friendPublicRaw('Bella', {
+    working: true, currentTask: { name: 'Math', elapsed: 60, goal: 600 },
+    updatedAt: new Date(NOW).toISOString(),
+  }));
+  await settleAsync();
+  eq(bella().public.working, true, 'live friend update reflected');
+  eq(bella().public.currentTask.name, 'Math');
+
+  service.setPanelOpen(false);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, ['users/u9/friends'], 'closing panel drops friend public listeners');
+  eq(bella().public.working, true, 'cached snapshot kept');
+
+  service.setPanelOpen(true);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u3/public', 'users/u9/friends']);
+
+  const added = await service.addFriend('RSTU2345');
+  eq(added.ok, true);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u3/public', 'users/u4/public', 'users/u9/friends'],
+    'friend added while the panel is open gets a listener');
+
+  await sdk.set(sdk.ref(sdk.database, 'users/u9/friends/u3'), null);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u4/public', 'users/u9/friends'],
+    'removing a friend from the list drops their listener');
+
+  await service.activate(null);
+  await settleAsync();
+  deepEq(sdk.listenerPaths, [], 'logout removes every listener');
+  eq(service.getState().friends.length, 0);
+  eq(service.getState().profile, null);
+});
+
+test('friends / io', 'without onValue the friend list falls back to a one-shot read', async () => {
+  const data = friendsBaseData();
+  const date = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since: date, code: 'EFGH2345' } };
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since: date, code: 'ABCD2345' } } });
+  const base = createFakeFirebaseSdk({ data });
+  const noLive = {
+    auth: base.auth,
+    database: base.database,
+    ref: base.ref,
+    get: base.get,
+    set: base.set,
+    update: base.update,
+  };
+  const mod = await v2mod('src/io/friends.js', 'createFriendsService');
+  const service = mod.createFriendsService({ sdk: noLive });
+  await service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(service.getState().status, 'ready');
+  eq(service.getState().friends.length, 1, 'friend list loaded via get');
+  eq(service.getState().friends[0].uid, 'u2');
+  ok(base.calls.get.includes('users/u9/friends'), 'one-shot read of the friends node');
+});
+
+test('friends / io', 'publishPublicIfNeeded is gated on friends/panel and skips unchanged snapshots; name updates republish', async () => {
+  let snapshot = { tasks: {}, scales: {}, statistics: {} };
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  delete data.users.u9.public; // let activation create the first public snapshot
+  const { sdk, service } = await makeFriendsService({ data, getPublicSnapshot: () => snapshot });
+  await service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(sdk.data.users.u9.public.displayName, 'Alex', 'activation publishes the initial snapshot');
+  const setsAfterActivation = sdk.calls.set.length;
+
+  const skipped = await service.publishPublicIfNeeded();
+  eq(skipped.error, 'skipped', 'no friends and panel closed');
+  eq(sdk.calls.set.length, setsAfterActivation, 'gated publish writes nothing');
+
+  const added = await service.addFriend('EFGH2345');
+  eq(added.ok, true);
+  const unchanged = await service.publishPublicIfNeeded();
+  eq(unchanged.ok, true);
+  eq(sdk.calls.set.length, setsAfterActivation, 'identical content is deduped');
+
+  snapshot = { tasks: { t1: mkTask('t1', 'Essay', 3600) }, scales: dailyScale(), statistics: {} };
+  const published = await service.publishPublicIfNeeded();
+  eq(published.ok, true);
+  eq(sdk.calls.set.length, setsAfterActivation + 1, 'changed content publishes once');
+  eq(sdk.data.users.u9.public.tasks.t1.name, 'Essay');
+  const again = await service.publishPublicIfNeeded();
+  eq(again.ok, true);
+  eq(sdk.calls.set.length, setsAfterActivation + 1, 'second publish deduped');
+
+  const renamed = await service.updateDisplayName('  Alex   The Great  ');
+  eq(renamed.ok, true);
+  const profileUpdate = sdk.calls.update.find((call) => call.path === 'users/u9/profile');
+  ok(profileUpdate, 'profile updated in place');
+  eq(profileUpdate.updates.displayName, 'Alex The Great');
+  eq(sdk.data.users.u9.profile.displayName, 'Alex The Great');
+  eq(sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'createdAt preserved');
+  eq(sdk.data.users.u9.public.displayName, 'Alex The Great', 'public snapshot republished after rename');
+  eq(service.getState().profile.displayName, 'Alex The Great');
+  const setsAfterRename = sdk.calls.set.length;
+  const empty = await service.updateDisplayName('   ');
+  eq(empty.error, 'display-name');
+  eq(sdk.calls.set.length, setsAfterRename, 'invalid name writes nothing');
+
+  // Removing the last friend gates publishing again until the panel is open.
+  await service.removeFriend('u2');
+  snapshot = { tasks: { t1: mkTask('t1', 'Essay', 7200) }, scales: dailyScale(), statistics: {} };
+  const gated = await service.publishPublicIfNeeded();
+  eq(gated.error, 'skipped', 'no friends, panel closed');
+  eq(sdk.calls.set.length, setsAfterRename, 'no write while gated');
+  service.setPanelOpen(true);
+  await settleAsync();
+  const openPublished = await service.publishPublicIfNeeded();
+  eq(openPublished.ok, true);
+  eq(sdk.calls.set.length, setsAfterRename + 1, 'open panel allows publishing without friends');
+  eq(sdk.data.users.u9.public.tasks.t1.scales.s1.elapsed, 7200, 'elapsed in public snapshot');
+  eq(sdk.data.users.u9.public.tasks.t1.scales.s1.percent, 100, 'percent capped at 100 in public snapshot');
+  await service.activate(null);
+});
+
+test('friends / io', 'failed root updates fall back to per-path writes; permission errors surface as friendly messages', async () => {
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  addFriendUser(data, 'u3', 'MNPQ2345', 'Carl');
+  const { sdk, service, mod } = await makeFriendsService({ data });
+  await service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+
+  sdk.interceptors.write = (operation) => {
+    if (operation.kind === 'update' && operation.path === '') {
+      throw new Error('root update unsupported');
+    }
+    return undefined;
+  };
+  const added = await service.addFriend('EFGH2345');
+  eq(added.ok, true, 'fallback adds the friend');
+  const fallbackPaths = sdk.calls.set.map((call) => call.path).sort();
+  deepEq(fallbackPaths, ['users/u2/friends/u9', 'users/u9/friends/u2'], 'per-path set fallback');
+  eq(sdk.data.users.u9.friends.u2.code, 'EFGH2345');
+  eq(sdk.data.users.u2.friends.u9.code, 'ABCD2345');
+
+  sdk.interceptors.write = () => {
+    const error = new Error('PERMISSION_DENIED: Permission denied');
+    error.code = 'PERMISSION_DENIED';
+    throw error;
+  };
+  const deniedAdd = await service.addFriend('MNPQ2345');
+  eq(deniedAdd.ok, false);
+  eq(deniedAdd.error, 'permission');
+  includes(deniedAdd.message, 'rules', 'message points at database rules');
+  const deniedRemove = await service.removeFriend('u2');
+  eq(deniedRemove.error, 'permission');
+  const deniedRename = await service.updateDisplayName('New Name');
+  eq(deniedRename.error, 'permission');
+  eq(sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'failed writes leave data untouched');
+  eq(sdk.data.users.u9.profile.displayName, 'Alex');
+
+  sdk.interceptors.write = null;
+  sdk.interceptors.get = (path) => {
+    if (String(path).startsWith('friendCodes/')) {
+      const error = new Error('Permission denied');
+      error.code = 'PERMISSION_DENIED';
+      throw error;
+    }
+    return undefined;
+  };
+  const deniedLookup = await service.addFriend('MNPQ2345');
+  eq(deniedLookup.error, 'permission', 'read failure classified as permission');
+  sdk.interceptors.get = null;
+
+  includes(mod.friendErrorMessage('not-found'), 'No account');
+  includes(mod.friendErrorMessage('self'), 'own friend code');
+  includes(mod.friendErrorMessage('already'), 'already friends');
+  includes(mod.friendErrorMessage({ message: 'PERMISSION_DENIED: nope' }), 'rules');
+  includes(mod.friendErrorMessage({ message: 'network unavailable' }), 'Network');
+  includes(mod.friendErrorMessage('something else'), 'went wrong');
+  await service.activate(null);
+});
+
+__section('friends / ui');
+
+test('friends / ui', 'signed-out Friends button opens a sign-in prompt that switches to the Log in modal', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const friendsBtn = doc.getElementById('btn-friends');
+    ok(friendsBtn, 'Friends button in the header');
+    click(friendsBtn);
+    await h.settle(2);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal open');
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    const panel = doc.getElementById('friends-panel');
+    ok(panel, 'friends panel rendered');
+    includes(panel.textContent.toLowerCase(), 'friends need an account', 'sign-in prompt');
+    ok(panel.querySelector('#friends-login-btn'), 'log in button');
+    ok(panel.querySelector('#friends-signup-btn'), 'save progress button');
+    eq(doc.getElementById('btn-submit').textContent, 'Close', 'footer submit says Close');
+    eq(doc.getElementById('modal-cancel').style.display, 'none', 'cancel hidden in friends modal');
+    click(panel.querySelector('#friends-login-btn'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Log in', 'switched to Log in');
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'login modal open');
+    ok(doc.getElementById('email-input'), 'login form shown');
+  });
+});
+
+test('friends / ui', 'signed-in panel shows QR for the invite link, copyable link, and saves the display name', async () => {
+  const data = friendsBaseData();
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle();
+    click(doc.getElementById('btn-friends'));
+    await h.settle(4);
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    eq(doc.getElementById('friends-own-code'), null, 'friend code is not shown');
+    eq(doc.querySelector('#friends-panel .friends-add'), null, 'no add-a-friend section');
+    eq(doc.getElementById('friends-add-input'), null, 'no manual code/link input');
+    eq(doc.getElementById('friends-add-btn'), null, 'no add button');
+    eq(doc.getElementById('friends-scan-btn'), null, 'no in-app scanner button');
+    eq(doc.getElementById('friends-scan-file'), null, 'no scanner image input');
+    const panelText = doc.getElementById('friends-panel').textContent;
+    eq(panelText.includes('Your friend code'), false, 'friend code label removed');
+    eq(panelText.includes('Add a friend'), false, 'add-a-friend label removed');
+
+    const svg = doc.querySelector('#friends-qr svg');
+    ok(svg, 'QR svg rendered');
+    eq(svg.getAttribute('viewBox') ?? svg.getAttribute('viewbox'), '0 0 37 37',
+      'QR encodes the 42-char invite link at version 3 + border');
+    eq(svg.getAttribute('aria-label'), 'Friend QR code');
+    const { buildFriendQrPayload } = await v2mod('src/core/friends.js', 'buildFriendQrPayload');
+    const { renderQrSvg } = await v2mod('src/core/qr.js', 'renderQrSvg');
+    const expectedSvg = renderQrSvg(buildFriendQrPayload('ABCD2345', 'https://time-manager.test/'),
+      { title: 'Friend QR code', border: 4 });
+    const expectedD = expectedSvg.match(/<path d="([^"]+)"/)[1];
+    eq(svg.querySelector('path')?.getAttribute('d'), expectedD, 'QR modules match the invite-link payload');
+
+    const linkInput = doc.getElementById('friends-invite-link');
+    eq(linkInput.value, 'https://time-manager.test/?friend=ABCD2345', 'invite link uses ?friend=CODE');
+    const copied = [];
+    h.navigator.clipboard = { writeText: async (text) => { copied.push(text); } };
+    click(doc.getElementById('friends-copy-link'));
+    await h.settle(2);
+    deepEq(copied, ['https://time-manager.test/?friend=ABCD2345'], 'copy button copies the invite link');
+    includes(doc.getElementById('friends-copy-status').textContent, 'copied', 'copy confirmation shown');
+
+    doc.getElementById('friends-display-name-input').value = '  Alex   The Great  ';
+    click(doc.getElementById('friends-save-name'));
+    await h.settle(4);
+    eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'sanitized name saved');
+    eq(h.sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'createdAt preserved');
+    eq(h.sdk.data.users.u9.public.displayName, 'Alex The Great', 'public snapshot republished');
+    includes(doc.getElementById('friends-name-status').textContent, 'Name updated', 'status shown');
+    doc.getElementById('friends-display-name-input').value = '   ';
+    click(doc.getElementById('friends-save-name'));
+    await h.settle(2);
+    includes(doc.getElementById('friends-name-status').textContent, 'Enter a display name', 'invalid name feedback');
+    eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'invalid name not saved');
+  });
+});
+
+test('friends / ui', 'friend cards show live working status, scale progress, task breakdown and statistics', async () => {
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  const since = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
+  data.users.u2.public = {
+    displayName: 'Bella', updatedAt: new Date(NOW - 5 * MINUTE).toISOString(), working: true,
+    currentTask: { name: 'Physics', elapsed: 600, goal: 1200 },
+    scales: { s1: { id: 's1', name: 'Daily', duration: 1, elapsed: 3600, goal: 7200, percent: 50, streak: 2 } },
+    tasks: {
+      ft1: {
+        id: 'ft1', name: 'Physics', isHabit: false, running: true,
+        scales: { s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1, percent: 50, done: false } },
+      },
+    },
+    statistics: { totalWork: 3600, finishedTasks: 1, finishedCycles: 2, bestStreak: 2 },
+  };
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle();
+    click(doc.getElementById('btn-friends'));
+    await h.settle(6);
+    const card = doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]');
+    ok(card, 'friend card rendered');
+    eq(card.classList.contains('working'), true, 'working card highlighted');
+    const cardText = card.textContent;
+    for (const needle of ['Bella', 'Working on Physics', 'Updated 5 min ago', 'Daily', '1h / 2h', '50%',
+      '2 streak', '1h total work', 'Physics', 'finished tasks', 'cycles', 'best streak']) {
+      includes(cardText, needle, `friend card shows ${needle}`);
+    }
+  });
+});
+
+test('friends / ui', 'live friend updates repaint the card in place', async () => {
+  const data = friendsBaseData();
+  const since = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle();
+    click(doc.getElementById('btn-friends'));
+    await h.settle(6);
+    const status = () => doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"] .friend-status');
+    includes(status().textContent, 'Not working right now');
+
+    await h.sdk.set(h.sdk.ref(h.sdk.database, 'users/u2/public'), friendPublicRaw('Bella', {
+      working: true, currentTask: { name: 'Chemistry', elapsed: 30, goal: 300 },
+      updatedAt: new Date(NOW).toISOString(),
+    }));
+    await h.settle(6);
+    includes(status().textContent, 'Working on Chemistry', 'live working status');
+    eq(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]').classList.contains('working'), true);
+
+    await h.sdk.set(h.sdk.ref(h.sdk.database, 'users/u2/public'), friendPublicRaw('Bella', {
+      working: false, updatedAt: new Date(NOW).toISOString(),
+    }));
+    await h.settle(6);
+    includes(status().textContent, 'Not working right now', 'status returns to idle');
+  });
+});
+
+test('friends / ui', 'removing a friend asks for confirmation, deletes both sides and stops the public listener', async () => {
+  const data = friendsBaseData();
+  const since = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since, code: 'EFGH2345' }, u3: { since, code: 'MNPQ2345' } };
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
+  addFriendUser(data, 'u3', 'MNPQ2345', 'Carl', { friends: { u9: { since, code: 'ABCD2345' } } });
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle();
+    click(doc.getElementById('btn-friends'));
+    await h.settle(6);
+    eq(doc.querySelectorAll('#friends-panel .friend-card').length, 2);
+    ok(h.sdk.listenerPaths.includes('users/u2/public'));
+
+    h.controls.confirm = false;
+    click(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"] .friend-remove-btn'));
+    await h.settle(3);
+    eq(h.confirmMessages.length, 1, 'confirmation requested');
+    includes(h.confirmMessages[0], 'Bella');
+    eq(h.sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'declined confirm keeps the friend');
+    eq(doc.querySelectorAll('#friends-panel .friend-card').length, 2);
+
+    h.controls.confirm = true;
+    click(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"] .friend-remove-btn'));
+    await h.settle(6);
+    eq(h.sdk.data.users.u9.friends?.u2, undefined, 'own entry removed');
+    eq(h.sdk.data.users.u2.friends?.u9, undefined, 'their entry removed');
+    eq(h.sdk.data.users.u9.friends.u3.code, 'MNPQ2345', 'other friend untouched');
+    eq(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]'), null, 'card removed');
+    eq(doc.querySelectorAll('#friends-panel .friend-card').length, 1);
+    ok(!h.sdk.listenerPaths.includes('users/u2/public'), 'removed friend listener stopped');
+    ok(h.sdk.listenerPaths.includes('users/u3/public'), 'remaining friend listener kept');
+  });
+});
+
+test('friends / ui', 'closing the friends modal drops friend listeners; logout clears every listener', async () => {
+  const data = friendsBaseData();
+  const since = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle();
+    click(doc.getElementById('btn-friends'));
+    await h.settle(6);
+    ok(h.sdk.listenerPaths.includes('users/u2/public'));
+    click(doc.getElementById('btn-submit'));
+    await h.settle(3);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'Close button closes modal');
+    ok(h.sdk.listenerPaths.includes('users/u9/friends'), 'own friends listener stays while signed in');
+    ok(!h.sdk.listenerPaths.includes('users/u2/public'), 'friend public listener dropped on close');
+
+    click(doc.getElementById('btn-friends'));
+    await h.settle(6);
+    ok(h.sdk.listenerPaths.includes('users/u2/public'), 'reopening restores the listener');
+    click(doc.getElementById('btn-logout'));
+    await h.settle(8);
+    deepEq(h.sdk.listenerPaths, [], 'logout removes all listeners');
+    includes(doc.getElementById('friends-panel').textContent.toLowerCase(), 'friends need an account',
+      'open panel falls back to signed-out prompt');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+  });
+});
+
+__section('friends / e2e');
+
+test('friends / e2e', 'opening your own ?friend= link shows the funny self modal, strips the param, and adds nobody', async () => {
+  await withApp({
+    url: 'https://time-manager.test/?friend=ABCD-2345',
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data: friendsBaseData() },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(16);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal open');
+    eq(doc.getElementById('modal-title').textContent, "That's your own code!");
+    const body = doc.getElementById('modal-body').textContent.toLowerCase();
+    includes(body, 'yourself', 'playful copy');
+    includes(body, 'letter to your own mailbox', 'funny analogy');
+    eq(h.location.search, '', 'friend param removed from the URL');
+    eq(h.location.href, 'https://time-manager.test/', 'URL restored without ?friend');
+    ok(h.history.entries.some((entry) => entry.type === 'replace' && !entry.url.includes('friend')),
+      'history.replaceState used to strip the param');
+    eq(h.sdk.data.users.u9.friends, undefined, 'no friend entries written');
+    includes(doc.getElementById('btn-submit').textContent, 'Fair enough', 'playful button label');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes');
+  });
+});
+
+test('friends / e2e', 'opening a friend link adds both sides, opens the Friends panel with the card, and strips the param', async () => {
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  await withApp({
+    url: 'https://time-manager.test/?friend=EFGH-2345',
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(24);
+    eq(h.location.search, '', 'friend param stripped after handling');
+    eq(h.location.href, 'https://time-manager.test/');
+    eq(h.sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'own friend entry created');
+    eq(h.sdk.data.users.u2.friends.u9.code, 'ABCD2345', 'friend entry created on the other side');
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'friends modal open');
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    const card = doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]');
+    ok(card, 'friend card shown');
+    includes(card.textContent, 'Bella', 'friend name shown');
+    includes(doc.getElementById('friends-add-status').textContent, 'Added EFGH-2345 to your friends', 'confirmation shown after add');
+    ok(h.sdk.listenerPaths.includes('users/u2/public'), 'friend public listener active');
+  });
+});
+
+test('friends / e2e', 'an invalid ?friend= link opens the Friends panel with an error and strips the param', async () => {
+  await withApp({
+    url: 'https://time-manager.test/?friend=NOT%20A%20CODE',
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data: friendsBaseData() },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(20);
+    eq(h.location.search, '', 'invalid param still stripped');
+    eq(doc.getElementById('modal').classList.contains('active'), true);
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    const status = doc.getElementById('friends-add-status');
+    includes(status.textContent, "doesn't contain a valid friend code", 'invalid-code feedback');
+    eq(status.classList.contains('friends-error'), true);
+    eq(h.sdk.data.users.u9.friends, undefined, 'no friend entries written');
+    eq(doc.querySelectorAll('#friends-panel .friend-card').length, 0);
+  });
+});
+
+test('friends / e2e', 'a signed-out ?friend= link remembers the code, strips it, then adds the friend and opens the panel after login', async () => {
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  await withApp({
+    url: 'https://time-manager.test/?friend=EFGH-2345',
+    storage: seedLocal({}),
+    firebase: {
+      accounts: { 'alex@example.com': { password: 'secret123', uid: 'u9' } },
+      data,
+    },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(16);
+    eq(h.location.search, '', 'param stripped while signed out');
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    const panel = doc.getElementById('friends-panel');
+    includes(panel.textContent.toLowerCase(), 'friends need an account', 'sign-in prompt');
+    includes(panel.textContent, 'EFGH-2345', 'pending formatted code shown');
+    eq(h.sdk.calls.signIn.length, 0, 'no automatic login attempt');
+
+    click(panel.querySelector('#friends-login-btn'));
+    await h.settle(3);
+    eq(doc.getElementById('modal-title').textContent, 'Log in');
+    doc.getElementById('email-input').value = 'alex@example.com';
+    doc.getElementById('password-input').value = 'secret123';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(30);
+    await h.advance(0);
+    await h.settle(20);
+
+    eq(h.sdk.calls.signIn.length, 1, 'logged in');
+    eq(h.sdk.currentUser?.uid, 'u9');
+    eq(h.sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'pending code processed after login');
+    eq(h.sdk.data.users.u2.friends.u9.code, 'ABCD2345', 'mutual entry written');
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'friends panel reopened');
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    const card = doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]');
+    ok(card, 'friend card shown after login');
+    includes(doc.getElementById('friends-add-status').textContent, 'Added EFGH-2345 to your friends', 'confirmation shown');
+    eq(h.location.search, '', 'URL still clean');
+  });
+});
+
+test('friends / e2e', 'timer start/stop with a friend publishes public working status with zero writes during ticks', async () => {
+  const data = friendsBaseData();
+  data.users.u9.tasks = { t1: mkTask('t1', 'Cloud focus', 0, 3600) };
+  delete data.users.u9.public;
+  const since = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
+  await withApp({
+    now: NOW,
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    await h.settle(12);
+    eq(h.sdk.data.users.u9.public.working, false, 'public starts idle');
+    const setsBefore = h.sdk.calls.set.length;
+    const updatesBefore = h.sdk.calls.update.length;
+
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle(8);
+    const startSets = h.sdk.calls.set.slice(setsBefore);
+    eq(startSets.filter((call) => call.path === 'users/u9/tasks/t1').length, 1,
+      'start still writes the task exactly once');
+    const startPublic = startSets.filter((call) => call.path === 'users/u9/public');
+    eq(startPublic.length, 1, 'start publishes the public snapshot once');
+    eq(startPublic[0].value.working, true, 'public shows working');
+    eq(startPublic[0].value.currentTask.name, 'Cloud focus', 'current task name published');
+    eq(h.sdk.data.users.u9.public.working, true);
+    eq(h.sdk.calls.update.length - updatesBefore, 0, 'start issues no update writes');
+
+    const setsAfterStart = h.sdk.calls.set.length;
+    const updatesAfterStart = h.sdk.calls.update.length;
+    await h.advance(1200);
+    await h.settle(4);
+    await h.advance(2800);
+    await h.settle(4);
+    eq(h.sdk.calls.set.length, setsAfterStart, 'ticks issue no set writes (no public republish)');
+    eq(h.sdk.calls.update.length, updatesAfterStart, 'ticks issue no update writes');
+    eq(h.sdk.data.users.u9.public.working, true, 'public still shows working while running');
+
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle(10);
+    const stopUpdates = h.sdk.calls.update.slice(updatesAfterStart);
+    eq(stopUpdates.length, 1, 'stop still commits one combined update');
+    eq(stopUpdates[0].path, 'users/u9', 'combined update targets the user');
+    ok(stopUpdates[0].updates['tasks/t1'], 'stop update includes the task');
+    const stopSets = h.sdk.calls.set.slice(setsAfterStart);
+    const stopPublic = stopSets.filter((call) => call.path === 'users/u9/public');
+    eq(stopPublic.length, 1, 'stop publishes the idle public snapshot once');
+    eq(stopPublic[0].value.working, false, 'public shows not working after stop');
+    eq(stopPublic[0].value.currentTask, null, 'current task cleared');
+    eq(h.sdk.data.users.u9.public.working, false);
+    ok(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed >= 3, 'work committed after stop');
+  });
+});
+
+test('friends / ui', 'the low-free-time alert does not replace the Friends modal and waits until it closes', async () => {
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Huge', 0, 72000) } }),
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(4);
+    click(doc.getElementById('btn-friends'));
+    await h.settle(3);
+    const modal = doc.getElementById('modal');
+    eq(modal.classList.contains('active'), true, 'Friends modal open');
+    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    eq(modal.classList.contains('time-alert'), false, 'Friends modal has normal styling');
+
+    // Evaluate the pending low-free-time warning while the panel is open.
+    const { app } = await import(h.moduleUrl('src/ui/context.js'));
+    const { updateTimeScalesRender } = await import(h.moduleUrl('src/ui/scales.js'));
+    app.hasRungToday = false;
+    updateTimeScalesRender();
+    eq(modal.classList.contains('active'), true, 'Friends modal stays open');
+    eq(doc.getElementById('modal-title').textContent, 'Friends', 'time alert did not replace Friends');
+    eq(modal.classList.contains('time-alert'), false, 'no time-alert styling while Friends is open');
+    ok(doc.getElementById('friends-panel'), 'friends panel still rendered');
+
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(modal.classList.contains('active'), false, 'Friends modal closed');
+    updateTimeScalesRender();
+    eq(modal.classList.contains('active'), true, 'deferred time alert opens once Friends is closed');
+    eq(modal.classList.contains('time-alert'), true, 'deferred modal is the time alert');
+    includes(doc.getElementById('modal-title').textContent, 'short today');
+  });
+});
+
+test('friends / e2e', 'a low-free-time ?friend= link still lands on the Friends panel with no alert takeover', async () => {
+  const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
+  data.users.u9.tasks = { t1: mkTask('t1', 'Huge', 0, 72000) };
+  await withApp({
+    now: NOW,
+    url: 'https://time-manager.test/?friend=EFGH-2345',
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(24);
+    await h.advance(1200);
+    await h.settle(8);
+    const modal = doc.getElementById('modal');
+    eq(modal.classList.contains('active'), true, 'Friends modal open');
+    eq(doc.getElementById('modal-title').textContent, 'Friends', 'time alert did not replace Friends');
+    eq(modal.classList.contains('time-alert'), false, 'no stale time-alert class');
+    ok(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]'), 'friend card visible');
+    eq(h.sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'friend added');
+    includes(doc.getElementById('friends-add-status').textContent, 'Added EFGH-2345 to your friends');
   });
 });
 

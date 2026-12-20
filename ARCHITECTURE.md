@@ -11,6 +11,8 @@ flowchart TD
     LOCAL["io/local-backend.js<br/>localStorage"]
     FIREBASE["io/firebase-backend.js<br/>Firebase RTDB"]
     AUTH["io/auth.js<br/>sign-up, log in, log out"]
+    FRIENDS_IO["io/friends.js<br/>friends service"]
+    FRIENDS_UI["ui/friends.js<br/>Friends panel, link, QR scanner"]
     FB["io/firebase.js<br/>Firebase initialization"]
 
     UI --> HUB
@@ -22,6 +24,11 @@ flowchart TD
     HUB -->|signed in| FIREBASE
     FIREBASE --> FB
     AUTH --> FB
+    FRIENDS_UI --> FRIENDS_IO
+    FRIENDS_UI --> CORE
+    FRIENDS_IO --> FB
+    MAIN["main.js"] --> FRIENDS_UI
+    MAIN --> FRIENDS_IO
 ```
 
 ## Main rule
@@ -99,6 +106,38 @@ Sign-up and login are separate actions:
 
 If sign-up migration fails before the local data is wiped, the local data remains available.
 
+## Friends
+
+Friends are account-only and live entirely in `io/friends.js`; `ui/friends.js` renders the panel and `core/friends.js` / `core/qr.js` hold pure code, snapshot, and QR logic. UI and core never import Firebase or touch `localStorage`.
+
+Data model:
+
+```text
+users/{uid}/profile          { friendCode, displayName, createdAt, updatedAt }
+friendCodes/{code}           { uid }
+users/{uid}/public           public progress snapshot (working state, tasks, scales, statistics)
+users/{uid}/friends/{fuid}   { since, code }
+```
+
+- Friend codes are 8 characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ` (no `I`, `L`, `O`, `0`, `1`), formatted as `XXXX-XXXX` in link prompts and messages. Codes are internal to invite links and are not displayed as a standalone code in the Friends panel.
+- On activation the service ensures the profile and `friendCodes/{code}` index exist, and publishes `users/{uid}/public`.
+- The public snapshot is republished on timer start/stop (and display-name changes) only while the user has at least one friend or the Friends panel is open. Ticks never write. Identical in-flight snapshots are deduped.
+- Adding/removing a friend updates both users' `friends` entries in one root multi-path update (per-path `set` fallback).
+- Reads and listeners are scoped: own `profile`, own `friends`, `friendCodes/{code}` lookups, and `users/{friendUid}/public` listeners only while the Friends panel is open. Logout clears every listener.
+- Invite links use `?friend=CODE`. On load the parameter is consumed immediately and stripped from the URL: signed out stores the pending code and opens the sign-in prompt; your own code opens a playful modal; another valid code adds the friend and opens the Friends panel. The QR code encodes the same invite link, and the link can be copied from the panel. Friends exchange only by sending the link or by scanning the QR code with an external camera to open the link; there is no in-app add input, code display, or QR scanner.
+- The Friends panel shows only the QR code, the copyable invite link, display-name editing, link-result messages, and the live friend list.
+
+### Required Firebase rules
+
+The repo does not ship a database-rules file, so the Firebase project must allow:
+
+- authenticated write to `users/$uid/profile`, `users/$uid/public`, and `users/$uid/friends/$friendUid` when `auth.uid === $uid`; friend entries also need `auth.uid === $friendUid` for the mutual add/remove write;
+- authenticated read of `users/$uid/friends` only for that same user, and `users/$uid/profile` only for that user;
+- authenticated read of `friendCodes/$code` and `users/$uid/public` (public snapshots are shown to friends);
+- write to `friendCodes/$code` only by its owner (`auth.uid === uid` and the code matches `users/$uid/profile/friendCode`).
+
+Existing `tasks`, `timeScales`, `statistics`, and `agenda` rules continue to apply.
+
 ## Firebase debug panel
 
 `ui/debug.js` renders a small fixed panel showing live Firebase SDK call counts (`get`, `set`, `update`, `onValue`), active listeners, snapshot events, and recent operations. It opens only when the signed-in account's normalized email (trimmed, lowercased) has a SHA-256 hash listed in `src/debug-config.js`, and it closes on logout. `core/sha256.js` provides the synchronous hash helper.
@@ -124,6 +163,8 @@ src/
     agenda.js
     timer-math.js
     sha256.js
+    friends.js
+    qr.js
   ui/
     modal.js
     header.js
@@ -133,6 +174,7 @@ src/
     scales.js
     agenda.js
     statistics.js
+    friends.js
     help.js
     debug.js
   io/
@@ -141,6 +183,7 @@ src/
     store.js
     local-backend.js
     firebase-backend.js
+    friends.js
 tests/
   v2/
 ```

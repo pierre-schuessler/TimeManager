@@ -12,7 +12,9 @@ import {
 import { initDebugView, syncDebugView } from "./ui/debug.js";
 import { createAuthService } from "./io/auth.js";
 import { createStore } from "./io/store.js";
+import { createFriendsService } from "./io/friends.js";
 import { renderHeader, showGiveUpReminder } from "./ui/header.js";
+import { openFriends, handleFriendLink } from "./ui/friends.js";
 import { renderTasks, updateTasksRender, initTaskList } from "./ui/tasks.js";
 import { renderTimeScales, updateTimeScalesRender, toggleDetails, initTimeScales } from "./ui/scales.js";
 import { renderAgenda, initAgenda, updateAgendaRender } from "./ui/agenda.js";
@@ -141,6 +143,7 @@ async function handleSession(user) {
   resetTimerSession();
   await app.store.activate(user);
   await app.store.ensureSection("statistics");
+  await app.friends?.activate(user);
   renderAll();
   const running = Object.values(tasksMap()).find((t) => t.running);
   if (running) {
@@ -154,6 +157,11 @@ async function handleSession(user) {
     bootstrapped = true;
     hideLoading();
   }
+  try {
+    await handleFriendLink();
+  } catch (error) {
+    console.error("friend link handling failed:", error);
+  }
 }
 
 async function boot() {
@@ -165,6 +173,14 @@ async function boot() {
   });
   const store = createStore({ storage: window.localStorage, sdk });
   app.store = store;
+  app.friends = createFriendsService({
+    sdk,
+    getPublicSnapshot: () => ({
+      tasks: tasksMap(),
+      scales: scalesMap(),
+      statistics: app.store?.getSection("statistics") || {},
+    }),
+  });
 
   const auth = createAuthService({
     sdk,
@@ -200,12 +216,19 @@ async function boot() {
   };
 
   store.onChange((_state, meta) => {
+    // Publish the public friend snapshot after real data changes only, and
+    // only for users who actually use friends (or have the panel open).
+    // Timer ticks stage in memory ("stage") and never trigger a publish.
+    const source = meta?.source;
+    if (source !== "session" && source !== "stage") {
+      app.friends?.publishPublicIfNeeded?.();
+    }
     if (!bootstrapped) return;
     // Local writes are followed by targeted renders in their own handlers
     // (and incremental updates on each timer tick). Rebuilding every view
     // here would replace the DOM every second, flickering and restarting
     // progress animations.
-    if (meta?.source === "local") return;
+    if (source === "local" || source === "stage") return;
     // Page start / login / logout / migration: a full pass is appropriate.
     if (meta?.source === "session" || meta?.source === "migrate") {
       renderEverything();
@@ -251,6 +274,8 @@ async function boot() {
   initTimer();
 
   document.getElementById("toggle-details-button")?.addEventListener("click", () => toggleDetails());
+  document.getElementById("btn-friends")?.addEventListener("click", () => openFriends());
+  app.actions.openFriends = openFriends;
   document.getElementById("btn-help")?.addEventListener("click", () => openHelp());
   document.getElementById("btn-open-login")?.addEventListener("click", () => openLogin());
   document.getElementById("btn-give-up")?.addEventListener("click", () => giveUp());

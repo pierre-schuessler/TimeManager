@@ -1,4 +1,4 @@
-const CACHE_NAME = "time-manager-shell-v2";
+const CACHE_NAME = "time-manager-shell-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -18,6 +18,8 @@ const APP_SHELL = [
   "./src/core/agenda.js",
   "./src/core/dates.js",
   "./src/core/duration.js",
+  "./src/core/friends.js",
+  "./src/core/qr.js",
   "./src/core/stats.js",
   "./src/core/tasks.js",
   "./src/core/timer-math.js",
@@ -26,6 +28,7 @@ const APP_SHELL = [
   "./src/io/auth.js",
   "./src/io/firebase.js",
   "./src/io/firebase-backend.js",
+  "./src/io/friends.js",
   "./src/io/local-backend.js",
   "./src/io/store.js",
   "./src/ui/agenda.js",
@@ -33,6 +36,7 @@ const APP_SHELL = [
   "./src/ui/context.js",
   "./src/ui/debug.js",
   "./src/ui/focused.js",
+  "./src/ui/friends.js",
   "./src/ui/header.js",
   "./src/ui/help.js",
   "./src/ui/modal.js",

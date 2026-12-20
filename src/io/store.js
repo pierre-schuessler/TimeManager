@@ -474,7 +474,9 @@ export function createStore({ storage = null, sdk = null } = {}) {
     for (const [key, dayNode] of Object.entries(dayMap)) {
       cache.agendaDays[slashKey(key)] = dayNode;
     }
-    notify();
+    // Staging is in-memory only (timer ticks); it is not a persisted local
+    // write, so listeners can tell it apart from real saves.
+    notify({ source: "stage" });
   }
 
   /** Persist a task together with its touched agenda days in one backend call. */

@@ -31,6 +31,11 @@ export function openHelp() {
           Make sure your volume is up so the app can guide you. You'll hear a single chime when you cross a specific time goal, a double chime when an entire task is completely finished, and three chimes when a full Time Scale wraps up.<br>If your schedule gets tight and you need to start working within the next 5 minutes to meet your goals, a ringing alarm will inform you.
         </p>
 
+        <h4 style="margin-bottom: 5px;">Friends</h4>
+        <p style="margin-top: 0; font-size: 0.95em;">
+          Sign in to connect with friends. Open the Friends panel from the header to see a QR code and an invite link you can copy. Send the link to a friend through a messaging service, or let them scan the QR code with their phone camera to open it: when they open your link, you are added to each other's friend lists. Opening your own link just reminds you that you can't befriend yourself.<br>While a timer is running, friends can see what you are working on and how your tasks, time scales, and statistics are progressing. Updates are only sent when a timer starts or stops, and only while you have friends or the Friends panel open.
+        </p>
+
         <h4 style="margin-bottom: 5px;">Resetting</h4>
         <p style="margin-top: 0; font-size: 0.95em;">
           You can reset all timers and start all timescales over again by clicking the "Reset work" button on the top right.
