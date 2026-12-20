@@ -1301,7 +1301,7 @@ test('ui / boot rendering', 'signed-out boot shows "Save progress" + "Log in", D
     eq(doc.getElementById('loading-overlay').classList.contains('hidden'), true, 'loader hidden');
     const signup = doc.getElementById('btn-signup');
     ok(signup, 'signup button exists');
-    includes(signup.textContent.toLowerCase(), 'sign up', 'signup label');
+    includes(signup.textContent.toLowerCase(), 'save progress', 'signup label');
     includes(signup.textContent.toLowerCase(), 'save', 'signup promises saving progress');
     const login = doc.getElementById('btn-open-login');
     ok(login, 'login button exists');
