@@ -17,6 +17,13 @@ import {
   MAX_DISPLAY_NAME_LENGTH,
 } from "../core/friends.js";
 import { renderQrSvg } from "../core/qr.js";
+import {
+  attachProgressHover,
+  toggleProgressGroup,
+  expandedProgressGroups,
+  hoverOnlyProgressGroups,
+  friendTaskProgressGroupKey,
+} from "../progress-morph.js";
 import { showModal, closeModal } from "./modal.js";
 import { openLogin, openSignup } from "./auth-modals.js";
 
@@ -26,9 +33,13 @@ let nameDraft = null;
 let addMessage = "";
 let addError = false;
 let copyMessage = "";
+let nameStatus = "idle";
 let nameMessage = "";
-let nameError = false;
+let nameSaveTimer = null;
+let nameSaveSeq = 0;
 let pendingFriendCode = null;
+
+const NAME_SAVE_DELAY = 700;
 
 function currentWindow() {
   return typeof window !== "undefined" ? window : null;
@@ -105,6 +116,21 @@ export function buildInviteLinkFor(profile) {
   }
 }
 
+function clearNameSaveTimer() {
+  if (nameSaveTimer !== null) {
+    clearTimeout(nameSaveTimer);
+    nameSaveTimer = null;
+  }
+}
+
+function resetNameState() {
+  clearNameSaveTimer();
+  nameSaveSeq += 1;
+  nameDraft = null;
+  nameStatus = "idle";
+  nameMessage = "";
+}
+
 function handleFriendsModalClosed() {
   if (!panelModalOpen) return;
   panelModalOpen = false;
@@ -115,9 +141,7 @@ function handleFriendsModalClosed() {
   addMessage = "";
   addError = false;
   copyMessage = "";
-  nameMessage = "";
-  nameError = false;
-  nameDraft = null;
+  resetNameState();
   try { friendsService()?.setPanelOpen(false); } catch {}
 }
 
@@ -125,8 +149,62 @@ function repaint() {
   const state = friendsService()?.getState() || null;
   const panel = document.getElementById("friends-panel");
   if (!panel) return;
+  if (!state || !state.uid || state.status !== "ready") clearNameSaveTimer();
+  // Repainting replaces the inputs; keep focus/caret in the name field while
+  // the user is typing and a live friend update arrives.
+  const active = document.activeElement;
+  const restoreNameFocus = !!active && active.id === "friends-display-name-input"
+    && (typeof panel.contains === "function" ? panel.contains(active) : true);
+  let caretStart = null;
+  let caretEnd = null;
+  if (restoreNameFocus) {
+    try {
+      caretStart = active.selectionStart;
+      caretEnd = active.selectionEnd;
+    } catch {}
+  }
   panel.innerHTML = renderContent(state);
   wirePanel(state);
+  if (restoreNameFocus) {
+    const input = panel.querySelector("#friends-display-name-input");
+    if (input) {
+      try {
+        input.focus();
+        if (caretStart !== null && typeof input.setSelectionRange === "function") {
+          input.setSelectionRange(caretStart, caretEnd);
+        }
+      } catch {}
+    }
+  }
+}
+
+function renderNameStatusInner() {
+  if (nameStatus === "saved") {
+    return `<svg class="friends-name-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>`;
+  }
+  if (nameStatus === "saving") {
+    return `<span class="friends-name-spinner" aria-hidden="true"></span>`;
+  }
+  if (nameStatus === "error") {
+    return `<span class="friends-name-status-text">${escapeHtml(nameMessage)}</span>`;
+  }
+  return "";
+}
+
+function nameStatusLabel() {
+  if (nameStatus === "saving") return "Saving display name";
+  if (nameStatus === "saved") return "Display name updated";
+  if (nameStatus === "error") return nameMessage;
+  return "";
+}
+
+function paintNameStatus() {
+  const status = document.getElementById("friends-name-status");
+  if (!status) return;
+  status.dataset.state = nameStatus;
+  status.classList.toggle("friends-error", nameStatus === "error");
+  status.setAttribute("aria-label", nameStatusLabel());
+  status.innerHTML = renderNameStatusInner();
 }
 
 function renderSignedOut() {
@@ -139,9 +217,54 @@ function renderSignedOut() {
       ${pending}
       <div class="friends-auth-actions">
         <button type="button" class="btn btn-primary" id="friends-login-btn">Log in</button>
-        <button type="button" class="btn" id="friends-signup-btn">Save progress</button>
+        <button type="button" class="btn btn-secondary" id="friends-signup-btn">Save progress</button>
       </div>
     </div>`;
+}
+
+const SCALE_COLORS = [
+  "hsl(217, 91%, 55%)",
+  "hsl(142, 71%, 42%)",
+  "hsl(35, 92%, 50%)",
+  "hsl(262, 83%, 58%)",
+  "hsl(347, 77%, 50%)",
+  "hsl(173, 80%, 38%)",
+];
+
+const FLAME_PATH = "M12 24C17.5228 24 22 19.5228 22 14C22 8 15 2 13 0C13 0 13.5 3 12 5C10.5 7 2 9 2 15C2 19.9706 6.47715 24 12 24Z";
+
+function flameSvg(className) {
+  return `<svg class="${className}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${FLAME_PATH}"/></svg>`;
+}
+
+function scaleColor(index) {
+  return SCALE_COLORS[((index % SCALE_COLORS.length) + SCALE_COLORS.length) % SCALE_COLORS.length];
+}
+
+function percentOf(value) {
+  return Math.max(0, Math.min(100, Math.round((Number(value) || 0) * 10) / 10));
+}
+
+function shortenPercent(value) {
+  return `${Math.round(percentOf(value))}%`;
+}
+
+function renderScaleRing(percent, color, label) {
+  const pct = percentOf(percent);
+  return `
+    <div class="friend-ring" style="--ring-color:${color}" role="img" aria-label="${escapeHtml(label)}">
+      <svg class="friend-ring-svg" viewBox="0 0 36 36" aria-hidden="true">
+        <circle class="friend-ring-track" cx="18" cy="18" r="15.9155"></circle>
+        <circle class="friend-ring-fill" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="${pct} 100" transform="rotate(-90 18 18)"></circle>
+      </svg>
+      <span class="friend-ring-value">${escapeHtml(String(Math.round(pct)))}%</span>
+    </div>`;
+}
+
+function renderStreakBadge(streak, completion = false) {
+  const count = Math.max(0, Number(streak) || 0);
+  const cls = count > 0 ? "active" : "inactive";
+  return `<span class="friend-streak ${cls}${completion ? " completed" : ""}" title="Current streak">${flameSvg("friend-flame")}<span class="friend-streak-count">${escapeHtml(String(count))} streak</span></span>`;
 }
 
 function renderFriendCard(friend, now) {
@@ -151,7 +274,6 @@ function renderFriendCard(friend, now) {
   const displayName = pub ? escapeHtml(pub.displayName) : "Friend";
   const initial = escapeHtml((pub?.displayName || "F").trim().charAt(0).toUpperCase() || "F");
   const statusLabel = escapeHtml(status.label);
-  const updated = status.updatedLabel ? `<div class="friend-updated">${escapeHtml(status.updatedLabel)}</div>` : "";
   const errorHtml = friend.error
     ? `<div class="friends-error friend-card-error">${escapeHtml(friend.error)}</div>`
     : "";
@@ -161,74 +283,139 @@ function renderFriendCard(friend, now) {
         <div class="friend-card-head">
           <div class="friend-identity">
             <span class="friend-avatar">${initial}</span>
-            <div>
+            <div class="friend-identity-text">
               <div class="friend-name">${displayName}</div>
-              <div class="friend-status"><span class="status-dot"></span>${statusLabel}</div>
+              <div class="friend-status">${statusLabel}</div>
             </div>
           </div>
-          <button type="button" class="btn btn-sm friend-remove-btn" data-action="remove-friend" data-friend-uid="${uid}">Remove</button>
+          <button type="button" class="btn btn-secondary btn-sm friend-remove-btn" data-action="remove-friend" data-friend-uid="${uid}">Remove</button>
         </div>
         ${errorHtml || `<p class="friend-share-note">No progress shared yet.</p>`}
       </div>`;
   }
 
   const scales = Object.values(pub.scales || {}).sort((a, b) => Number(a.duration) - Number(b.duration) || a.name.localeCompare(b.name));
+  const scaleMeta = new Map(scales.map((scale, index) => [scale.id, { name: scale.name, color: scaleColor(index) }]));
+  let nextColorIndex = scales.length;
+  const metaForScale = (scaleId) => {
+    if (!scaleMeta.has(scaleId)) {
+      scaleMeta.set(scaleId, { name: scaleId, color: scaleColor(nextColorIndex++) });
+    }
+    return scaleMeta.get(scaleId);
+  };
+
   const scalesHtml = scales.length
-    ? scales.map((scale) => {
-        const percent = Math.max(0, Math.min(100, Number(scale.percent) || 0));
+    ? `<div class="friend-scales">${scales.map((scale) => {
+        const percent = percentOf(scale.percent);
+        const color = metaForScale(scale.id).color;
+        const days = Number(scale.duration) || 0;
+        const period = days > 0 ? `${days} day${days === 1 ? "" : "s"}` : "";
+        const complete = percent >= 100;
         return `
-          <div class="friend-scale" data-scale-id="${escapeHtml(scale.id)}">
-            <div class="friend-scale-head">
-              <span class="friend-scale-name">${escapeHtml(scale.name)}${scale.streak > 0 ? ` <span class="friend-streak" title="Current streak">${escapeHtml(String(scale.streak))} streak</span>` : ""}</span>
-              <span class="friend-scale-value">${escapeHtml(formatDurationInput(scale.elapsed))} / ${escapeHtml(formatDurationInput(scale.goal))} · ${escapeHtml(String(Math.round(percent)))}%</span>
-            </div>
-            <div class="friend-progress"><span class="friend-progress-fill" style="width:${percent}%"></span></div>
+          <div class="friend-scale${complete ? " completed" : ""}" data-scale-id="${escapeHtml(scale.id)}">
+            ${renderScaleRing(percent, color, `${scale.name} ${Math.round(percent)}%`)}
+            <div class="friend-scale-name">${escapeHtml(scale.name)}</div>
+            ${period ? `<div class="friend-scale-period">${escapeHtml(period)}</div>` : ""}
+            <div class="friend-scale-value">${escapeHtml(formatDurationInput(scale.elapsed))} / ${escapeHtml(formatDurationInput(scale.goal))}</div>
+            ${renderStreakBadge(scale.streak, complete)}
           </div>`;
-      }).join("")
+      }).join("")}</div>`
     : `<p class="friend-share-note">No time scales shared yet.</p>`;
 
-  const tasks = Object.values(pub.tasks || {}).sort((a, b) => a.name.localeCompare(b.name));
+  const tasks = Object.values(pub.tasks || {}).sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name));
   const tasksHtml = tasks.length
     ? `<div class="friend-tasks">
         <div class="friend-section-title">Tasks</div>
+        <div class="friend-tasks-grid">
         ${tasks.map((task) => {
-          const taskScales = Object.values(task.scales || {});
-          const best = taskScales.reduce((top, scale) => (scale.percent > (top?.percent ?? -1) ? scale : top), null);
-          const pct = best ? Math.round(Number(best.percent) || 0) : 0;
+          const taskScales = Object.entries(task.scales || {});
+          let allDone = taskScales.length > 0;
+          for (const [, scale] of taskScales) {
+            if (!scale?.done) allDone = false;
+          }
           const running = task.running || (pub.currentTask && task.name === pub.currentTask.name);
+          const progressKey = friendTaskProgressGroupKey(friend.uid, task.id || task.name);
+          const groupExpanded = expandedProgressGroups.has(progressKey);
+          const hoverOnly = hoverOnlyProgressGroups.has(progressKey);
+          const itemExpanded = groupExpanded && !hoverOnly;
+          const taskScaleHtml = taskScales.length
+            ? `<div class="task-progress-list${hoverOnly ? " hover-expanded" : ""}" data-friend-task-key="${escapeHtml(progressKey)}" role="group" aria-label="${escapeHtml(`${task.name} progress by time scale`)}">${taskScales.map(([scaleId, scale]) => {
+                const meta = metaForScale(scaleId);
+                const pct = percentOf(scale?.percent);
+                const elapsed = Math.max(0, Number(scale?.elapsed) || 0);
+                const goal = Math.max(0, Number(scale?.goal) || 0);
+                const isHabitScale = task.isHabit && Number(scale?.targetSessions) > 0;
+                // A 0s goal has no meaningful progress to draw; keep its grid
+                // slot as a blank placeholder instead of showing a 100% ring.
+                const zeroGoal = !isHabitScale && goal <= 0;
+                let indicatorLabel, labelMiddle, labelRight, expandedDetail;
+                if (isHabitScale) {
+                  const sessions = Number(scale.sessions) || 0;
+                  const targetSessions = Number(scale.targetSessions) || 0;
+                  const sessionsLeft = Math.max(0, targetSessions - sessions);
+                  indicatorLabel = `${sessions} / ${targetSessions}`;
+                  labelMiddle = indicatorLabel;
+                  labelRight = `${sessionsLeft} session${sessionsLeft === 1 ? "" : "s"} left`;
+                  expandedDetail = `${sessions} / ${targetSessions} sessions · ${formatDurationInput(elapsed)} tracked`;
+                } else {
+                  indicatorLabel = shortenPercent(pct);
+                  labelMiddle = `${pct.toFixed(1)}%`;
+                  const remaining = Math.max(0, goal - elapsed);
+                  labelRight = `${formatDurationInput(remaining)} left`;
+                  expandedDetail = `${formatDurationInput(elapsed)} / ${formatDurationInput(goal)}`;
+                }
+                const circleProgress = Math.max(0, Math.min(100, pct));
+                const title = `${meta.name}: ${indicatorLabel}${scale?.done ? " done" : ""}`;
+                return `
+                  <button type="button" class="task-progress-row${itemExpanded ? " expanded" : ""}${zeroGoal ? " zero-goal" : ""}"
+                    data-scale-id="${escapeHtml(scaleId)}" data-friend-task-id="${escapeHtml(task.id || task.name)}"
+                    aria-expanded="${groupExpanded}" title="${escapeHtml(title)}">
+                    <span class="task-progress-expanded-content">
+                      <span class="task-progress-title">${escapeHtml(meta.name)}</span>
+                      <span class="progress-bar task-progress-bar" data-progress="${circleProgress / 100}" style="--progress-color:${meta.color};">
+                        <span class="progress-bar-fill" style="width: ${circleProgress}%; background: ${meta.color};"></span>
+                        <svg class="progress-morph-shape" aria-hidden="true" focusable="false" preserveAspectRatio="none">
+                          <path class="progress-morph-track" fill-rule="evenodd"></path>
+                          <path class="progress-morph-fill" fill-rule="evenodd"></path>
+                        </svg>
+                        <span class="progress-indicator-value" aria-hidden="${groupExpanded}">${escapeHtml(indicatorLabel)}</span>
+                        <span class="task-progress-summary">
+                          <span class="task-progress-percent">${escapeHtml(labelMiddle)}</span>
+                          <span class="task-progress-remaining">${escapeHtml(labelRight)}</span>
+                        </span>
+                      </span>
+                      <span class="task-progress-details" aria-hidden="${!groupExpanded}">${escapeHtml(expandedDetail)}</span>
+                    </span>
+                  </button>`;
+              }).join("")}</div>`
+            : "";
           return `
-            <div class="friend-task ${running ? "running" : ""} ${best?.done ? "done" : ""}" data-task-name="${escapeHtml(task.name)}">
-              <span class="friend-task-name">${best?.done ? "✓ " : ""}${escapeHtml(task.name)}</span>
-              <span class="friend-task-value">${taskScales.length ? `${escapeHtml(String(pct))}%` : "—"}${task.running ? " · working" : ""}</span>
+            <div class="friend-task ${running ? "running" : ""} ${allDone ? "done" : ""}" data-task-name="${escapeHtml(task.name)}">
+              <div class="friend-task-head">
+                <span class="friend-task-name">${allDone ? "✓ " : ""}${escapeHtml(task.name)}${running ? ` <span class="friend-task-live">working</span>` : ""}</span>
+              </div>
+              ${taskScaleHtml || `<span class="friend-task-value">—</span>`}
             </div>`;
         }).join("")}
+        </div>
       </div>`
     : "";
-
-  const stats = pub.statistics || {};
-  const statsHtml = `
-    <div class="friend-stats">
-      <span class="friend-stat"><strong>${escapeHtml(formatDurationInput(stats.totalWork || 0))}</strong> total work</span>
-      <span class="friend-stat"><strong>${escapeHtml(String(stats.finishedTasks || 0))}</strong> finished tasks</span>
-      <span class="friend-stat"><strong>${escapeHtml(String(stats.finishedCycles || 0))}</strong> cycles</span>
-      <span class="friend-stat"><strong>${escapeHtml(String(stats.bestStreak || 0))}</strong> best streak</span>
-    </div>`;
 
   return `
     <div class="friend-card ${status.working ? "working" : ""}" data-friend-uid="${uid}">
       <div class="friend-card-head">
         <div class="friend-identity">
           <span class="friend-avatar">${initial}</span>
-          <div>
+          <div class="friend-identity-text">
             <div class="friend-name">${displayName}</div>
-            <div class="friend-status ${status.working ? "working" : ""}"><span class="status-dot"></span>${statusLabel}</div>
+            <div class="friend-status ${status.working ? "working" : ""}">${statusLabel}</div>
           </div>
         </div>
-        <button type="button" class="btn btn-sm friend-remove-btn" data-action="remove-friend" data-friend-uid="${uid}">Remove</button>
+        <div class="friend-card-actions">
+          <button type="button" class="btn btn-secondary btn-sm friend-remove-btn" data-action="remove-friend" data-friend-uid="${uid}">Remove</button>
+        </div>
       </div>
-      ${updated}
       ${errorHtml}
-      ${statsHtml}
       ${scalesHtml}
       ${tasksHtml}
     </div>`;
@@ -242,7 +429,7 @@ function renderContent(state) {
   if (state.status === "error") {
     return `
       <div class="friends-error">${escapeHtml(state.error || "Could not load friends.")}</div>
-      <button type="button" class="btn" id="friends-retry-btn">Try again</button>`;
+      <button type="button" class="btn btn-secondary" id="friends-retry-btn">Try again</button>`;
   }
 
   const profile = state.profile || { friendCode: "", displayName: "Friend" };
@@ -282,10 +469,9 @@ function renderContent(state) {
       <div class="friends-name-row">
         <label class="friends-label" for="friends-display-name-input">Display name</label>
         <div class="friends-name-controls">
-          <input type="text" id="friends-display-name-input" maxlength="${MAX_DISPLAY_NAME_LENGTH}" value="${escapeHtml(nameDraft)}" aria-label="Display name">
-          <button type="button" class="btn btn-sm" id="friends-save-name">Save name</button>
+          <input type="text" id="friends-display-name-input" maxlength="${MAX_DISPLAY_NAME_LENGTH}" value="${escapeHtml(nameDraft)}" aria-label="Display name" autocomplete="off">
+          <span class="friends-name-status${nameStatus === "error" ? " friends-error" : ""}" id="friends-name-status" role="status" aria-live="polite" aria-label="${escapeHtml(nameStatusLabel())}" data-state="${nameStatus}">${renderNameStatusInner()}</span>
         </div>
-        ${nameMessage ? `<div class="friends-name-status ${nameError ? "friends-error" : ""}" id="friends-name-status">${escapeHtml(nameMessage)}</div>` : `<div class="friends-name-status" id="friends-name-status"></div>`}
       </div>
     </div>
 
@@ -296,6 +482,30 @@ function renderContent(state) {
       ${listError}
       ${friendsHtml}
     </div>`;
+}
+
+async function saveDisplayName(service, clean, seq) {
+  if (!service || !panelModalOpen) return;
+  const state = service.getState?.();
+  if (!state || !state.uid || state.status !== "ready") return;
+  const result = await service.updateDisplayName(clean);
+  if (!panelModalOpen || seq !== nameSaveSeq) return;
+  const after = service.getState?.();
+  if (!after || !after.uid || after.status !== "ready") return;
+  if (result?.ok) {
+    nameStatus = "saved";
+    nameMessage = "";
+    nameDraft = null;
+    const input = document.getElementById("friends-display-name-input");
+    if (input && input.value !== clean && sanitizeDisplayName(input.value, "") === clean) {
+      input.value = clean;
+    }
+    paintNameStatus();
+  } else {
+    nameStatus = "error";
+    nameMessage = result?.message || "Could not update your name.";
+    paintNameStatus();
+  }
 }
 
 function wirePanel(state) {
@@ -335,31 +545,54 @@ function wirePanel(state) {
 
   const nameInput = panel.querySelector("#friends-display-name-input");
   nameInput?.addEventListener("input", () => {
-    if (nameInput) nameDraft = nameInput.value;
-  });
-  panel.querySelector("#friends-save-name")?.addEventListener("click", async () => {
-    const value = nameInput ? nameInput.value : nameDraft;
-    const clean = sanitizeDisplayName(value, "");
+    if (!nameInput) return;
+    nameDraft = nameInput.value;
+    clearNameSaveTimer();
+    nameSaveSeq += 1;
+    const seq = nameSaveSeq;
+    const clean = sanitizeDisplayName(nameDraft, "");
     if (!clean) {
-      nameMessage = "Enter a display name up to 32 characters.";
-      nameError = true;
-      repaint();
+      // Wait for a pause in typing before flagging the empty name.
+      nameStatus = "idle";
+      nameMessage = "";
+      paintNameStatus();
+      nameSaveTimer = setTimeout(() => {
+        nameSaveTimer = null;
+        nameStatus = "error";
+        nameMessage = "Enter a display name up to 32 characters.";
+        paintNameStatus();
+      }, NAME_SAVE_DELAY);
       return;
     }
-    nameMessage = "Saving…";
-    nameError = false;
-    repaint();
-    const result = await service.updateDisplayName(clean);
-    if (result?.ok) {
-      nameMessage = "Name updated.";
-      nameError = false;
-      nameDraft = null;
-    } else {
-      nameMessage = result?.message || "Could not update your name.";
-      nameError = true;
+    const currentName = sanitizeDisplayName(
+      service?.getState?.()?.profile?.displayName || profile.displayName || "",
+      "",
+    );
+    if (clean === currentName) {
+      nameStatus = "idle";
+      nameMessage = "";
+      paintNameStatus();
+      return;
     }
-    repaint();
+    nameStatus = "saving";
+    nameMessage = "";
+    paintNameStatus();
+    nameSaveTimer = setTimeout(() => {
+      nameSaveTimer = null;
+      saveDisplayName(service, clean, seq);
+    }, NAME_SAVE_DELAY);
   });
+
+  // Reuse the same ring-to-bar morph animation and hover/collapse behavior as
+  // the main task list.
+  for (const row of panel.querySelectorAll(".task-progress-row")) {
+    row.addEventListener("click", (event) => {
+      event?.preventDefault?.();
+      event?.stopPropagation?.();
+      toggleProgressGroup(row);
+    });
+  }
+  attachProgressHover(panel, ".task-progress-list", ".friend-task");
 
   for (const button of panel.querySelectorAll(".friend-remove-btn")) {
     button.addEventListener("click", async () => {
@@ -409,9 +642,7 @@ export function openFriends(options = {}) {
   addMessage = message;
   addError = isError;
   copyMessage = "";
-  nameMessage = "";
-  nameError = false;
-  nameDraft = null;
+  resetNameState();
   if (panelUnsub) {
     try { panelUnsub(); } catch {}
     panelUnsub = null;

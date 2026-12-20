@@ -192,6 +192,41 @@ check('style.css has balanced braces', () => {
   eq(depth, 0, 'unclosed CSS blocks');
 });
 
+check('style.css keeps hidden progress summaries and the Friends modal from scrolling sideways', () => {
+  const cssSrc = readText('style.css');
+  const summaryRules = [...cssSrc.matchAll(/\.task-progress-summary,\s*\.time-scale-progress-summary\s*\{[^}]*\}/g)].map((m) => m[0]);
+  ok(summaryRules.some((rule) => rule.includes('overflow: hidden')), 'hidden summary pills are clipped out of scroll overflow');
+  includes(cssSrc, '#modal:has(#friends-panel) .modal-body', 'Friend modal body gets a horizontal overflow guard');
+  const friendsBodyRule = cssSrc.match(/#modal:has\(#friends-panel\)\s+\.modal-body\s*\{[^}]*\}/)?.[0] || '';
+  includes(friendsBodyRule, 'overflow-x: hidden', 'Friend modal body does not scroll horizontally');
+});
+
+check('style.css styles the orange display-name spinner and checkmark animation', () => {
+  const cssSrc = readText('style.css');
+  includes(cssSrc, '@keyframes friendsNameSpin', 'spinner keyframes present');
+  includes(cssSrc, 'border-top-color: #f97316', 'spinner is orange');
+  includes(cssSrc, '@keyframes friendsNameCheckDraw', 'checkmark draw keyframes present');
+  includes(cssSrc, '@keyframes friendsNameCheckPop', 'checkmark pop keyframes present');
+  ok(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.friends-name-spinner/.test(cssSrc),
+    'spinner/check animations respect reduced motion');
+});
+
+check('style.css hides zero-goal friend task indicators while keeping their slot', () => {
+  const cssSrc = readText('style.css');
+  const collapsed = cssSrc.match(/\.friend-task\s+\.task-progress-row\.zero-goal\s*\{[^}]*\}/)?.[0] || '';
+  includes(collapsed, 'visibility: hidden', 'zero-goal indicator keeps its place but stays invisible');
+  eq(/display\s*:\s*none/.test(collapsed), false, 'collapsed placeholder is not removed from layout');
+  const expanded = cssSrc.match(/\.friend-task\s+\.task-progress-list:is\(\.hover-expanded, :has\(\.expanded\)\)\s+\.task-progress-row\.zero-goal\s*\{[^}]*\}/)?.[0] || '';
+  includes(expanded, 'display: none', 'zero-goal indicator is not shown in the expanded layout');
+});
+
+check('style.css keeps friend tasks top-anchored so the morph does not shift on collapse', () => {
+  const cssSrc = readText('style.css');
+  const taskRule = cssSrc.match(/(?:^|\n)\.friend-task\s*\{[^}]*\}/)?.[0] || '';
+  includes(taskRule, 'align-items: flex-start', 'friend task content is always top-anchored');
+  eq(/\.friend-task:has\([^{]*\)\s*\{[^}]*align-items/.test(cssSrc), false, 'no alignment switch on expand/collapse');
+});
+
 // --- boundaries: the whole point of the refactor ---
 check('only src/io/firebase.js imports Firebase from the CDN', () => {
   const offenders = [];
@@ -7614,18 +7649,55 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     deepEq(copied, ['https://time-manager.test/?friend=ABCD2345'], 'copy button copies the invite link');
     includes(doc.getElementById('friends-copy-status').textContent, 'copied', 'copy confirmation shown');
 
-    doc.getElementById('friends-display-name-input').value = '  Alex   The Great  ';
-    click(doc.getElementById('friends-save-name'));
+    eq(doc.getElementById('friends-save-name'), null, 'no explicit save button');
+    const nameInput = doc.getElementById('friends-display-name-input');
+    const nameStatusEl = () => doc.getElementById('friends-name-status');
+    nameInput.value = '  Alex   The Great  ';
+    fireEvent(nameInput, 'input');
+    eq(nameStatusEl().dataset.state, 'saving', 'autosave enters saving state');
+    ok(nameStatusEl().querySelector('.friends-name-spinner'), 'orange spinner shown while saving');
+    eq(nameStatusEl().textContent.trim(), '', 'no saving text shown');
+    eq(h.sdk.data.users.u9.profile.displayName, 'Alex', 'save is debounced while typing');
+    await h.advance(300);
+    eq(h.sdk.data.users.u9.profile.displayName, 'Alex', 'save still pending during debounce');
+    // Another keystroke restarts the debounce; only the latest value is saved.
+    nameInput.value = '  Alex   The Great  ';
+    fireEvent(nameInput, 'input');
+    await h.advance(750);
     await h.settle(4);
-    eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'sanitized name saved');
+    eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'sanitized name autosaved');
     eq(h.sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'createdAt preserved');
     eq(h.sdk.data.users.u9.public.displayName, 'Alex The Great', 'public snapshot republished');
-    includes(doc.getElementById('friends-name-status').textContent, 'Name updated', 'status shown');
+    const savedStatus = nameStatusEl();
+    eq(savedStatus.textContent.trim(), '', 'no name-updated text shown');
+    eq(savedStatus.dataset.state, 'saved', 'saved state');
+    eq(savedStatus.getAttribute('aria-label'), 'Display name updated', 'accessible status text');
+    ok(savedStatus.querySelector('.friends-name-check'), 'checkmark animation shown');
+    eq(savedStatus.querySelector('.friends-name-spinner'), null, 'spinner replaced by checkmark');
+    eq(doc.getElementById('friends-display-name-input').value, 'Alex The Great', 'input shows sanitized saved name');
     doc.getElementById('friends-display-name-input').value = '   ';
-    click(doc.getElementById('friends-save-name'));
+    fireEvent(doc.getElementById('friends-display-name-input'), 'input');
+    eq(nameStatusEl().dataset.state, 'idle', 'error message is debounced while editing');
+    eq(nameStatusEl().classList.contains('friends-error'), false, 'no error styling before debounce');
+    eq(nameStatusEl().textContent.trim(), '', 'no error text before debounce');
+    await h.advance(300);
+    eq(nameStatusEl().dataset.state, 'idle', 'error still pending during debounce');
+    await h.advance(500);
+    includes(nameStatusEl().textContent, 'Enter a display name', 'invalid name feedback after debounce');
+    eq(nameStatusEl().classList.contains('friends-error'), true, 'invalid state styled as error');
+    eq(nameStatusEl().dataset.state, 'error', 'error state recorded');
+    await h.advance(1000);
     await h.settle(2);
-    includes(doc.getElementById('friends-name-status').textContent, 'Enter a display name', 'invalid name feedback');
     eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'invalid name not saved');
+    // Typing a valid value before the error delay cancels the pending error.
+    const inputAgain = doc.getElementById('friends-display-name-input');
+    inputAgain.value = '   ';
+    fireEvent(inputAgain, 'input');
+    inputAgain.value = 'Alex The Great';
+    fireEvent(inputAgain, 'input');
+    eq(nameStatusEl().dataset.state, 'idle', 'valid edit clears pending error');
+    await h.advance(1000);
+    eq(nameStatusEl().classList.contains('friends-error'), false, 'error timer cancelled by valid edit');
   });
 });
 
@@ -7636,11 +7708,17 @@ test('friends / ui', 'friend cards show live working status, scale progress, tas
   data.users.u2.public = {
     displayName: 'Bella', updatedAt: new Date(NOW - 5 * MINUTE).toISOString(), working: true,
     currentTask: { name: 'Physics', elapsed: 600, goal: 1200 },
-    scales: { s1: { id: 's1', name: 'Daily', duration: 1, elapsed: 3600, goal: 7200, percent: 50, streak: 2 } },
+    scales: {
+      s1: { id: 's1', name: 'Daily', duration: 1, elapsed: 3600, goal: 7200, percent: 50, streak: 2 },
+      s2: { id: 's2', name: 'Weekly', duration: 7, elapsed: 3600, goal: 14400, percent: 25, streak: 0 },
+    },
     tasks: {
       ft1: {
         id: 'ft1', name: 'Physics', isHabit: false, running: true,
-        scales: { s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1, percent: 50, done: false } },
+        scales: {
+          s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1, percent: 50, done: false },
+          s2: { elapsed: 600, goal: 2400, sessions: 0, targetSessions: 1, percent: 25, done: false },
+        },
       },
     },
     statistics: { totalWork: 3600, finishedTasks: 1, finishedCycles: 2, bestStreak: 2 },
@@ -7656,10 +7734,155 @@ test('friends / ui', 'friend cards show live working status, scale progress, tas
     ok(card, 'friend card rendered');
     eq(card.classList.contains('working'), true, 'working card highlighted');
     const cardText = card.textContent;
-    for (const needle of ['Bella', 'Working on Physics', 'Updated 5 min ago', 'Daily', '1h / 2h', '50%',
-      '2 streak', '1h total work', 'Physics', 'finished tasks', 'cycles', 'best streak']) {
+    for (const needle of ['Bella', 'Working on Physics', 'Daily', 'Weekly', '1h / 2h',
+      '50%', '25%', '2 streak', '0 streak', 'Physics']) {
       includes(cardText, needle, `friend card shows ${needle}`);
     }
+    eq(cardText.includes('Updated'), false, 'last-updated text removed');
+    eq(card.querySelector('.friend-updated'), null, 'no updated-ago badge rendered');
+    eq(card.querySelector('.friend-stats'), null, 'statistics summary tiles removed');
+    for (const gone of ['total work', 'finished tasks', 'cycles', 'best streak']) {
+      eq(cardText.includes(gone), false, `friend card no longer shows ${gone}`);
+    }
+
+    // Each time scale gets its own circular progress ring.
+    const scaleCards = qa(card, '.friend-scales .friend-scale');
+    eq(scaleCards.length, 2, 'one card per time scale');
+    const daily = scaleCards.find((el) => el.getAttribute('data-scale-id') === 's1');
+    const weekly = scaleCards.find((el) => el.getAttribute('data-scale-id') === 's2');
+    ok(daily && weekly, 'scales labelled by id');
+    includes(daily.textContent, '1 day', 'scale duration shown');
+    includes(weekly.textContent, '7 days', 'multi-day scale duration shown');
+    const dailyFill = daily.querySelector('.friend-ring-svg .friend-ring-fill');
+    ok(dailyFill, 'daily circular ring fill rendered');
+    eq(dailyFill.getAttribute('stroke-dasharray'), '50 100', 'ring tracks 50% progress');
+    eq(weekly.querySelector('.friend-ring-svg .friend-ring-fill').getAttribute('stroke-dasharray'), '25 100',
+      'weekly ring tracks 25% progress');
+    eq(daily.querySelector('.friend-ring-value').textContent, '50%');
+    eq(daily.querySelector('.friend-streak').classList.contains('active'), true, 'active flame streak');
+    ok(daily.querySelector('.friend-streak .friend-flame'), 'flame icon on scale streak');
+    eq(weekly.querySelector('.friend-streak').classList.contains('inactive'), true, 'inactive flame streak');
+
+    // Tasks render in a two-column grid; each task keeps its indicators beside the name.
+    ok(card.querySelector('.friend-tasks > .friend-tasks-grid'), 'tasks use the compact two-column grid');
+    const physicsTask = card.querySelector('.friend-task[data-task-name="Physics"]');
+    ok(physicsTask, 'task card present');
+    eq(physicsTask.querySelector('.friend-task-head .task-progress-list'), null, 'indicators are not under the task name');
+    eq(qa(physicsTask, '.task-progress-list').length, 1, 'progress indicators sit beside the task name');
+
+    // Task breakdown reuses the exact progress-morph circle indicators/rows as the task list.
+    const taskScaleRows = qa(card, '.friend-task .task-progress-row');
+    eq(taskScaleRows.length, 2, 'task shows a progress circle per time scale');
+    const dailyTask = taskScaleRows.find((el) => el.getAttribute('data-scale-id') === 's1');
+    eq(dailyTask.tagName, 'BUTTON', 'task indicator is interactive');
+    eq(dailyTask.getAttribute('aria-expanded'), 'false');
+    ok(dailyTask.querySelector('.progress-morph-shape .progress-morph-track'), 'morph track path rendered');
+    ok(dailyTask.querySelector('.progress-morph-shape .progress-morph-fill'), 'morph fill path rendered');
+    eq(dailyTask.querySelector('.progress-indicator-value').textContent, '50%', 'circle label shows percent');
+    eq(dailyTask.querySelector('.progress-bar-fill').style.width, '50%', 'underlying bar fill width');
+    eq(dailyTask.querySelector('.task-progress-title').textContent, 'Daily', 'expanded bar title');
+    eq(dailyTask.querySelector('.task-progress-percent').textContent, '50.0%', 'expanded summary percent');
+    includes(dailyTask.querySelector('.task-progress-remaining').textContent, 'left');
+    includes(dailyTask.querySelector('.task-progress-details').textContent, '/');
+    const taskGroup = dailyTask.closest('.task-progress-list');
+    eq(taskGroup.getAttribute('data-friend-task-key'), 'friend:u2:ft1', 'friend task group key');
+    const morph = await import(h.moduleUrl('src/progress-morph.js'));
+
+    // Hover expands into the exact same state as a click.
+    fireEvent(taskGroup, 'pointerenter');
+    await h.advance(850);
+    await h.settle(6);
+    eq(dailyTask.classList.contains('expanded'), true, 'hover expands into the clicked state');
+    eq(dailyTask.getAttribute('aria-expanded'), 'true');
+    eq(morph.expandedProgressGroups.has('friend:u2:ft1'), true, 'hover expansion registers like a click');
+    eq(morph.hoverOnlyProgressGroups.has('friend:u2:ft1'), false, 'no separate hover-only state');
+    fireEvent(dailyTask.closest('.friend-task'), 'pointerleave');
+    await h.advance(400);
+    await h.settle(6);
+    eq(dailyTask.classList.contains('expanded'), false, 'leaving collapses the hovered group');
+    eq(dailyTask.getAttribute('aria-expanded'), 'false');
+    eq(morph.expandedProgressGroups.has('friend:u2:ft1'), false);
+
+    // Morph target boxes come from the settled layout, not the first frame of
+    // the card height animation (which shifts content in a centered flex card).
+    const taskCard = dailyTask.closest('.friend-task');
+    const bar = dailyTask.querySelector('.task-progress-bar');
+    bar.offsetWidth = 39;
+    const isOpenNow = () => dailyTask.classList.contains('expanded') || taskGroup.classList.contains('hover-expanded');
+    const closedRect = { left: 322, top: 209, width: 39, height: 39, right: 361, bottom: 248 };
+    const openRect = { left: 206, top: 231, width: 156, height: 22.4, right: 362, bottom: 253.4 };
+    const wrongOpenRect = { ...openRect, top: 213, bottom: 235.4 };
+    const wrongClosedRect = { ...closedRect, top: 225, bottom: 264 };
+    taskCard.getBoundingClientRect = () => {
+      const height = isOpenNow() ? 88 : 57;
+      return { left: 100, top: 200, width: 270, height, right: 370, bottom: 200 + height };
+    };
+    let wrongRect = null;
+    bar.getBoundingClientRect = () => wrongRect || (isOpenNow() ? openRect : closedRect);
+    const originalAnimate = taskCard.animate.bind(taskCard);
+    taskCard.animate = (...args) => {
+      wrongRect = isOpenNow() ? wrongOpenRect : wrongClosedRect;
+      return originalAnimate(...args);
+    };
+    click(dailyTask);
+    deepEq({ ...bar._open }, { x: 106, y: 31, w: 156, h: 22.4 }, 'expand target uses settled card layout');
+    await h.settle(6);
+    wrongRect = null;
+    click(dailyTask);
+    deepEq({ ...bar._closed }, { x: 222, y: 9, w: 39, h: 39 }, 'collapse target uses settled card layout');
+    await h.settle(6);
+    wrongRect = null;
+    taskCard.animate = originalAnimate;
+    delete taskCard.getBoundingClientRect;
+    delete bar.getBoundingClientRect;
+    bar.offsetWidth = 0;
+
+    // Clicking toggles a permanent expansion just like main-view task rows.
+    click(dailyTask);
+    await h.settle(4);
+    eq(dailyTask.classList.contains('expanded'), true, 'click expands the row');
+    eq(dailyTask.getAttribute('aria-expanded'), 'true');
+    eq(morph.expandedProgressGroups.has('friend:u2:ft1'), true, 'expanded group registered');
+    click(dailyTask);
+    await h.settle(4);
+    eq(dailyTask.classList.contains('expanded'), false, 'second click collapses back to circles');
+    eq(dailyTask.getAttribute('aria-expanded'), 'false');
+    eq(morph.expandedProgressGroups.has('friend:u2:ft1'), false, 'expanded group cleared');
+  });
+});
+
+test('friends / ui', 'friend task indicators with a 0s goal are hidden placeholders', async () => {
+  const data = friendsBaseData();
+  const since = '2026-03-01T00:00:00.000Z';
+  data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
+  data.users.u2 = {
+    profile: friendProfile('EFGH2345', 'Bella'),
+    public: friendPublicRaw('Bella', {
+      tasks: {
+        ft1: {
+          id: 'ft1', name: 'Reading', isHabit: false, running: false,
+          scales: {
+            s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1, percent: 50, done: false },
+            s2: { elapsed: 0, goal: 0, sessions: 0, targetSessions: 1, percent: 100, done: false },
+          },
+        },
+      },
+    }),
+  };
+  data.friendCodes['EFGH2345'] = { uid: 'u2' };
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle();
+    click(doc.getElementById('btn-friends'));
+    await h.settle(6);
+    const rows = qa(doc.getElementById('friends-panel'), '.friend-task .task-progress-row');
+    eq(rows.length, 2, 'zero-goal indicator stays in the DOM so the other slot is kept');
+    const visible = rows.find((el) => el.getAttribute('data-scale-id') === 's1');
+    const zero = rows.find((el) => el.getAttribute('data-scale-id') === 's2');
+    eq(visible.classList.contains('zero-goal'), false, 'non-zero goal indicator stays visible');
+    eq(zero.classList.contains('zero-goal'), true, '0s goal indicator marked as a hidden placeholder');
   });
 });
 

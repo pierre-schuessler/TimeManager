@@ -3,6 +3,7 @@ export const expandedProgressGroups = new Set();
 export const hoverOnlyProgressGroups = new Set();
 export const taskProgressGroupKey = (id) => `task:${id}`;
 export const timeScaleProgressGroupKey = (id) => `time-scale:${id}`;
+export const friendTaskProgressGroupKey = (friendUid, taskId) => `friend:${friendUid}:${taskId}`;
 
 const ITEMS = ".task-progress-row, .time-scale-progress-block";
 const BARS = ".task-progress-bar, .time-scale-progress-bar";
@@ -24,7 +25,8 @@ const fadeDuration = () => {
 };
 
 function box(bar) {
-  const card = bar.closest(".task, .time-scale").getBoundingClientRect();
+  const owner = bar.closest(".task, .time-scale, .friend-task") || bar;
+  const card = owner.getBoundingClientRect();
   const r = bar.getBoundingClientRect();
   return { x: r.left - card.left, y: r.top - card.top, w: r.width, h: r.height };
 }
@@ -166,8 +168,12 @@ function run(bar, target, delay) {
   });
 }
 
-const shellOf = (group) => group.matches(".task-progress-list") ? group.closest(".task-title-row") : group;
+const shellOf = (group) => group.matches(".task-progress-list")
+  ? group.closest(".task-title-row") || group.closest(".friend-task") || group
+  : group;
 const groupKey = (group) => {
+  const friendTaskKey = group.dataset.friendTaskKey;
+  if (friendTaskKey) return friendTaskKey;
   const task = group.querySelector(".task-progress-row")?.dataset.taskId;
   if (task) return taskProgressGroupKey(task);
   const scale = group.closest(".time-scale")?.dataset.scaleId;
@@ -200,17 +206,25 @@ function morph(groups, mutate, initialLayout = null) {
     }
   });
   mutate();
+  const afterHeights = shells.map((shell) => shell.getBoundingClientRect().height);
+  // Capture final bar positions before the shell height animation starts so
+  // the target boxes reflect the settled layout, not the first keyframe.
+  const groupTargets = groups.map((group) => {
+    const open = isOpen(group);
+    const list = [...group.querySelectorAll(BARS)].filter((bar) => bar.offsetWidth);
+    list.forEach((bar) => { bar[open ? "_open" : "_closed"] = box(bar); });
+    return list;
+  });
   shells.forEach((shell, i) => {
-    const after = shell.getBoundingClientRect().height;
+    const after = afterHeights[i];
     if (!reduced() && Math.abs(after - heights[i]) > 0.5) {
       shell._resize = shell.animate({ height: [`${heights[i]}px`, `${after}px`] },
         { duration: duration(), easing: "cubic-bezier(.3,0,.2,1)" });
     }
   });
-  return Promise.all(groups.flatMap((group) => {
+  return Promise.all(groups.flatMap((group, index) => {
     const open = isOpen(group);
-    const list = [...group.querySelectorAll(BARS)].filter((bar) => bar.offsetWidth);
-    list.forEach((bar) => { bar[open ? "_open" : "_closed"] = box(bar); });
+    const list = groupTargets[index];
     return list.map((bar, i) => run(bar, open ? 1 : 0, STAGGER * (open ? i : list.length - 1 - i)));
   }));
 }
@@ -239,18 +253,26 @@ export function attachProgressHover(container, groupSelector, rootSelector) {
       updateProgressIndicator(bar, bar.dataset.progress * 100, color);
     });
     const root = (rootSelector && group.closest(rootSelector)) || group;
-    let openTimer, closeTimer;
+    let openTimer, closeTimer, hoverOpened = false;
+    group.addEventListener("click", () => { hoverOpened = false; });
     group.addEventListener("pointerenter", (e) => {
       if (e.pointerType === "touch") return;
       openTimer = setTimeout(() => {
-        if (!isOpen(group)) morph([group], () => setGroup(group, true, true));
+        if (!isOpen(group)) {
+          // Hover uses the exact same expanded state as a click.
+          hoverOpened = true;
+          morph([group], () => setGroup(group, true));
+        }
       }, 800);
     });
     group.addEventListener("pointerleave", () => clearTimeout(openTimer));
     root.addEventListener("pointerenter", () => clearTimeout(closeTimer));
     root.addEventListener("pointerleave", () => {
       closeTimer = setTimeout(() => {
-        if (group.classList.contains("hover-expanded")) morph([group], () => setGroup(group, false));
+        if (hoverOpened && isOpen(group)) {
+          hoverOpened = false;
+          morph([group], () => setGroup(group, false));
+        }
       }, 350);
     });
   });

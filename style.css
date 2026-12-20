@@ -1805,8 +1805,11 @@ textarea {
     text-shadow: 0 0 3px white; pointer-events: none;
     opacity: calc((var(--t) - 0.7) * 4);
     clip-path: inset(0 calc((1 - var(--reveal)) * 100%) 0 0);
+    /* Faded summary pills are hidden visually but must not widen scroll areas. */
+    overflow: hidden;
 }
 .task-progress-summary > span, .time-scale-progress-summary > span {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis;
     padding: 0.1rem 0.3rem; border: 1px solid rgba(15, 23, 42, 0.14); border-radius: 999px;
     background: rgba(255, 255, 255, 0.76); color: #111; text-shadow: none;
 }
@@ -2080,44 +2083,50 @@ header .btn:not(.btn-primary):hover {
     }
 }
 /* --- Friends panel ------------------------------------------------ */
+/* The panel manages its own layout; never let a stray pixel of hidden
+   animation content turn the modal body into a horizontal scroller. */
+#modal:has(#friends-panel) .modal-body {
+    overflow-x: hidden;
+}
+
 .friends-panel {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
-    color: #0f172a;
+    gap: var(--spacing-lg);
+    min-width: 0;
+    color: var(--text-primary);
 }
 
-.friends-section-title,
-.friends-label {
-    font-size: 0.72rem;
+.friends-section-title {
+    font-size: var(--font-base);
     font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: #64748b;
 }
 
 .friends-label {
     display: block;
-    margin-bottom: 0.3rem;
+    font-size: var(--font-sm);
+    font-weight: 600;
+    color: var(--text-primary);
 }
 
+/* Same panel look as the app's main sections: flat fill + standard border. */
 .friends-own {
-    border: 1px solid var(--border-lighter);
+    border: var(--border-standard);
     border-radius: var(--radius-lg);
-    padding: 0.9rem;
-    background: rgba(248, 250, 252, 0.8);
+    padding: var(--spacing-md) var(--spacing-lg);
+    background: var(--background2);
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--spacing-md);
 }
 
 .friends-qr {
     align-self: center;
-    width: 148px;
+    width: 136px;
     max-width: 42vw;
-    padding: 0.35rem;
+    padding: 0.3rem;
     background: #fff;
-    border: 1px solid var(--border-lighter);
+    border: 1px solid var(--border-light);
     border-radius: var(--radius-md);
     line-height: 0;
 }
@@ -2136,35 +2145,110 @@ header .btn:not(.btn-primary):hover {
 .friends-name-row {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: var(--spacing-xs);
 }
 
 .friends-link-controls,
 .friends-name-controls {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--spacing-sm);
     flex-wrap: wrap;
     align-items: center;
 }
 
+/* Match the app's standard text inputs. */
 .friends-link-input,
 .friends-name-controls input {
     flex: 1 1 200px;
     min-width: 0;
-    padding: 0.45rem 0.55rem;
+    min-height: 2.2rem;
+    box-sizing: border-box;
+    padding: 0.4rem 0.55rem;
     border: 1px solid var(--border-light);
-    border-radius: var(--radius-sm);
-    font-size: 0.85rem;
+    border-radius: var(--radius-md);
+    background: #f9fafb;
+    color: #111827;
+    font-size: var(--font-sm);
+}
+
+.friends-name-controls input:focus {
+    outline: none;
+    border-color: var(--primary);
     background: #fff;
-    color: #0f172a;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+}
+
+.friends-link-input[readonly] {
+    color: #4b5563;
 }
 
 .friends-copy-status,
-.friends-name-status,
 .friends-add-status {
     min-height: 1.1em;
-    font-size: 0.82rem;
-    color: #475569;
+    font-size: var(--font-sm);
+    color: #4b5563;
+}
+
+.friends-name-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    min-height: 1.35rem;
+    font-size: var(--font-sm);
+    color: #4b5563;
+}
+
+.friends-name-status.friends-error {
+    color: #b91c1c;
+}
+
+.friends-name-status-text {
+    min-width: 0;
+}
+
+.friends-name-spinner {
+    width: 1rem;
+    height: 1rem;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    border: 2px solid rgba(249, 115, 22, 0.25);
+    border-top-color: #f97316;
+    border-radius: 50%;
+    animation: friendsNameSpin 0.7s linear infinite;
+}
+
+@keyframes friendsNameSpin {
+    to { transform: rotate(360deg); }
+}
+
+.friends-name-check {
+    width: 1.1rem;
+    height: 1.1rem;
+    flex: 0 0 auto;
+    fill: none;
+    stroke: #16a34a;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transform-origin: center;
+    animation: friendsNameCheckPop 0.35s ease;
+}
+
+.friends-name-check path {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 24;
+    animation: friendsNameCheckDraw 0.35s ease forwards;
+}
+
+@keyframes friendsNameCheckDraw {
+    to { stroke-dashoffset: 0; }
+}
+
+@keyframes friendsNameCheckPop {
+    0% { transform: scale(0.7); }
+    60% { transform: scale(1.15); }
+    100% { transform: scale(1); }
 }
 
 .friends-signed-out,
@@ -2174,9 +2258,9 @@ header .btn:not(.btn-primary):hover {
 
 .friends-auth-actions {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--spacing-sm);
     flex-wrap: wrap;
-    margin-top: 0.75rem;
+    margin-top: var(--spacing-md);
 }
 
 .friends-pending {
@@ -2187,48 +2271,55 @@ header .btn:not(.btn-primary):hover {
 .friends-list {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: var(--spacing-md);
+    min-width: 0;
 }
 
 .friends-empty,
 .friend-share-note,
 .friends-loading {
-    font-size: 0.88rem;
-    color: #64748b;
-    margin: 0.25rem 0;
+    font-size: var(--font-sm);
+    color: #4b5563;
+    margin: var(--spacing-xs) 0;
 }
 
 .friends-error {
     color: #b91c1c;
-    font-size: 0.85rem;
+    font-size: var(--font-sm);
 }
 
+/* Friends are cards in the same flat, bordered style as .task. */
 .friend-card {
-    border: 1px solid var(--border-lighter);
+    min-width: 0;
+    border: var(--border-standard);
     border-radius: var(--radius-lg);
-    padding: 0.8rem;
-    background: #fff;
+    padding: var(--spacing-md) var(--spacing-lg);
+    background: var(--background3);
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--spacing-md);
 }
 
 .friend-card.working {
-    border-color: #86efac;
-    box-shadow: inset 3px 0 0 #22c55e;
+    border-color: hsl(120, 60%, 40%);
+    background: hsl(120, 73%, 93%);
 }
 
 .friend-card-head {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 0.5rem;
+    gap: var(--spacing-sm);
 }
 
 .friend-identity {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.friend-identity-text {
     min-width: 0;
 }
 
@@ -2236,17 +2327,24 @@ header .btn:not(.btn-primary):hover {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
+    width: 2.35rem;
+    height: 2.35rem;
     flex: 0 0 auto;
+    box-sizing: border-box;
     border-radius: 50%;
-    background: hsl(217, 91%, 92%);
-    color: hsl(217, 91%, 35%);
-    font-weight: 700;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    background: #ef4444;
+    color: #fff;
+    font-weight: 600;
+    font-size: 1rem;
+}
+
+.friend-card.working .friend-avatar {
+    background: #22c55e;
 }
 
 .friend-name {
-    font-weight: 700;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2256,8 +2354,8 @@ header .btn:not(.btn-primary):hover {
     display: flex;
     align-items: center;
     gap: 0.3rem;
-    font-size: 0.82rem;
-    color: #64748b;
+    font-size: 0.8rem;
+    color: #4b5563;
 }
 
 .friend-status.working {
@@ -2265,103 +2363,235 @@ header .btn:not(.btn-primary):hover {
     font-weight: 600;
 }
 
-.status-dot {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    background: #94a3b8;
+.friend-card-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
     flex: 0 0 auto;
 }
 
-.friend-status.working .status-dot {
-    background: #22c55e;
-    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+.friend-scales {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+    gap: var(--spacing-sm);
 }
 
-.friend-updated {
-    font-size: 0.75rem;
-    color: #94a3b8;
-}
-
-.friend-stats {
+.friend-scale {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem 0.75rem;
-    font-size: 0.8rem;
-    color: #475569;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    min-width: 0;
+    padding: var(--spacing-sm) 0.35rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--background3);
+    text-align: center;
 }
 
-.friend-stat strong {
-    color: #0f172a;
+.friend-scale.completed {
+    border-color: hsl(120, 60%, 40%);
+    background: hsl(120, 73%, 95%);
 }
 
-.friend-scale-head {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.5rem;
+.friend-ring {
+    position: relative;
+    width: 64px;
+    height: 64px;
+    display: grid;
+    place-items: center;
+}
+
+.friend-ring-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.friend-ring-track,
+.friend-ring-fill {
+    fill: none;
+    stroke-width: 3.2;
+}
+
+.friend-ring-track {
+    stroke: var(--border-lighter);
+}
+
+.friend-ring-fill {
+    stroke: var(--ring-color, hsl(217, 91%, 55%));
+    stroke-linecap: round;
+    transition: stroke-dasharray 0.45s ease;
+}
+
+.friend-ring-value {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
     font-size: 0.8rem;
-    margin-bottom: 0.15rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
 }
 
 .friend-scale-name {
+    max-width: 100%;
     font-weight: 600;
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.friend-scale-period {
+    font-size: 0.72rem;
+    color: #4b5563;
 }
 
 .friend-scale-value {
-    color: #64748b;
+    font-size: 0.72rem;
+    color: #4b5563;
     white-space: nowrap;
 }
 
 .friend-streak {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    color: #6b7280;
     font-size: 0.7rem;
-    font-weight: 600;
-    color: #b45309;
-    background: #fef3c7;
-    border-radius: 999px;
-    padding: 0.05rem 0.35rem;
+    white-space: nowrap;
 }
 
-.friend-progress {
-    height: 0.4rem;
-    border-radius: 999px;
-    background: #e2e8f0;
-    overflow: hidden;
+.friend-streak.active {
+    color: #c2410c;
 }
 
-.friend-progress-fill {
-    display: block;
-    height: 100%;
-    border-radius: 999px;
-    background: hsl(217, 91%, 55%);
+.friend-streak.completed {
+    color: #15803d;
 }
+
+.friend-flame {
+    width: 0.78rem;
+    height: 0.78rem;
+    flex: 0 0 auto;
+}
+
+.friend-streak.inactive .friend-flame { color: #9ca3af; }
+.friend-streak.active .friend-flame { color: #f97316; }
+.friend-streak.completed .friend-flame { color: #16a34a; }
 
 .friend-tasks {
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
+    gap: 0.4rem;
+    min-width: 0;
 }
 
+.friend-tasks-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    align-items: start;
+}
+
+/* Always top-anchored: switching alignment on expand/collapse would shift the
+   progress bars mid-morph, which is especially visible on collapse. */
 .friend-task {
     display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-    padding: 0.15rem 0.25rem;
-    border-radius: var(--radius-sm);
+    gap: 0.4rem;
+    min-width: 0;
+    padding: 0.35rem 0.45rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--background3);
 }
 
 .friend-task.running {
-    background: #dcfce7;
-    font-weight: 600;
+    border-color: hsl(120, 60%, 45%);
+    background: hsl(120, 73%, 95%);
 }
 
 .friend-task.done .friend-task-name {
     color: #15803d;
 }
 
-.friend-task-value {
-    color: #64748b;
+/* Top-aligned in every state so sibling cards line up and nothing shifts. */
+.friend-task-head {
+    display: flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 0.3rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.8rem;
+}
+
+.friend-task-name {
+    min-width: 0;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.friend-task-live {
+    margin-left: 0.25rem;
+    color: #15803d;
+    font-size: 0.7rem;
+    font-weight: 600;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.friend-task-value {
+    color: #4b5563;
+    font-size: 0.74rem;
+    white-space: nowrap;
+    align-self: center;
+}
+
+/* Friend task rows reuse the exact progress-morph markup/styles from the main
+   task list; indicators sit to the right of the task name in the grid cell. */
+.friend-task .task-progress-list {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, 2.55rem);
+    grid-auto-rows: 2.55rem;
+    gap: 0.12rem;
+    justify-content: end;
+    width: fit-content;
+    max-width: 100%;
+    min-width: 0;
+}
+
+/* Expanded indicators drop onto their own full-width row below the title so
+   the bar labels are not squeezed into a narrow column beside the name. */
+.friend-task .task-progress-list:is(.hover-expanded, :has(.expanded)) {
+    flex: 1 1 100%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 4.5rem;
+    width: 100%;
+    max-width: 100%;
+}
+
+.friend-task:has(.task-progress-list:is(.hover-expanded, :has(.expanded))) .friend-task-head {
+    flex: 1 1 100%;
+}
+
+/* Zero-goal indicators leave an empty slot so the other circles stay in
+   place, but they are not drawn. Once expanded they vanish completely. */
+.friend-task .task-progress-row.zero-goal {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.friend-task .task-progress-list:is(.hover-expanded, :has(.expanded)) .task-progress-row.zero-goal {
+    display: none;
 }
 
 @media (max-width: 600px) {
@@ -2369,8 +2599,28 @@ header .btn:not(.btn-primary):hover {
         width: 128px;
     }
 
-    .friend-scale-head {
-        flex-direction: column;
-        gap: 0.1rem;
+    .friend-scales {
+        grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+    }
+}
+
+@media (max-width: 460px) {
+    .friend-tasks-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .friends-name-spinner {
+        animation: none;
+    }
+
+    .friends-name-check,
+    .friends-name-check path {
+        animation: none;
+    }
+
+    .friends-name-check path {
+        stroke-dashoffset: 0;
     }
 }
