@@ -207,6 +207,8 @@ check('style.css styles the orange display-name spinner and checkmark animation'
   includes(cssSrc, 'border-top-color: #f97316', 'spinner is orange');
   includes(cssSrc, '@keyframes friendsNameCheckDraw', 'checkmark draw keyframes present');
   includes(cssSrc, '@keyframes friendsNameCheckPop', 'checkmark pop keyframes present');
+  includes(cssSrc, '@keyframes friendsNameCrossIn', 'error cross wiggle keyframes present');
+  includes(cssSrc, 'stroke: #dc2626', 'error cross is red');
   ok(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.friends-name-spinner/.test(cssSrc),
     'spinner/check animations respect reduced motion');
 });
@@ -220,11 +222,20 @@ check('style.css hides zero-goal friend task indicators while keeping their slot
   includes(expanded, 'display: none', 'zero-goal indicator is not shown in the expanded layout');
 });
 
+check('friend tasks no longer show a green completed state or checkmark', () => {
+  const friendSrc = readText('src/ui/friends.js');
+  const cssSrc = readText('style.css');
+  eq(friendSrc.includes('✓'), false, 'no checkmark prefix on friend task names');
+  eq(cssSrc.includes('.friend-task.done'), false, 'no green completed-task styling');
+});
+
 check('style.css keeps friend tasks top-anchored so the morph does not shift on collapse', () => {
   const cssSrc = readText('style.css');
   const taskRule = cssSrc.match(/(?:^|\n)\.friend-task\s*\{[^}]*\}/)?.[0] || '';
   includes(taskRule, 'align-items: flex-start', 'friend task content is always top-anchored');
   eq(/\.friend-task:has\([^{]*\)\s*\{[^}]*align-items/.test(cssSrc), false, 'no alignment switch on expand/collapse');
+  const headRule = cssSrc.match(/(?:^|\n)\.friend-task-head\s*\{[^}]*\}/)?.[0] || '';
+  includes(headRule, 'align-self: center', 'task title is centered vertically in the task card');
 });
 
 // --- boundaries: the whole point of the refactor ---
@@ -7652,6 +7663,11 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     eq(doc.getElementById('friends-save-name'), null, 'no explicit save button');
     const nameInput = doc.getElementById('friends-display-name-input');
     const nameStatusEl = () => doc.getElementById('friends-name-status');
+    eq(nameStatusEl().dataset.state, 'idle', 'display name starts idle');
+    ok(nameStatusEl().querySelector('.friends-name-check'), 'idle state leaves a checkmark beside the input');
+    ok(nameStatusEl().querySelector('.friends-name-check').classList.contains('friends-name-check-static'),
+      'idle checkmark does not replay the save animation');
+    eq(nameStatusEl().querySelector('.friends-name-spinner'), null, 'no spinner while idle');
     nameInput.value = '  Alex   The Great  ';
     fireEvent(nameInput, 'input');
     eq(nameStatusEl().dataset.state, 'saving', 'autosave enters saving state');
@@ -7673,17 +7689,24 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     eq(savedStatus.dataset.state, 'saved', 'saved state');
     eq(savedStatus.getAttribute('aria-label'), 'Display name updated', 'accessible status text');
     ok(savedStatus.querySelector('.friends-name-check'), 'checkmark animation shown');
+    eq(savedStatus.querySelector('.friends-name-check').classList.contains('friends-name-check-static'), false,
+      'fresh save uses the animated checkmark');
     eq(savedStatus.querySelector('.friends-name-spinner'), null, 'spinner replaced by checkmark');
     eq(doc.getElementById('friends-display-name-input').value, 'Alex The Great', 'input shows sanitized saved name');
     doc.getElementById('friends-display-name-input').value = '   ';
     fireEvent(doc.getElementById('friends-display-name-input'), 'input');
-    eq(nameStatusEl().dataset.state, 'idle', 'error message is debounced while editing');
+    eq(nameStatusEl().dataset.state, 'saving', 'spinner shown while the error is debounced');
+    ok(nameStatusEl().querySelector('.friends-name-spinner'), 'orange spinner during error debounce');
     eq(nameStatusEl().classList.contains('friends-error'), false, 'no error styling before debounce');
     eq(nameStatusEl().textContent.trim(), '', 'no error text before debounce');
     await h.advance(300);
-    eq(nameStatusEl().dataset.state, 'idle', 'error still pending during debounce');
+    eq(nameStatusEl().dataset.state, 'saving', 'spinner stays while error is still pending');
+    ok(nameStatusEl().querySelector('.friends-name-spinner'), 'spinner still visible during debounce');
     await h.advance(500);
-    includes(nameStatusEl().textContent, 'Enter a display name', 'invalid name feedback after debounce');
+    ok(nameStatusEl().querySelector('.friends-name-cross'), 'red cross shown for invalid name');
+    eq(nameStatusEl().textContent.trim(), '', 'no error text shown');
+    eq(nameStatusEl().getAttribute('aria-label'), 'Enter a display name up to 32 characters.',
+      'accessible error message kept');
     eq(nameStatusEl().classList.contains('friends-error'), true, 'invalid state styled as error');
     eq(nameStatusEl().dataset.state, 'error', 'error state recorded');
     await h.advance(1000);
@@ -7693,9 +7716,12 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     const inputAgain = doc.getElementById('friends-display-name-input');
     inputAgain.value = '   ';
     fireEvent(inputAgain, 'input');
+    ok(nameStatusEl().querySelector('.friends-name-spinner'), 'spinner returns while error debounce restarts');
     inputAgain.value = 'Alex The Great';
     fireEvent(inputAgain, 'input');
     eq(nameStatusEl().dataset.state, 'idle', 'valid edit clears pending error');
+    eq(nameStatusEl().querySelector('.friends-name-spinner'), null, 'spinner removed when nothing needs saving');
+    ok(nameStatusEl().querySelector('.friends-name-check'), 'checkmark returns once idle');
     await h.advance(1000);
     eq(nameStatusEl().classList.contains('friends-error'), false, 'error timer cancelled by valid edit');
   });
@@ -7735,7 +7761,7 @@ test('friends / ui', 'friend cards show live working status, scale progress, tas
     eq(card.classList.contains('working'), true, 'working card highlighted');
     const cardText = card.textContent;
     for (const needle of ['Bella', 'Working on Physics', 'Daily', 'Weekly', '1h / 2h',
-      '50%', '25%', '2 streak', '0 streak', 'Physics']) {
+      '50%', '25%', 'Physics']) {
       includes(cardText, needle, `friend card shows ${needle}`);
     }
     eq(cardText.includes('Updated'), false, 'last-updated text removed');
@@ -7759,9 +7785,19 @@ test('friends / ui', 'friend cards show live working status, scale progress, tas
     eq(weekly.querySelector('.friend-ring-svg .friend-ring-fill').getAttribute('stroke-dasharray'), '25 100',
       'weekly ring tracks 25% progress');
     eq(daily.querySelector('.friend-ring-value').textContent, '50%');
-    eq(daily.querySelector('.friend-streak').classList.contains('active'), true, 'active flame streak');
-    ok(daily.querySelector('.friend-streak .friend-flame'), 'flame icon on scale streak');
-    eq(weekly.querySelector('.friend-streak').classList.contains('inactive'), true, 'inactive flame streak');
+    // Streaks reuse the main view flame badge with the number inside the icon.
+    const dailyStreak = daily.querySelector('.friend-streak');
+    const weeklyStreak = weekly.querySelector('.friend-streak');
+    eq(dailyStreak.classList.contains('streak-badge'), true, 'reuses main-view streak badge');
+    eq(dailyStreak.classList.contains('active'), true, 'active flame streak');
+    ok(dailyStreak.querySelector('.flame-icon'), 'flame icon on scale streak');
+    eq(dailyStreak.querySelector('.flame-icon .streak-number, .streak-badge .streak-number')?.textContent, '2',
+      'streak number shown inside the flame');
+    eq(daily.querySelector('.friend-streak-count'), null, 'no "N streak" text label');
+    eq(cardText.includes('2 streak'), false, 'streak text replaced by icon number');
+    eq(weeklyStreak.classList.contains('streak-badge'), true, 'weekly uses the streak badge too');
+    eq(weeklyStreak.classList.contains('inactive'), true, 'inactive flame streak');
+    eq(weeklyStreak.querySelector('.streak-number')?.textContent, '0', 'inactive streak shows 0 in icon');
 
     // Tasks render in a two-column grid; each task keeps its indicators beside the name.
     ok(card.querySelector('.friend-tasks > .friend-tasks-grid'), 'tasks use the compact two-column grid');

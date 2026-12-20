@@ -178,24 +178,27 @@ function repaint() {
   }
 }
 
+function renderNameCheck(animated) {
+  return `<svg class="friends-name-check${animated ? "" : " friends-name-check-static"}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>`;
+}
+
 function renderNameStatusInner() {
-  if (nameStatus === "saved") {
-    return `<svg class="friends-name-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>`;
-  }
+  if (nameStatus === "saved") return renderNameCheck(true);
   if (nameStatus === "saving") {
     return `<span class="friends-name-spinner" aria-hidden="true"></span>`;
   }
   if (nameStatus === "error") {
-    return `<span class="friends-name-status-text">${escapeHtml(nameMessage)}</span>`;
+    return `<svg class="friends-name-cross" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"></path></svg>`;
   }
-  return "";
+  // Idle: nothing is happening, so just leave a checkmark beside the input.
+  return renderNameCheck(false);
 }
 
 function nameStatusLabel() {
   if (nameStatus === "saving") return "Saving display name";
   if (nameStatus === "saved") return "Display name updated";
   if (nameStatus === "error") return nameMessage;
-  return "";
+  return "Display name saved";
 }
 
 function paintNameStatus() {
@@ -233,10 +236,6 @@ const SCALE_COLORS = [
 
 const FLAME_PATH = "M12 24C17.5228 24 22 19.5228 22 14C22 8 15 2 13 0C13 0 13.5 3 12 5C10.5 7 2 9 2 15C2 19.9706 6.47715 24 12 24Z";
 
-function flameSvg(className) {
-  return `<svg class="${className}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${FLAME_PATH}"/></svg>`;
-}
-
 function scaleColor(index) {
   return SCALE_COLORS[((index % SCALE_COLORS.length) + SCALE_COLORS.length) % SCALE_COLORS.length];
 }
@@ -264,7 +263,11 @@ function renderScaleRing(percent, color, label) {
 function renderStreakBadge(streak, completion = false) {
   const count = Math.max(0, Number(streak) || 0);
   const cls = count > 0 ? "active" : "inactive";
-  return `<span class="friend-streak ${cls}${completion ? " completed" : ""}" title="Current streak">${flameSvg("friend-flame")}<span class="friend-streak-count">${escapeHtml(String(count))} streak</span></span>`;
+  // Same flame-with-number badge as the main time-scale view, just compact.
+  return `<span class="streak-badge friend-streak ${cls}${completion ? " completed" : ""}" title="Current streak: ${count}">
+    <svg class="flame-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="${FLAME_PATH}"/></svg>
+    <span class="streak-number">${escapeHtml(String(count))}</span>
+  </span>`;
 }
 
 function renderFriendCard(friend, now) {
@@ -329,10 +332,6 @@ function renderFriendCard(friend, now) {
         <div class="friend-tasks-grid">
         ${tasks.map((task) => {
           const taskScales = Object.entries(task.scales || {});
-          let allDone = taskScales.length > 0;
-          for (const [, scale] of taskScales) {
-            if (!scale?.done) allDone = false;
-          }
           const running = task.running || (pub.currentTask && task.name === pub.currentTask.name);
           const progressKey = friendTaskProgressGroupKey(friend.uid, task.id || task.name);
           const groupExpanded = expandedProgressGroups.has(progressKey);
@@ -390,9 +389,9 @@ function renderFriendCard(friend, now) {
               }).join("")}</div>`
             : "";
           return `
-            <div class="friend-task ${running ? "running" : ""} ${allDone ? "done" : ""}" data-task-name="${escapeHtml(task.name)}">
+            <div class="friend-task${running ? " running" : ""}" data-task-name="${escapeHtml(task.name)}">
               <div class="friend-task-head">
-                <span class="friend-task-name">${allDone ? "✓ " : ""}${escapeHtml(task.name)}${running ? ` <span class="friend-task-live">working</span>` : ""}</span>
+                <span class="friend-task-name">${escapeHtml(task.name)}${running ? ` <span class="friend-task-live">working</span>` : ""}</span>
               </div>
               ${taskScaleHtml || `<span class="friend-task-value">—</span>`}
             </div>`;
@@ -552,8 +551,9 @@ function wirePanel(state) {
     const seq = nameSaveSeq;
     const clean = sanitizeDisplayName(nameDraft, "");
     if (!clean) {
-      // Wait for a pause in typing before flagging the empty name.
-      nameStatus = "idle";
+      // Keep the spinner up while waiting for a pause in typing, then flag the
+      // empty name with the cross.
+      nameStatus = "saving";
       nameMessage = "";
       paintNameStatus();
       nameSaveTimer = setTimeout(() => {
@@ -601,7 +601,7 @@ function wirePanel(state) {
       const card = button.closest(".friend-card");
       const name = card?.querySelector(".friend-name")?.textContent || "this friend";
       const confirmed = typeof confirm === "function"
-        ? confirm(`Remove ${name} from your friends? They'll be removed from both sides.`)
+        ? confirm(`Remove ${name} from your friends?`)
         : true;
       if (!confirmed) return;
       const result = await service.removeFriend(friendUid);

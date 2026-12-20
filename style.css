@@ -2199,14 +2199,6 @@ header .btn:not(.btn-primary):hover {
     color: #4b5563;
 }
 
-.friends-name-status.friends-error {
-    color: #b91c1c;
-}
-
-.friends-name-status-text {
-    min-width: 0;
-}
-
 .friends-name-spinner {
     width: 1rem;
     height: 1rem;
@@ -2241,6 +2233,16 @@ header .btn:not(.btn-primary):hover {
     animation: friendsNameCheckDraw 0.35s ease forwards;
 }
 
+/* Idle checkmark sits still; only a fresh save animates it. */
+.friends-name-check-static,
+.friends-name-check-static path {
+    animation: none;
+}
+
+.friends-name-check-static path {
+    stroke-dashoffset: 0;
+}
+
 @keyframes friendsNameCheckDraw {
     to { stroke-dashoffset: 0; }
 }
@@ -2249,6 +2251,27 @@ header .btn:not(.btn-primary):hover {
     0% { transform: scale(0.7); }
     60% { transform: scale(1.15); }
     100% { transform: scale(1); }
+}
+
+.friends-name-cross {
+    width: 1.1rem;
+    height: 1.1rem;
+    flex: 0 0 auto;
+    fill: none;
+    stroke: #dc2626;
+    stroke-width: 2.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transform-origin: center;
+    animation: friendsNameCrossIn 0.42s ease both;
+}
+
+@keyframes friendsNameCrossIn {
+    0% { opacity: 0; transform: scale(0.35) rotate(-18deg); }
+    40% { opacity: 1; transform: scale(1.08) rotate(10deg); }
+    62% { transform: scale(1) rotate(-8deg); }
+    80% { transform: scale(1) rotate(5deg); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); }
 }
 
 .friends-signed-out,
@@ -2455,32 +2478,29 @@ header .btn:not(.btn-primary):hover {
     white-space: nowrap;
 }
 
-.friend-streak {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    color: #6b7280;
-    font-size: 0.7rem;
-    white-space: nowrap;
-}
-
-.friend-streak.active {
-    color: #c2410c;
-}
-
-.friend-streak.completed {
-    color: #15803d;
-}
-
-.friend-flame {
-    width: 0.78rem;
-    height: 0.78rem;
+/* Compact version of the main-view flame streak badge: number sits inside
+   the flame; active is orange, completed is green with sparkles. */
+.friend-scale .friend-streak.streak-badge {
+    width: 30px;
+    height: 30px;
     flex: 0 0 auto;
+    margin-top: 0.1rem;
 }
 
-.friend-streak.inactive .friend-flame { color: #9ca3af; }
-.friend-streak.active .friend-flame { color: #f97316; }
-.friend-streak.completed .friend-flame { color: #16a34a; }
+.friend-scale .friend-streak .streak-number {
+    padding-top: 6px;
+    font-size: 0.68rem;
+}
+
+.friend-streak.active:not(.completed) .flame-icon {
+    transform-origin: center 70%;
+    animation: friendStreakPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes friendStreakPulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.08); }
+}
 
 .friend-tasks {
     display: flex;
@@ -2516,15 +2536,12 @@ header .btn:not(.btn-primary):hover {
     background: hsl(120, 73%, 95%);
 }
 
-.friend-task.done .friend-task-name {
-    color: #15803d;
-}
-
-/* Top-aligned in every state so sibling cards line up and nothing shifts. */
+/* Vertically centered against the progress circles; when expanded it sits on
+   its own full-width line, where centering has no vertical effect. */
 .friend-task-head {
     display: flex;
     align-items: center;
-    align-self: flex-start;
+    align-self: center;
     gap: 0.3rem;
     flex: 1 1 auto;
     min-width: 0;
@@ -2616,11 +2633,19 @@ header .btn:not(.btn-primary):hover {
     }
 
     .friends-name-check,
-    .friends-name-check path {
+    .friends-name-check path,
+    .friends-name-cross {
         animation: none;
     }
 
     .friends-name-check path {
         stroke-dashoffset: 0;
+    }
+
+    .friend-streak.streak-badge,
+    .friend-streak.streak-badge .flame-icon,
+    .friend-streak.streak-badge.active.completed::before,
+    .friend-streak.streak-badge.active.completed::after {
+        animation: none;
     }
 }
