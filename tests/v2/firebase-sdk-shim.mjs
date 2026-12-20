@@ -1,6 +1,6 @@
 /**
  * Test-only stand-in for the Firebase v12 modular SDK imported from the CDN by
- * `src/io/firebase.js`. It is loaded by `tests/v1/firebase-cdn-loader.mjs`; production code never
+ * `src/io/firebase.js`. It is loaded by `firebase-cdn-loader.mjs`; production code never
  * imports this file and has no SDK injection parameter.
  *
  * Each app created through `initializeApp` remembers the test SDK that created it, so tests can
@@ -105,6 +105,25 @@ export function get(refValue) {
 
 export function onValue(refValue, cb) {
   return ownerOf(refValue, 'reference').onValue(refValue, cb);
+}
+
+export function query(refValue, ...modifiers) {
+  const sdk = ownerOf(refValue, 'reference');
+  return registerOwner(sdk.query(refValue, ...modifiers), sdk);
+}
+
+export function orderByKey() {
+  if (!lastSdk || typeof lastSdk.orderByKey !== 'function') {
+    throw new Error('No Firebase SDK is configured for this test.');
+  }
+  return registerOwner(lastSdk.orderByKey(), lastSdk);
+}
+
+export function limitToFirst(limit) {
+  if (!lastSdk || typeof lastSdk.limitToFirst !== 'function') {
+    throw new Error('No Firebase SDK is configured for this test.');
+  }
+  return registerOwner(lastSdk.limitToFirst(limit), lastSdk);
 }
 
 export function update(refValue, updates) {

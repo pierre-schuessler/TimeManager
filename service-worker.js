@@ -1,17 +1,41 @@
-const CACHE_NAME = "time-manager-shell-v1";
+const CACHE_NAME = "time-manager-shell-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./offline.html",
   "./style.css",
-  "./script.js",
   "./timerWorker.js",
   "./ding.mp3",
   "./ring.mp3",
   "./manifest.webmanifest",
   "./icons/time-manager-192.png",
   "./icons/time-manager-512.png",
-  "./icons/apple-touch-icon.png"
+  "./icons/apple-touch-icon.png",
+  "./src/main.js",
+  "./src/audio.js",
+  "./src/progress-morph.js",
+  "./src/timer.js",
+  "./src/core/agenda.js",
+  "./src/core/dates.js",
+  "./src/core/duration.js",
+  "./src/core/stats.js",
+  "./src/core/tasks.js",
+  "./src/core/timer-math.js",
+  "./src/io/auth.js",
+  "./src/io/firebase.js",
+  "./src/io/firebase-backend.js",
+  "./src/io/local-backend.js",
+  "./src/io/store.js",
+  "./src/ui/agenda.js",
+  "./src/ui/auth-modals.js",
+  "./src/ui/context.js",
+  "./src/ui/focused.js",
+  "./src/ui/header.js",
+  "./src/ui/help.js",
+  "./src/ui/modal.js",
+  "./src/ui/scales.js",
+  "./src/ui/statistics.js",
+  "./src/ui/tasks.js"
 ];
 const OFFLINE_URL = new URL("./offline.html", self.registration.scope).href;
 

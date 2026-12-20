@@ -68,7 +68,7 @@ The UI also includes a migration action to copy local data to the active Firebas
 
 - `index.html` — main page structure and modal shell.
 - `style.css` — application styling.
-- `script.js` — app state, rendering logic, task/time-scale behavior, agenda interactions, timer logic, and Firebase integration.
+- `src/` — modular app code: entry point (`main.js`), timer engine, and `core/`, `ui/`, and `io/` modules.
 - `timerWorker.js` — background timer worker used to keep elapsed work tracking accurate.
 - `manifest.webmanifest`, `service-worker.js`, and `offline.html` — PWA metadata, cached app shell, and offline fallback.
 - `icons/` — app logo and PNG install icons.

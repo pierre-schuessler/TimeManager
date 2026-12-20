@@ -1,7 +1,7 @@
 /**
  * Small dependency-free DOM, HTML parser and CSS selector engine used by the
- * current-code test suite. It intentionally implements only the browser surface
- * that `script.js`, `progress-morph.js` and the tests touch.
+ * test suite. It intentionally implements only the browser surface that the
+ * app and the tests touch.
  */
 import { readFileSync } from 'node:fs';
 

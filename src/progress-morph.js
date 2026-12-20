@@ -144,7 +144,9 @@ function draw(bar) {
   }
 }
 
-const observer = new ResizeObserver((entries) => entries.forEach(({ target }) => { if (!target._frame) draw(target); }));
+const observer = typeof ResizeObserver === "function"
+  ? new ResizeObserver((entries) => entries.forEach(({ target }) => { if (!target._frame) draw(target); }))
+  : { observe() {}, unobserve() {}, disconnect() {} };
 
 function run(bar, target, delay) {
   cancelAnimationFrame(bar._frame);
@@ -173,7 +175,7 @@ const groupKey = (group) => {
 };
 const isOpen = (group) => group.classList.contains("hover-expanded") || !!group.querySelector(".expanded");
 
-function setGroup(group, open, hover = false) {
+export function setGroup(group, open, hover = false) {
   const key = groupKey(group);
   if (!key) return;
   expandedProgressGroups[open ? "add" : "delete"](key);
@@ -228,9 +230,15 @@ export function attachProgressHover(container, groupSelector, rootSelector) {
       bar._t = isOpen(group) ? 1 : 0;
       observer.observe(bar);
       const source = bar.querySelector(".progress-bar-fill");
-      updateProgressIndicator(bar, bar.dataset.progress * 100, getComputedStyle(source).backgroundColor);
+      let color = "";
+      try {
+        color = source ? getComputedStyle(source).backgroundColor : "";
+      } catch {
+        color = "";
+      }
+      updateProgressIndicator(bar, bar.dataset.progress * 100, color);
     });
-    const root = group.closest(rootSelector) || group;
+    const root = (rootSelector && group.closest(rootSelector)) || group;
     let openTimer, closeTimer;
     group.addEventListener("pointerenter", (e) => {
       if (e.pointerType === "touch") return;
@@ -297,11 +305,16 @@ export function setAllProgressItemsExpanded(expanded, update = () => {}) {
   });
 }
 
-window.toggleProgressGroup = (button) => {
-  const group = button.parentElement;
-  if (group.closest("#focused-task-root")) return;
+export function toggleProgressGroup(button) {
+  const group = button?.parentElement;
+  if (!group) return;
+  if (group.closest?.("#focused-task-root")) return;
   morph([group], () => setGroup(group, !isOpen(group)));
-};
+}
+
+if (typeof window !== "undefined") {
+  window.toggleProgressGroup = toggleProgressGroup;
+}
 
 export function flyProgress(group, cardBoxes, cardOpen, opening, time) {
   return Promise.all([...group.querySelectorAll(BARS)].map((bar) => {

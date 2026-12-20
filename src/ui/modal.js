@@ -1,0 +1,129 @@
+// Shared modal helpers: open/close, submit/cancel wiring, loading overlay
+// and the Tooltip singleton (ported from the v1 monolith).
+
+import { app } from "./context.js";
+
+export const Tooltip = {
+  el: null,
+  init() {
+    if (!this.el) {
+      this.el = document.createElement("div");
+      this.el.id = "shared-tooltip";
+      this.el.style.position = "fixed";
+      this.el.style.pointerEvents = "none";
+      this.el.style.zIndex = "99999";
+      this.el.style.background = "#fff";
+      this.el.style.border = "1px solid #ccc";
+      this.el.style.boxShadow = "0 4px 15px rgba(0,0,0,0.2)";
+      this.el.style.width = "280px";
+      this.el.style.padding = "15px";
+      this.el.style.borderRadius = "8px";
+      this.el.style.color = "#333";
+      this.el.style.textAlign = "left";
+      this.el.style.opacity = "0";
+      this.el.style.transition = "opacity 0.15s ease";
+      document.body.appendChild(this.el);
+    }
+    return this.el;
+  },
+  show(content, event) {
+    const tooltip = this.init();
+    tooltip.innerHTML = content;
+    tooltip.style.opacity = "1";
+    this.move(event);
+  },
+  move(event) {
+    if (!this.el || this.el.style.opacity === "0") return;
+    const tooltipWidth = this.el.offsetWidth || 310;
+    const tooltipHeight = this.el.offsetHeight || 150;
+    let x = (event?.clientX ?? 0) - tooltipWidth / 2;
+    let y = (event?.clientY ?? 0) - tooltipHeight - 15;
+
+    if (x < 10) x = 10;
+    if (x + tooltipWidth > (window.innerWidth || 1024) - 10) x = (window.innerWidth || 1024) - tooltipWidth - 10;
+    if (y < 10) y = (event?.clientY ?? 0) + 20;
+
+    this.el.style.left = x + "px";
+    this.el.style.top = y + "px";
+  },
+  hide() {
+    if (this.el) this.el.style.opacity = "0";
+  },
+  bind(element, contentGenerator) {
+    if (!element) return;
+    element.addEventListener("mouseenter", (e) => {
+      if (app.isEditingAgenda) { this.hide(); return; }
+      const content = typeof contentGenerator === "function" ? contentGenerator(element) : contentGenerator;
+      if (content) this.show(content, e);
+    });
+    element.addEventListener("mousemove", (e) => {
+      if (app.isEditingAgenda) { this.hide(); return; }
+      this.move(e);
+    });
+    element.addEventListener("mouseleave", () => this.hide());
+  },
+};
+
+export function openModal(id = "modal") {
+  document.getElementById(id)?.classList.add("active");
+}
+
+export function closeModal(id = "modal") {
+  document.getElementById("delete-button")?.remove();
+  document.getElementById("move-up-button")?.remove();
+  const submitButton = document.getElementById("btn-submit");
+  const cancelButton = document.getElementById("modal-cancel");
+
+  if (submitButton) {
+    submitButton.style.display = "";
+    submitButton.disabled = false;
+    submitButton.innerText = "";
+    submitButton.onclick = null;
+  }
+  if (cancelButton) cancelButton.style.display = "";
+  const closeButton = document.querySelector(".close-btn");
+  if (closeButton) closeButton.style.display = "";
+  document.getElementById(id)?.classList.remove("active", "time-alert");
+}
+
+export function showLoading() {
+  document.getElementById("loading-overlay")?.classList.remove("hidden");
+}
+
+export function hideLoading() {
+  document.getElementById("loading-overlay")?.classList.add("hidden");
+}
+
+/** Wire the static modal chrome (backdrop click, cancel, close button). */
+export function initModalChrome() {
+  const modal = document.getElementById("modal");
+  modal?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeModal("modal");
+  });
+  document.getElementById("modal-cancel")?.addEventListener("click", () => closeModal("modal"));
+  document.querySelector(".close-btn")?.addEventListener("click", () => closeModal("modal"));
+}
+
+/**
+ * Fill + show the shared modal. `onSubmit` is bound to #btn-submit;
+ * `extraButtonsHtml` is inserted before #btn-submit (delete/move-up).
+ */
+export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null }) {
+  document.getElementById("modal-title").innerText = title;
+  document.getElementById("modal-body").innerHTML = bodyHtml;
+  const submit = document.getElementById("btn-submit");
+  submit.style.display = "";
+  submit.disabled = false;
+  submit.innerText = submitLabel ?? "";
+  // Remove any stale injected buttons before adding new ones.
+  document.getElementById("delete-button")?.remove();
+  document.getElementById("move-up-button")?.remove();
+  if (extraButtonsHtml) submit.insertAdjacentHTML("beforebegin", extraButtonsHtml);
+  if (onSubmit) {
+    submit.onclick = () => {
+      onSubmit();
+    };
+  }
+  openModal("modal");
+  if (onOpen) onOpen();
+}

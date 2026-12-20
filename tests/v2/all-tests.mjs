@@ -42,7 +42,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { register } from 'node:module';
 
-register(new URL('../v1/firebase-cdn-loader.mjs', import.meta.url).href);
+register(new URL('./firebase-cdn-loader.mjs', import.meta.url).href);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const useColor = !process.argv.includes('--no-color') && process.env.NO_COLOR === undefined;
@@ -88,8 +88,7 @@ const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-// The v1 harness boots index.html -> script.js. The v2 harness (written here)
-// boots index.html -> src/main.js into the same fake browser.
+// The shared harness boots index.html -> src/main.js into the fake browser.
 let _suiteToken = 0;
 async function importFresh(rel) {
   const url = pathToFileURL(P(rel)).href + `?suite=${++_suiteToken}`;
@@ -106,13 +105,10 @@ async function v2mod(rel, exportName) {
   return mod;
 }
 
-/* The v1 harness, reused for the UI/E2E layers. It boots the CURRENT app
- * today; when production code moves to src/main.js the harness switches its
- * entry point (one-line change in tests/v1/harness.mjs) and these tests pass
- * against v2 unchanged. */
-const { createApp } = await import('../v1/harness.mjs');
-const { createFakeStorage } = await import('../v1/harness.mjs');
-const { createFakeFirebaseSdk } = await import('../v1/fake-firebase.mjs');
+/* Shared fake-browser harness used by the UI/E2E layers. */
+const { createApp } = await import('./harness.mjs');
+const { createFakeStorage } = await import('./harness.mjs');
+const { createFakeFirebaseSdk } = await import('./fake-firebase.mjs');
 
 /* =================================================================== */
 /*  LAYER 1 - completeness: all files, all functions, clear boundaries */
@@ -167,7 +163,9 @@ function parseAsModule(source, filename) {
   const stripped = source
     .replace(/^import[\s\S]*?from\s+["'][^"']+["'];?/gm, '')
     .replace(/^import\s+["'][^"']+["'];?/gm, '')
-    .replace(/^export\s+(?=(?:function|const|let|var|class)\b)/gm, '')
+    .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '')
+    .replace(/^export\s+default\s+/gm, 'void ')
+    .replace(/^export\s*\{[\s\S]*?\}\s*;?/gm, '')
     .replace(/import\.meta\.url/g, '"./index.html"');
   new vm.Script(stripped, { filename });
 }
@@ -784,6 +782,153 @@ check('store.saveAgendaDays writes only the touched day nodes', async () => {
   eq(agenda?.['2026']?.['03']?.['10']?.['08:15']?.tasksWorked?.t1, 480, 'day node written');
 });
 
+check('signed-in store activation immediately rewrites legacy Firebase data to the new structure', async () => {
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: { s1: { name: 'Daily', duration: 1, start: dailyScale().s1.start } },
+            tasks: {
+              old1: {
+                name: 'Legacy cloud',
+                times: { s1: { elapsed: 600, goal: 1800 } },
+                subtasks: [{ id: 'sub-a', name: 'Sub', done: false }, { name: 'Second' }],
+              },
+            },
+            statistics: {
+              zero: { id: 'zero', scaleId: 's1', name: 'Daily', start: '2026-03-01T00:00:00.000Z', goal: 100, timeWorked: 0, tasks: [] },
+              work: { id: 'work', scaleId: 's1', name: 'Daily', start: '2026-03-02T00:00:00.000Z', goal: 100, timeWorked: 100, tasks: [{ elapsed: 100, goal: 3600 }] },
+            },
+            agenda: { [legacyIso]: { iso: legacyIso, busy: true, tasksWorked: { old1: 900 } } },
+          },
+        },
+      },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  // The legacy flat agenda is only read (and migrated) when a day is needed.
+  await store.ensureAgendaDay('2026/03/09');
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await store.settle();
+  }
+  const user = sdk.data.users.u9;
+  eq(user.timeScales.s1.id, 's1', 'scale id added and persisted');
+  eq(user.tasks.old1.id, 'old1', 'task id added');
+  eq(user.tasks.old1.isHabit, false, 'isHabit default persisted');
+  eq(user.tasks.old1.sessionDuration, 1800, 'sessionDuration default persisted');
+  eq(user.tasks.old1.times.s1.sessions, 0, 'times sessions default persisted');
+  eq(user.tasks.old1.times.s1.targetSessions, 1, 'times targetSessions default persisted');
+  ok(!Array.isArray(user.tasks.old1.subtasks), 'subtasks persisted as a map');
+  ok(user.tasks.old1.subtasks['sub-a'], 'existing subtask kept');
+  ok(user.tasks.old1.subtasks['1'], 'subtask without an id normalized');
+  eq(user.agenda[legacyIso], undefined, 'legacy ISO agenda key removed');
+  ok(user.agenda?.['2026']?.['03']?.['09']?.['08:00']?.busy, 'agenda persisted day-partitioned');
+  eq(user.agenda?.['2026']?.['03']?.['09']?.['08:00']?.tasksWorked?.old1, 900, 'worked seconds kept');
+  eq(user.statistics.zero, undefined, 'leading zero statistic pruned in Firebase');
+  ok(user.statistics.work, 'worked statistic kept');
+  eq(store.getTask('old1')?.name, 'Legacy cloud', 'store cache has the migrated task');
+});
+
+check('signed-in store watches only sections, and day listeners only for watched agenda days', async () => {
+  const agenda = {
+    '2026': {
+      '03': {
+        '09': { '08:00': { busy: true } },
+        '10': { '09:00': { busy: true } },
+      },
+    },
+  };
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {}, statistics: {}, agenda } } },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await store.settle();
+  }
+  deepEq(
+    sdk.listenerPaths,
+    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    'only section listeners at activation',
+  );
+  ok(!sdk.calls.onValue.some((c) => c.path === 'users/u9' || c.path === 'users/u9/agenda'),
+    'never listens to the whole user or agenda subtree');
+  ok(!sdk.calls.getDetails.some((c) => !c.isQuery && (c.path === 'users/u9' || c.path === 'users/u9/agenda')),
+    'never reads the whole user or agenda subtree');
+  eq(sdk.calls.query.length, 0, 'no legacy agenda peek before any day is needed');
+
+  store.watchAgendaDays(['2026/03/10']);
+  deepEq(
+    sdk.listenerPaths,
+    ['users/u9/agenda/2026/03/10', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    'visible day watched',
+  );
+  store.watchAgendaDays(['2026/03/11']);
+  deepEq(
+    sdk.listenerPaths,
+    ['users/u9/agenda/2026/03/11', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    'old day unsubscribed, new day watched',
+  );
+  store.watchAgendaDays([]);
+  deepEq(
+    sdk.listenerPaths,
+    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    'no day listeners for an empty window',
+  );
+  await store.activate(null);
+  deepEq(sdk.listenerPaths, [], 'logout stops every listener');
+});
+
+check('re-activating a session resets watchers without leaking old agenda day listeners', async () => {
+  const user = { uid: 'u9', email: 'r@example.com' };
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user,
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: {},
+            statistics: {},
+            agenda: { '2026': { '03': { '10': { '09:00': { busy: true } } } } },
+          },
+        },
+      },
+    },
+  });
+  const flush = async () => {
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await store.settle();
+    }
+  };
+  await store.activate(user);
+  await flush();
+  store.watchAgendaDays(['2026/03/10']);
+  store.watchAgendaDays(['2026/03/10']);
+  deepEq(
+    sdk.listenerPaths.filter((p) => p.includes('/agenda/')),
+    ['users/u9/agenda/2026/03/10'],
+    'watching the same day twice keeps a single listener',
+  );
+  await store.activate(null);
+  deepEq(sdk.listenerPaths, [], 'logout clears every listener');
+  await store.activate(user);
+  await flush();
+  deepEq(
+    sdk.listenerPaths,
+    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    're-login watches sections only, with no stale day listener',
+  );
+});
+
 check('store.onChange fires on local writes and on remote (Firebase) updates', async () => {
   const { store, sdk } = await makeStore({
     firebase: {
@@ -877,7 +1022,7 @@ check('firebase backend reads/writes users/{uid} sections and day nodes', async 
   eq(day?.['08:00']?.busy, true, 'loadAgendaDay round-trips');
 });
 
-check('firebase backend migrates the legacy flat agenda to day-partitioned shape', async () => {
+check('firebase backend migrates the legacy flat agenda to day-partitioned shape and rewrites it', async () => {
   const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
   const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
   const sdk = createFakeFirebaseSdk({
@@ -889,6 +1034,117 @@ check('firebase backend migrates the legacy flat agenda to day-partitioned shape
   const day = await backend.loadAgendaDay('2026/03/09');
   eq(day?.['08:00']?.busy, true, 'legacy busy slot visible under its day');
   eq(day?.['08:00']?.tasksWorked?.t1, 900, 'legacy worked seconds preserved');
+  const stored = sdk.data.users.u9.agenda;
+  eq(stored[legacyIso], undefined, 'old ISO-keyed entry removed from Firebase');
+  ok(stored?.['2026']?.['03']?.['09']?.['08:00']?.busy, 'day-partitioned slot written');
+  eq(stored?.['2026']?.['03']?.['09']?.['08:00']?.tasksWorked?.t1, 900, 'worked seconds written');
+  ok(sdk.calls.set.some((call) => call.path === 'users/u9/agenda'), 'rewrote the agenda node');
+});
+
+check('firebase backend loadAgendaDay of a missing day only peeks one key, never the whole agenda', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: { '2026': { '03': { '09': { '08:00': { busy: true } } } } } } } },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const day = await backend.loadAgendaDay('2026/03/10');
+  deepEq(day, {}, 'missing day reads as empty');
+  const peek = sdk.calls.getDetails.find((c) => c.isQuery && c.path === 'users/u9/agenda');
+  ok(peek, 'one-key peek used');
+  ok(peek.modifiers.some((m) => m.__fakeModifier === 'limitToFirst' && m.limit === 1), 'limited to one key');
+  ok(!sdk.calls.getDetails.some((c) => !c.isQuery && c.path === 'users/u9/agenda'), 'whole agenda not read');
+});
+
+check('firebase backend loadSection("agenda") persists the converted tree immediately', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: { [legacyIso]: { iso: legacyIso, busy: true } } } } },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const tree = await backend.loadSection('agenda');
+  ok(tree?.['2026']?.['03']?.['09']?.['08:00']?.busy, 'returns the converted tree');
+  const stored = sdk.data.users.u9.agenda;
+  eq(stored[legacyIso], undefined, 'old ISO key removed');
+  ok(stored?.['2026']?.['03']?.['09']?.['08:00']?.busy, 'new tree persisted');
+});
+
+check('legacy flat agenda entries merge with nested day nodes (new format wins)', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'migrateAgendaValue');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const legacyIso2 = new Date(2026, 2, 9, 8, 15).toISOString().split('.')[0] + 'Z';
+  const value = {
+    [legacyIso]: { busy: false, tasksWorked: { t1: 60 } },
+    [legacyIso2]: { busy: true, tasksWorked: {} },
+    '2026': { '03': { '09': { '08:00': { busy: true, tasksWorked: { t1: 999 } } } } },
+  };
+  const { tree, migrated } = mod.migrateAgendaValue(value);
+  eq(migrated, true, 'legacy entries detected');
+  eq(tree[legacyIso], undefined, 'old ISO key gone');
+  eq(tree['2026']['03']['09']['08:00'].busy, true, 'nested entry wins collision');
+  eq(tree['2026']['03']['09']['08:00'].tasksWorked.t1, 999, 'nested value kept');
+  eq(tree['2026']['03']['09']['08:15'].busy, true, 'legacy-only slot merged');
+  const plain = { '2026': { '03': { '09': { '08:00': { busy: true } } } } };
+  const result = mod.migrateAgendaValue(plain);
+  eq(result.migrated, false, 'new-format tree untouched');
+  deepEq(result.tree, plain, 'tree returned as-is');
+});
+
+check('pruneDayNode keeps only busy or worked slots and strips transient iso', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'pruneDayNode');
+  const pruned = mod.pruneDayNode({
+    '08:00': { busy: true, iso: 'legacy' },
+    '08:15': { busy: false, tasksWorked: { t1: 60 } },
+    '08:30': { busy: false, tasksWorked: {} },
+    '08:45': null,
+    '09:00': 'junk',
+  });
+  deepEq(pruned, {
+    '08:00': { busy: true },
+    '08:15': { busy: false, tasksWorked: { t1: 60 } },
+  }, 'only data-bearing slots kept');
+  eq(pruned['08:00'].iso, undefined, 'transient iso stripped');
+});
+
+check('firebase backend saveAgendaDays prunes empty slots and removes empty day nodes', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: { '2026': { '03': { '09': { '08:00': { busy: true } } } } } } } },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  await backend.saveAgendaDays({
+    '2026/03/09': { '08:00': { busy: false, tasksWorked: {} }, '08:15': { busy: true, iso: 'legacy' } },
+  });
+  deepEq(sdk.data.users.u9.agenda['2026']['03']['09'], { '08:15': { busy: true } },
+    'empty slots pruned and iso stripped');
+  await backend.saveAgendaDays({
+    '2026/03/09': { '08:15': { busy: false, tasksWorked: {} } },
+  });
+  eq(sdk.data.users.u9.agenda?.['2026']?.['03']?.['09'], undefined, 'empty day node removed');
+  ok(sdk.calls.set.some((call) => call.path === 'users/u9/agenda/2026/03/09' && call.value === null),
+    'empty day deleted with null');
+});
+
+check('firebase backend without query helpers never falls back to reading the whole agenda', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: { '2026': { '03': { '09': { '08:00': { busy: true } } } } } } } },
+    nowMs: () => NOW,
+  });
+  delete sdk.query;
+  delete sdk.orderByKey;
+  delete sdk.limitToFirst;
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const day = await backend.loadAgendaDay('2026/03/10');
+  deepEq(day, {}, 'missing day reads as empty');
+  ok(!sdk.calls.getDetails.some((c) => c.path === 'users/u9/agenda'), 'whole agenda not read');
 });
 
 check('both backends expose the same store-facing operations', async () => {
@@ -900,7 +1156,7 @@ check('both backends expose the same store-facing operations', async () => {
     uid: 'u',
   });
   const ops = ['loadSection', 'saveSection', 'saveAll', 'saveTask', 'saveSubtask',
-    'loadAgendaDay', 'saveAgendaDays', 'onSnapshot', 'snapshot', 'wipe'];
+    'loadAgendaDay', 'saveAgendaDays', 'watchSection', 'watchAgendaDay', 'snapshot', 'wipe'];
   for (const op of ops) {
     eq(typeof localBackend[op], 'function', `local.${op}`);
     eq(typeof remoteBackend[op], 'function', `firebase.${op}`);
@@ -1000,7 +1256,7 @@ check('auth error messages map Firebase codes to friendly text', async () => {
 __layer('__LAYER__ LAYER 4 - UI RENDERING & INTERACTION');
 
 async function withApp(options, fn) {
-  const harness = await createApp(options);
+  const harness = await createApp({ ...options, entry: 'src/main.js' });
   try { return await fn(harness); } finally { await harness.cleanup(); }
 }
 
@@ -1066,9 +1322,22 @@ test('ui / boot rendering', 'signed-in boot shows the account email + Log out, h
   }, async (h) => {
     const doc = h.document;
     eq(doc.getElementById('btn-signup'), null, 'no signup button while signed in');
+    const profileButton = doc.getElementById('btn-profile');
+    ok(profileButton, 'profile icon button exists');
+    const menu = doc.getElementById('profile-menu');
+    ok(menu, 'profile menu exists');
+    eq(menu.classList.contains('open'), false, 'profile menu starts closed');
     const logout = doc.getElementById('btn-logout');
-    ok(logout, 'logout button exists');
+    ok(logout, 'logout button exists in menu');
     includes(logout.textContent.toLowerCase(), 'log out');
+    const email = doc.getElementById('signed-in-email');
+    ok(email, 'account email in menu');
+    eq(email.textContent, 'r@example.com');
+    click(profileButton);
+    eq(menu.classList.contains('open'), true, 'clicking profile icon opens menu');
+    eq(profileButton.getAttribute('aria-expanded'), 'true');
+    click(profileButton);
+    eq(menu.classList.contains('open'), false, 'clicking again closes menu');
     ok(doc.getElementById('btn-open-login'), 'login button still in DOM (hidden only)');
     assert.ok(qa(doc, '#task-list-container > .task[data-task-id]').some((c) => c.dataset.taskId === 'rt1'),
       'remote task rendered');
@@ -1170,6 +1439,117 @@ test('ui / rendering', 'scale statistics modal shows totals, per-task rows and t
     ok(body.textContent.includes('Work by task'), 'per-task breakdown');
     ok(body.textContent.includes('Best streak'), 'summary cards');
     ok(body.textContent.includes('00:40:00'), 'totals include current-cycle work');
+  });
+});
+
+test('ui / rendering', 'statistics modal embeds its styles, hides Cancel, and charts a selected task', async () => {
+  const stats = {
+    old1: {
+      id: 'old1', scaleId: 's1', name: 'Daily', start: '2026-03-09T00:00:00.000Z',
+      goal: 3600, timeWorked: 1800, tasks: [{ id: 't1', name: 'Essay', elapsed: 1800, goal: 3600 }],
+    },
+    old2: {
+      id: 'old2', scaleId: 's1', name: 'Daily', start: '2026-03-10T00:00:00.000Z',
+      goal: 3600, timeWorked: 1200, tasks: [{ id: 't1', name: 'Essay', elapsed: 1200, goal: 3600 }],
+    },
+  };
+  const task = mkTask('t1', 'Essay', 600);
+  await withApp({ storage: seedLocal({ tasks: { t1: task }, statistics: stats }) }, async (h) => {
+    const doc = h.document;
+    click(qa(doc, '.time-scale[data-scale-id]')[0].querySelector('[data-action="statistics"], .btn-statistics'));
+    await h.settle(4);
+    const body = doc.getElementById('modal-body');
+    ok(body.innerHTML.includes('.stats-summary'), 'embedded stats styles');
+    ok(body.textContent.includes('All time'), 'summary cards');
+    ok(qa(body, '.heatmap-square.time-scale').length >= 1, 'heatmap squares');
+    eq(doc.getElementById('modal-cancel').style.display, 'none', 'Cancel hidden in stats modal');
+    click(qa(body, '.task-stat-row')[0]);
+    await h.settle(2);
+    ok(body.querySelector('svg.task-history-chart'), 'task history chart rendered');
+    eq(qa(body, '.task-stat-row.selected').length, 1, 'selected task highlighted');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'Close closes');
+    eq(doc.getElementById('modal-cancel').style.display, '', 'Cancel restored after close');
+  });
+});
+
+test('ui / rendering', 'completing a scale animates the streak overlay (ring + flame badge)', async () => {
+  const task = mkTask('t1', 'Almost done', 3595, 3600);
+  await withApp({ storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title') || card);
+    await h.settle();
+    await h.advance(6500);
+    const overlay = h.document.querySelector('.streak-overlay');
+    ok(overlay, 'overlay created');
+    ok(overlay.classList.contains('active'), 'overlay shown');
+    ok(overlay.querySelector('.progress-ring .ring-fill'), 'ring fill present');
+    ok(overlay.querySelector('.streak-anim-badge .streak-anim-number'), 'flame badge present');
+    includes(overlay.textContent, 'Complete!', 'completion title');
+    await h.advance(5600);
+    eq(overlay.classList.contains('active'), false, 'overlay auto-hides');
+  });
+});
+
+test('ui / rendering', 'timer ticks update progress in place without rebuilding task DOM', async () => {
+  const task = mkTask('t1', 'Steady', 0, 3600);
+  await withApp({ storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const initialCard = cardOf(h, 't1');
+    click(initialCard, initialCard.querySelector('.task-title'));
+    await h.settle();
+    const card = cardOf(h, 't1');
+    const bar = card.querySelector('.task-progress-bar');
+    await h.advance(2200);
+    await h.settle();
+    ok(cardOf(h, 't1') === card, 'task card element is preserved across ticks');
+    ok(card.querySelector('.task-progress-bar') === bar, 'progress indicator element is preserved across ticks');
+    ok(Number(bar.dataset.progress) > 0, 'progress updated in place');
+  });
+});
+
+test('ui / rendering', 'free time stays constant while a task is running between timer ticks', async () => {
+  const task = mkTask('t1', 'Focus', 0, 3600);
+  await withApp({ storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const initialCard = cardOf(h, 't1');
+    click(initialCard, initialCard.querySelector('.task-title'));
+    await h.settle();
+    const freeSummary = () => h.document.querySelector(
+      '.time-scale[data-scale-id="s1"] [data-progress-label="Free time used"] .time-scale-progress-remaining',
+    )?.textContent;
+    await h.advance(1000);
+    await h.settle();
+    const atTick = freeSummary();
+    ok(atTick, 'free time summary rendered');
+    // Simulate the 1s scale refresh firing slightly after the timer tick.
+    await h.advance(959);
+    h.clock.now = h.clock.now + 40;
+    await h.advance(0);
+    eq(freeSummary(), atTick, 'free time does not dip between ticks');
+    await h.advance(1);
+    await h.settle();
+    eq(freeSummary(), atTick, 'free time stays constant after the next tick');
+  });
+});
+
+test('ui / rendering', 'Firebase tick echo snapshots patch progress in place without rebuilding task DOM', async () => {
+  const task = mkTask('t1', 'Cloud steady', 0, 3600);
+  await withApp({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: task } } } },
+    },
+  }, async (h) => {
+    const initialCard = cardOf(h, 't1');
+    click(initialCard, initialCard.querySelector('.task-title'));
+    await h.settle();
+    const card = cardOf(h, 't1');
+    const bar = card.querySelector('.task-progress-bar');
+    await h.advance(2200);
+    await h.settle();
+    ok(cardOf(h, 't1') === card, 'Firebase tick snapshots keep the task card element');
+    ok(card.querySelector('.task-progress-bar') === bar, 'Firebase tick snapshots keep the progress indicator element');
+    ok(Number(bar.dataset.progress) > 0, 'Firebase tick progress applied in place');
   });
 });
 
@@ -1310,6 +1690,180 @@ test('e2e / boot', 'legacy v1 local data loads without migration prompt and is n
     // Legacy agenda slots are visible in today's grid.
     const cells = qa(h.document, '.agenda-cell');
     ok(cells.some((c) => c.dataset.iso === '2026-03-10T09:00:00Z'), 'legacy busy slot in grid');
+    // Loading the old format immediately rewrites everything under the v2 keys.
+    for (const key of ['timeScales', 'tasks', 'agenda', 'statistics']) {
+      eq(h.storage.getItem(key), null, `legacy "${key}" key removed after migration`);
+    }
+    const v2Scales = h.storage.json('time-manager:v2:timeScales');
+    eq(v2Scales?.s1?.id, 's1', 'scales normalized under v2 key');
+    const v2Tasks = h.storage.json('time-manager:v2:tasks');
+    eq(v2Tasks?.t1?.id, 't1', 'task id normalized');
+    eq(v2Tasks?.t1?.isHabit, false, 'task isHabit defaulted');
+    eq(v2Tasks?.t1?.sessionDuration, 1800, 'task sessionDuration defaulted');
+    eq(v2Tasks?.t1?.times?.s1?.sessions, 0, 'times sessions defaulted');
+    ok(v2Tasks?.t1?.subtasks?.['sub-a'], 'subtask array converted to map');
+    ok(v2Tasks?.t1?.subtasks?.['1'], 'subtask without id normalized');
+    const v2Stats = h.storage.json('time-manager:v2:statistics');
+    eq(v2Stats?.old1, undefined, 'leading zero statistic pruned');
+    ok(v2Stats?.work, 'worked statistic retained');
+    const v2Agenda = h.storage.json('time-manager:v2:agenda');
+    const legacyDate = new Date('2026-03-10T09:00:00.123Z');
+    const y = String(legacyDate.getFullYear());
+    const mo = String(legacyDate.getMonth() + 1).padStart(2, '0');
+    const da = String(legacyDate.getDate()).padStart(2, '0');
+    const slot = `${String(legacyDate.getHours()).padStart(2, '0')}:${String(legacyDate.getMinutes()).padStart(2, '0')}`;
+    ok(v2Agenda?.[y]?.[mo]?.[da]?.[slot]?.busy, 'legacy agenda converted to day tree');
+  });
+});
+
+test('e2e / boot', 'signed-in boot with a legacy flat Firebase agenda rewrites it immediately', async () => {
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const legacyTask = {
+    name: 'Legacy cloud',
+    times: { s1: { elapsed: 300, goal: 1800 } },
+    subtasks: [{ name: 'Array subtask' }],
+  };
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: { s1: { name: 'Daily', duration: 1, start: dailyScale().s1.start } },
+            tasks: { lt1: legacyTask },
+            agenda: { [legacyIso]: { iso: legacyIso, busy: true, tasksWorked: { lt1: 300 } } },
+          },
+        },
+      },
+    },
+  }, async (h) => {
+    await h.settle(4);
+    const user = h.sdk.data.users.u9;
+    eq(user.agenda[legacyIso], undefined, 'old ISO agenda key removed from Firebase');
+    ok(user.agenda?.['2026']?.['03']?.['09']?.['08:00']?.busy, 'agenda rewritten day-partitioned');
+    eq(user.agenda?.['2026']?.['03']?.['09']?.['08:00']?.tasksWorked?.lt1, 300, 'worked seconds kept');
+    eq(user.tasks.lt1.id, 'lt1', 'legacy task shape normalized in Firebase');
+    eq(user.tasks.lt1.isHabit, false, 'legacy task isHabit defaulted in Firebase');
+    ok(!Array.isArray(user.tasks.lt1.subtasks), 'legacy subtasks stored as map in Firebase');
+    eq(user.timeScales.s1.id, 's1', 'scale id persisted in Firebase');
+    ok(cardOf(h, 'lt1'), 'legacy task still renders');
+  });
+});
+
+test('e2e / boot', 'signed-in boot reads and listens to only the visible agenda day (new-format data)', async () => {
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: { t1: mkTask('t1', 'T') },
+            statistics: {},
+            agenda: {
+              '2026': {
+                '03': {
+                  '09': { '08:00': { busy: true } },
+                  '10': { '09:00': { busy: true } },
+                  '11': { '10:00': { busy: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }, async (h) => {
+    await h.settle(4);
+    const paths = h.sdk.listenerPaths;
+    ok(paths.includes('users/u9/agenda/2026/03/10'), 'visible day listened to');
+    ok(!paths.some((p) => p === 'users/u9' || p === 'users/u9/agenda'), 'whole user/agenda not listened to');
+    ok(!paths.includes('users/u9/agenda/2026/03/09'), 'earlier day not listened to');
+    ok(!paths.includes('users/u9/agenda/2026/03/11'), 'later day not listened to');
+
+    const reads = h.sdk.calls.getDetails;
+    ok(reads.some((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/10'), 'visible day read once');
+    ok(!reads.some((c) => !c.isQuery && (c.path === 'users/u9' || c.path === 'users/u9/agenda')),
+      'whole user/agenda never read');
+    ok(!reads.some((c) => c.path === 'users/u9/agenda/2026/03/09' || c.path === 'users/u9/agenda/2026/03/11'),
+      'non-visible days never read');
+    ok(!reads.some((c) => c.isQuery), 'existing day node needs no legacy key peek');
+    const cell = qa(h.document, '.agenda-cell').find((c) => c.dataset.iso === localIso(h, 9, 0));
+    eq(cell?.style.backgroundColor, 'lightcoral', 'visible day data rendered');
+  });
+});
+
+test('e2e / boot', 'shifting the agenda window moves live day listeners onto the newly visible day', async () => {
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: { t1: mkTask('t1', 'T') },
+            statistics: {},
+            agenda: {
+              '2026': {
+                '03': {
+                  '10': { '09:00': { busy: true } },
+                  '11': { '10:00': { busy: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }, async (h) => {
+    await h.settle(4);
+    ok(h.sdk.listenerPaths.includes('users/u9/agenda/2026/03/10'), 'today watched initially');
+    click(h.document.querySelector('[data-action="shift-next"]'));
+    await h.settle(4);
+    const paths = h.sdk.listenerPaths;
+    ok(paths.includes('users/u9/agenda/2026/03/11'), 'newly visible day watched');
+    ok(!paths.includes('users/u9/agenda/2026/03/10'), 'day that left the window unwatched');
+    ok(h.sdk.calls.get.includes('users/u9/agenda/2026/03/11'), 'newly visible day read');
+    const nextDay = new Date(NOW);
+    nextDay.setDate(nextDay.getDate() + 1);
+    nextDay.setHours(10, 0, 0, 0);
+    const nextIso = nextDay.toISOString().split('.')[0] + 'Z';
+    const cell = qa(h.document, '.agenda-cell').find((c) => c.dataset.iso === nextIso && c.dataset.day === '0');
+    ok(cell, 'shifted grid shows the next day');
+    click(h.document.querySelector('[data-action="shift-prev"]'));
+    await h.settle(4);
+    const back = h.sdk.listenerPaths;
+    ok(back.includes('users/u9/agenda/2026/03/10'), 'returning day watched again');
+    ok(!back.includes('users/u9/agenda/2026/03/11'), 'left day unwatched again');
+  });
+});
+
+test('e2e / boot', 'a remote update to the visible agenda day repaints the grid', async () => {
+  const baseData = (busy) => ({
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: { t1: mkTask('t1', 'T') },
+        statistics: {},
+        agenda: {
+          '2026': { '03': { '10': busy ? { '08:00': { busy: true } } : {} } },
+        },
+      },
+    },
+  });
+  await withApp({
+    now: NOW,
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data: baseData(false) },
+  }, async (h) => {
+    await h.settle(4);
+    const findCell = () => qa(h.document, '.agenda-cell').find((c) => c.dataset.iso === localIso(h, 8, 0));
+    eq(findCell()?.style.backgroundColor, 'transparent', 'slot starts not busy');
+    h.sdk.replaceData(baseData(true));
+    await h.settle(4);
+    eq(findCell()?.style.backgroundColor, 'lightcoral', 'remote busy update painted on the visible day');
   });
 });
 
@@ -1658,6 +2212,62 @@ test('e2e / auth', 'Log in never creates an account: unknown email shows guidanc
     ok(h.document.getElementById('btn-signup'), 'still signed out');
     const body = h.document.getElementById('modal-body').textContent.toLowerCase();
     ok(body.includes('no account') || body.includes('sign up'), 'guidance toward Sign up shown');
+    const switchBtn = h.document.getElementById('auth-switch-btn');
+    ok(switchBtn, 'button to switch to Sign up shown');
+    includes(switchBtn.textContent.toLowerCase(), 'sign up', 'switch button names the Sign up flow');
+    click(switchBtn);
+    await h.settle(2);
+    eq(h.document.getElementById('modal-title').textContent, 'Sign up', 'switched to the Sign up modal');
+    eq(h.document.getElementById('email-input').value, 'nobody@example.com', 'typed email preserved');
+    eq(h.document.getElementById('auth-switch-btn'), null, 'switch button cleared in the new modal');
+  });
+});
+
+test('e2e / auth', 'switching from Log in to Sign up lets the user create the account with the preserved email', async () => {
+  await withApp({}, async (h) => {
+    click(h.document.getElementById('btn-open-login'));
+    await h.settle(2);
+    h.document.getElementById('email-input').value = 'fresh@example.com';
+    h.document.getElementById('password-input').value = 'secret123';
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    click(h.document.getElementById('auth-switch-btn'));
+    await h.settle(2);
+    eq(h.document.getElementById('modal-title').textContent, 'Sign up');
+    eq(h.document.getElementById('email-input').value, 'fresh@example.com', 'email carried over');
+    h.document.getElementById('password-input').value = 'secret123';
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    eq(h.sdk.accounts.length, 1, 'account created after switching');
+    eq(h.document.getElementById('modal').classList.contains('active'), false, 'modal closed');
+    ok(h.document.getElementById('btn-logout'), 'signed in after switching and signing up');
+  });
+});
+
+test('e2e / auth', 'signing up with an existing email offers a button to switch to Log in', async () => {
+  await withApp({
+    firebase: { accounts: { 'a@example.com': { password: 'secret123', uid: 'u1' } } },
+  }, async (h) => {
+    click(h.document.getElementById('btn-signup'));
+    await h.settle(2);
+    eq(h.document.getElementById('modal-title').textContent, 'Sign up');
+    h.document.getElementById('email-input').value = 'a@example.com';
+    h.document.getElementById('password-input').value = 'secret123';
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    ok(h.document.getElementById('btn-signup'), 'still signed out after duplicate signup');
+    const switchBtn = h.document.getElementById('auth-switch-btn');
+    ok(switchBtn, 'button to switch to Log in shown');
+    includes(switchBtn.textContent.toLowerCase(), 'log in', 'switch button names the Log in flow');
+    click(switchBtn);
+    await h.settle(2);
+    eq(h.document.getElementById('modal-title').textContent, 'Log in', 'switched to the Log in modal');
+    eq(h.document.getElementById('email-input').value, 'a@example.com', 'typed email preserved');
+    eq(h.document.getElementById('auth-switch-btn'), null, 'no stale switch button');
+    h.document.getElementById('password-input').value = 'secret123';
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    ok(h.document.getElementById('btn-logout'), 'logged in after switching to Log in');
   });
 });
 
@@ -1715,12 +2325,16 @@ test('e2e / auth', 'Log out signs out, returns to local data, and records the si
     },
   }, async (h) => {
     ok(cardOf(h, 'rt1'), 'booted signed-in shows remote');
+    click(h.document.getElementById('btn-profile'));
+    eq(h.document.getElementById('profile-menu').classList.contains('open'), true, 'profile menu open');
     click(h.document.getElementById('btn-logout'));
     await h.settle();
+    eq(h.document.getElementById('profile-menu'), null, 'profile menu removed after logout');
     eq(h.sdk.calls.signOut.length, 1, 'sign-out recorded');
     ok(h.document.getElementById('btn-signup'), 'signup visible again after logout');
     ok(cardOf(h, 'lt1'), 'local task rendered after logout');
     eq(cardOf(h, 'rt1'), undefined, 'remote task gone after logout');
+    deepEq(h.sdk.listenerPaths, [], 'all Firebase listeners stopped after logout');
   });
 });
 
@@ -1766,6 +2380,55 @@ test('e2e / auth', 'failed signup migration leaves the user signed out with loca
     ok(Object.values(localTasks).some((t) => t.name === 'Do not lose me'),
       'local data preserved when migration fails');
     ok(h.document.getElementById('btn-signup'), 'still signed out after failed signup');
+  });
+});
+
+__section('e2e / reset & give up');
+
+test('e2e / reset', 'Reset from the header modal zeroes progress, restarts scales today and persists', async () => {
+  const oldStart = new Date(NOW - 5 * DAY).toISOString();
+  const scales = { s1: { id: 's1', name: 'Daily', duration: 1, start: oldStart } };
+  const task = mkTask('t1', 'Essay', 600);
+  task.times.s1.sessions = 3;
+  await withApp({ now: NOW, storage: seedLocal({ scales, tasks: { t1: task } }) }, async (h) => {
+    click(h.document.getElementById('btn-reset'));
+    await h.settle(2);
+    ok(h.document.getElementById('modal').classList.contains('active'), 'reset modal opened');
+    includes(h.document.getElementById('modal-title').textContent, 'Reset', 'reset modal title');
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    const storedTasks = readV2Tasks(h);
+    eq(storedTasks.t1.times.s1.elapsed, 0, 'elapsed zeroed');
+    eq(storedTasks.t1.times.s1.sessions, 0, 'sessions zeroed');
+    const storedScales = h.storage.json('time-manager:v2:timeScales') || h.storage.json('timeScales');
+    const start = new Date(storedScales.s1.start);
+    const today = new Date(NOW);
+    eq(new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime(),
+      new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime(),
+      'scale restarted today');
+    eq(h.document.getElementById('modal').classList.contains('active'), false, 'modal closed');
+  });
+});
+
+test('e2e / give up', 'Give up requires typing "I give up", records the event and locks the app', async () => {
+  await withApp({ now: NOW, storage: seedLocal({}) }, async (h) => {
+    click(h.document.getElementById('btn-give-up'));
+    await h.settle(3);
+    eq(h.document.getElementById('modal-title').textContent, 'Give up?');
+    ok(h.document.getElementById('give-up-confirmation'), 'confirmation field present');
+    h.document.getElementById('give-up-confirmation').value = 'nope';
+    click(h.document.getElementById('btn-give-up-bell'));
+    await h.settle(3);
+    const statsBefore = h.storage.json('time-manager:v2:statistics');
+    ok(!statsBefore || !Object.values(statsBefore).some((s) => s.name === 'User Gave Up'), 'wrong text does nothing');
+    h.document.getElementById('give-up-confirmation').value = 'i give up';
+    click(h.document.getElementById('btn-give-up-bell'));
+    await h.settle(4);
+    const stats = h.storage.json('time-manager:v2:statistics') || {};
+    ok(Object.values(stats).some((s) => s.name === 'User Gave Up'), 'give-up event persisted');
+    ok(h.document.getElementById('give-up-lockout-overlay'), 'lockout overlay shown');
+    eq(h.document.getElementById('btn-give-up').disabled, true, 'give-up button disabled');
+    eq(h.document.getElementById('modal').classList.contains('active'), false, 'modal closed');
   });
 });
 

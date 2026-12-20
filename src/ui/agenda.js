@@ -1,0 +1,720 @@
+// Agenda grid: day columns over 96 quarter-hour rows, busy/work drag
+// modes, day shifting, and the current-time line. Storage is day-
+// partitioned through the store hub (agendaDays), never a flat map.
+
+import { app, tasksMap, scalesMap, statisticsMap, sortedTasks } from "./context.js";
+import { escapeHtml } from "../core/tasks.js";
+import {
+  addCalendarDays,
+  getCalendarDayStart,
+  getCalendarDurationEnd,
+  getLocalYYYYMMDD,
+  getSafeIsoString,
+} from "../core/dates.js";
+import { formatDuration, formatDurationInput, readDurationInput, attachDurationInputGuards } from "../core/duration.js";
+import {
+  dayKeyForDate,
+  slotKeyForIso,
+  flattenAgendaDays,
+  simulateWorkAllocation,
+} from "../core/agenda.js";
+import { isRealProgressStat } from "../core/stats.js";
+import { showModal, closeModal, Tooltip } from "./modal.js";
+import { updateTimeScalesRender } from "./scales.js";
+
+const SLOT_SECONDS = 15 * 60;
+
+function earliestScaleStartMs() {
+  const starts = Object.values(scalesMap()).map((s) => new Date(s.start).getTime()).filter(Number.isFinite);
+  return starts.length ? Math.min(...starts) : Date.now();
+}
+
+function visibleDayKeys() {
+  const longest = Object.values(scalesMap()).reduce((max, s) => Math.max(max, Number(s.duration) || 0), 0) || 1;
+  const baseDate = addCalendarDays(getCalendarDayStart(new Date(earliestScaleStartMs())), app.agendaOffsetDays || 0);
+  const keys = [];
+  for (let j = 0; j < longest; j++) keys.push(dayKeyForDate(addCalendarDays(baseDate, j)));
+  return { baseDate, keys };
+}
+
+async function ensureVisibleDays(keys) {
+  if (!app.store) return;
+  for (const key of keys) await app.store.ensureAgendaDay(key);
+}
+
+function flatLoadedAgenda() {
+  const days = app.store?.getState?.()?.agendaDays;
+  return days ? flattenAgendaDays(days) : {};
+}
+
+const getCellBgStyles = (busy, totalSecondsWorked, requiredMs = 0) => {
+  const hasWork = totalSecondsWorked > 0;
+  const percent = hasWork ? Math.min(1, totalSecondsWorked / 900) : 0;
+  const requiredPercent = Math.min(100, Math.max(0, (requiredMs / 900000) * 100));
+  const greenColor = `rgb(76, 255, 80)`;
+  const requiredColor = `hsla(30, 100%, 50%, 0.51)`;
+  const requiredBackground = requiredPercent > 0
+    ? `linear-gradient(to top, ${requiredColor} 0%, ${requiredColor} ${requiredPercent}%, transparent ${requiredPercent}%, transparent 100%)`
+    : "";
+  if (busy && hasWork) {
+    const workPercentage = percent * 100;
+    const sidePercentage = (100 - workPercentage) / 2;
+    return {
+      background: `
+        repeating-linear-gradient(45deg, rgba(240, 128, 128, 0.8) 0px, rgba(240, 128, 128, 0.8) 8px, transparent 8px, transparent 16px),
+        linear-gradient(90deg, lightcoral 0%, lightcoral ${sidePercentage}%, ${greenColor} ${sidePercentage}%, ${greenColor} ${sidePercentage + workPercentage}%, lightcoral ${sidePercentage + workPercentage}%, lightcoral 100%)`,
+      backgroundColor: "",
+    };
+  }
+  if (busy) return { background: "", backgroundColor: "lightcoral" };
+  if (hasWork) {
+    const workBackground = `linear-gradient(90deg, transparent 0%, transparent calc(50% - ${percent * 50}%), ${greenColor} calc(50% - ${percent * 50}%), ${greenColor} calc(50% + ${percent * 50}%), transparent calc(50% + ${percent * 50}%), transparent 100%)`;
+    return { background: requiredBackground ? `${requiredBackground}, ${workBackground}` : workBackground, backgroundColor: "transparent" };
+  }
+  return { background: requiredBackground, backgroundColor: "transparent" };
+};
+
+function getPastRequiredSlots(agendaData, overflowJobs) {
+  const nowMs = Date.now();
+  const pastRequiredSlotMs = new Map();
+  if (!overflowJobs || overflowJobs.length === 0) return pastRequiredSlotMs;
+  let activeJobs = overflowJobs.map((job) => ({ ...job }));
+  let timeMarker = nowMs;
+  const earliestCycleStart = Math.min(...activeJobs.map((j) => j.cycleStartMs));
+  while (timeMarker > earliestCycleStart && activeJobs.length > 0) {
+    const markerDate = new Date(timeMarker);
+    const minutes = Math.floor(markerDate.getMinutes() / 15) * 15;
+    const slotStart = new Date(markerDate.getFullYear(), markerDate.getMonth(), markerDate.getDate(), markerDate.getHours(), minutes, 0, 0);
+    const slotStartTime = slotStart.getTime();
+    if (timeMarker === slotStartTime) { timeMarker -= 1; continue; }
+    const slotEndTime = timeMarker;
+    const timeInThisSlot = slotEndTime - Math.max(slotStartTime, earliestCycleStart);
+    activeJobs = activeJobs.filter((job) => job.cycleStartMs < slotEndTime);
+    if (activeJobs.length === 0) break;
+    const currentSlotIso = getSafeIsoString(slotStart);
+    const agendaItem = agendaData[currentSlotIso];
+    const isBusy = agendaItem ? agendaItem.busy : false;
+    let workedInSlotMs = 0;
+    if (agendaItem && agendaItem.tasksWorked) {
+      workedInSlotMs = Object.values(agendaItem.tasksWorked).reduce((sum, val) => sum + val, 0) * 1000;
+    }
+    if (!isBusy) {
+      let capacity = Math.max(0, timeInThisSlot - workedInSlotMs);
+      let allocatedInSlot = 0;
+      while (capacity > 0 && activeJobs.length > 0) {
+        const primaryJob = activeJobs[0];
+        const alloc = Math.min(capacity, primaryJob.amountMs);
+        primaryJob.amountMs -= alloc;
+        capacity -= alloc;
+        allocatedInSlot += alloc;
+        activeJobs = activeJobs.filter((j) => j.amountMs > 0);
+      }
+      if (allocatedInSlot > 0) pastRequiredSlotMs.set(currentSlotIso, allocatedInSlot);
+    }
+    timeMarker -= timeInThisSlot;
+  }
+  return pastRequiredSlotMs;
+}
+
+function updateCurrentTimeLine(agendaData = null) {
+  const container = document.getElementById("root-agenda");
+  const table = document.getElementById("agenda-table");
+  if (!container || !table) return;
+  const flat = agendaData || flatLoadedAgenda();
+
+  let line = document.getElementById("current-time-line");
+  if (!line) {
+    line = document.createElement("div");
+    line.id = "current-time-line";
+    line.title = "Current time";
+    line.setAttribute("aria-label", "Current time line");
+    line.style.position = "absolute";
+    line.style.height = "2px";
+    line.style.backgroundColor = "#ff4d4d";
+    line.style.pointerEvents = "auto";
+    line.style.zIndex = "50";
+    line.style.cursor = "help";
+    line.innerHTML = '<div style="width: 8px; height: 8px; background: #ff4d4d; border-radius: 50%; position: absolute; top: -3px; left: -4px;"></div>';
+    container.style.position = "relative";
+    container.appendChild(line);
+  }
+
+  const now = new Date();
+  const todayStr = now.toDateString();
+  const slotIndex = now.getHours() * 4 + Math.floor(now.getMinutes() / 15);
+  const row = table.rows?.[slotIndex + 1];
+  if (row) {
+    const percentDown = (now.getMinutes() % 15) / 15;
+    const exactY = table.offsetTop + row.offsetTop + (row.offsetHeight * percentDown);
+    let targetCell = null;
+    for (let i = 1; i < row.cells.length; i++) {
+      const cellIso = row.cells[i].dataset.iso;
+      if (cellIso && new Date(cellIso).toDateString() === todayStr) { targetCell = row.cells[i]; break; }
+    }
+    if (targetCell) {
+      line.style.display = "block";
+      line.style.top = exactY + "px";
+      line.style.left = (table.offsetLeft + targetCell.offsetLeft) + "px";
+      line.style.width = targetCell.offsetWidth + "px";
+    } else {
+      line.style.display = "none";
+    }
+  } else {
+    line.style.display = "none";
+  }
+
+  const firstAgendaCell = table.querySelector?.("[data-iso]");
+  if (!firstAgendaCell) return;
+  const agendaStartDate = getCalendarDayStart(new Date(firstAgendaCell.dataset.iso));
+  const agendaDaysCount = table.querySelectorAll(".agenda-date-header").length;
+  const agendaEndMs = getCalendarDurationEnd(agendaStartDate, agendaDaysCount);
+
+  const simResult = simulateWorkAllocation({ tasks: tasksMap(), timeScales: scalesMap(), agendaData: flat, horizonMs: agendaEndMs });
+  const pastResult = getPastRequiredSlots(flat, simResult.overflowJobs);
+  pastResult.forEach((val, key) => simResult.requiredSlotMs.set(key, val));
+  app.currentRequiredSlots = simResult.requiredSlotMs;
+
+  container.querySelectorAll(".agenda-cell").forEach((cell) => {
+    const iso = cell.dataset.iso;
+    const item = flat[iso];
+    const busy = item ? item.busy : false;
+    const totalSecondsWorked = item?.tasksWorked
+      ? Object.values(item.tasksWorked).reduce((sum, v) => sum + v, 0)
+      : 0;
+    const bg = getCellBgStyles(busy, totalSecondsWorked, simResult.requiredSlotMs.get(iso) || 0);
+    if (cell.style.background !== bg.background) cell.style.background = bg.background;
+    if (cell.style.backgroundColor !== bg.backgroundColor) cell.style.backgroundColor = bg.backgroundColor;
+  });
+
+  // Free-time limit lines (visual only).
+  const renderedLineKeys = new Set();
+  const markersByDate = {};
+  simResult.markers.forEach((marker) => {
+    const dateKey = getLocalYYYYMMDD(new Date(marker.limitTimeMs));
+    if (!markersByDate[dateKey]) {
+      markersByDate[dateKey] = {
+        limitTimeMs: marker.limitTimeMs,
+        scaleNames: new Set([marker.scaleName]),
+        cycleEndDates: new Set([getLocalYYYYMMDD(new Date(marker.cycleEndMs))]),
+        impossible: marker.impossible,
+      };
+    } else {
+      const current = markersByDate[dateKey];
+      current.limitTimeMs = Math.min(current.limitTimeMs, marker.limitTimeMs);
+      current.scaleNames.add(marker.scaleName);
+      current.cycleEndDates.add(getLocalYYYYMMDD(new Date(marker.cycleEndMs)));
+      current.impossible = current.impossible || marker.impossible;
+    }
+  });
+
+  const renderLine = (names, zeroTimeMs, endDates, impossible) => {
+    if (!zeroTimeMs || zeroTimeMs < agendaStartDate.getTime() || zeroTimeMs >= agendaEndMs) return;
+    const zRow = table.rows?.[new Date(zeroTimeMs).getHours() * 4 + Math.floor(new Date(zeroTimeMs).getMinutes() / 15) + 1];
+    if (!zRow) return;
+    const percentDown = (new Date(zeroTimeMs).getMinutes() % 15) / 15;
+    const exactY = table.offsetTop + zRow.offsetTop + (zRow.offsetHeight * percentDown);
+    const zeroDateStr = new Date(zeroTimeMs).toDateString();
+    const targetCell = [...zRow.cells].slice(1).find((cell) => {
+      const cellIso = cell.dataset.iso;
+      return cellIso && new Date(cellIso).toDateString() === zeroDateStr;
+    });
+    if (!targetCell) return;
+    const d = new Date(zeroTimeMs);
+    const lineKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    renderedLineKeys.add(lineKey);
+    let zeroLine = container.querySelector(`[data-free-time-key="${lineKey}"]`);
+    if (!zeroLine) {
+      zeroLine = document.createElement("div");
+      zeroLine.className = "zero-free-time-line";
+      zeroLine.dataset.freeTimeKey = lineKey;
+      zeroLine.style.position = "absolute";
+      zeroLine.style.height = "2px";
+      zeroLine.style.backgroundColor = "#ff9800";
+      zeroLine.style.pointerEvents = "auto";
+      zeroLine.style.zIndex = "49";
+      zeroLine.style.cursor = "help";
+      container.appendChild(zeroLine);
+    }
+    zeroLine.dataset.scaleNames = names.join("|");
+    zeroLine.dataset.deadlineDates = endDates.join("|");
+    zeroLine.dataset.limitTimeMs = String(zeroTimeMs);
+    zeroLine.classList.toggle("impossible-free-time-line", impossible);
+    zeroLine.dataset.impossible = String(impossible);
+    const scaleLabel = names.join(" and ");
+    const deadlineLabel = endDates.join(", ");
+    zeroLine.title = impossible
+      ? `Impossible combined free-time limit for ${scaleLabel}. Required work will not fit before the applicable deadline${endDates.length > 1 ? "s" : ""} (${deadlineLabel}).`
+      : `Combined free-time limit for ${scaleLabel} — start working here to reach the goals by ${deadlineLabel}.`;
+    zeroLine.setAttribute("aria-label", impossible
+      ? `Impossible combined free-time limit for ${scaleLabel}`
+      : `Combined free-time limit for ${scaleLabel}`);
+    zeroLine.style.top = exactY + "px";
+    zeroLine.style.left = (table.offsetLeft + targetCell.offsetLeft) + "px";
+    zeroLine.style.width = targetCell.offsetWidth + "px";
+  };
+
+  Object.values(markersByDate).forEach((marker) => {
+    renderLine(
+      [...marker.scaleNames],
+      marker.limitTimeMs,
+      [...marker.cycleEndDates].map((date) => new Date(date).toLocaleDateString("en-GB")),
+      marker.impossible,
+    );
+  });
+  container.querySelectorAll(".zero-free-time-line").forEach((el) => {
+    if (!renderedLineKeys.has(el.dataset.freeTimeKey)) el.remove();
+  });
+}
+
+function attachAgendaSlotTooltipHandlers() {
+  document.querySelectorAll(".agenda-cell").forEach((cell) => {
+    Tooltip.bind(cell, (el) => {
+      const iso = el.dataset.iso;
+      const item = flatLoadedAgenda()[iso] || { tasksWorked: {} };
+      const worked = Object.entries(item.tasksWorked || {}).sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0));
+      const total = worked.reduce((sum, [, s]) => sum + (Number(s) || 0), 0);
+      if (total <= 0) return null;
+      const slotLabel = new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+      const rows = worked.map(([taskId, seconds]) => {
+        const task = tasksMap()[taskId];
+        const pct = Math.min(100, ((Number(seconds) || 0) / SLOT_SECONDS) * 100);
+        return `
+          <div class="tt-task-row" style="margin-bottom: 2px;">
+            <span style="font-weight: 500; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(task ? task.name : "Unknown job")}</span>
+            <span style="color: #666;">${formatDuration((Number(seconds) || 0) * 1000)} · ${pct.toFixed(1)}%</span>
+          </div>
+          <div class="tt-progress-bar" style="margin: 0 0 10px 0;">
+            <div class="tt-progress-fill" style="width: ${pct}%; background-color: hsl(${(pct / 100) * 120}, 100%, 45%);"></div>
+          </div>`;
+      }).join("");
+      const totalPct = Math.min(100, (total / SLOT_SECONDS) * 100);
+      return `
+        <div style="font-weight: bold; font-size: 1.05em; margin-bottom: 8px; border-bottom: 1px solid #eee; padding-bottom: 6px;">${slotLabel}</div>
+        <div class="tt-task-row" style="font-weight: bold; margin-bottom: 8px;">
+          <span>Work done</span>
+          <span>${formatDuration(total * 1000)} · ${totalPct.toFixed(1)}%</span>
+        </div>
+        <div class="tt-progress-bar" style="margin-bottom: 12px; height: 10px;">
+          <div class="tt-progress-fill" style="width: ${totalPct}%; background-color: hsl(${(totalPct / 100) * 120}, 100%, 45%);"></div>
+        </div>
+        ${rows}`;
+    });
+  });
+}
+
+export function updateAgendaRender(agendaData = null) {
+  updateCurrentTimeLine(agendaData);
+}
+
+export async function renderAgenda() {
+  const container = document.getElementById("root-agenda");
+  if (!container) return;
+  const { baseDate, keys } = visibleDayKeys();
+  await ensureVisibleDays(keys);
+  // Subscribe to only the agenda days currently visible; older/newer days
+  // are not watched and not read until the window shifts onto them.
+  app.store?.watchAgendaDays?.(keys);
+  const days = app.store?.getState?.()?.agendaDays || {};
+  const flat = flattenAgendaDays(days);
+
+  const headerCells = ['<th class="agenda-top-left-empty"></th>'];
+  keys.forEach((key) => {
+    const d = addCalendarDays(baseDate, keys.indexOf(key));
+    headerCells.push(`<th class="agenda-date-header">${d.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" })}</th>`);
+  });
+
+  let rowsHtml = `<tr>${headerCells.join("")}</tr>`;
+  for (let i = 0; i < 96; i++) {
+    const isFullHour = i % 4 === 0;
+    const timeLabel = new Date(0, 0, 0, Math.floor(i / 4), (i % 4) * 15).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const rowCells = [`<td class="agenda-time-label ${isFullHour ? "agenda-time-label-full-hour" : ""}">${isFullHour ? timeLabel : ""}</td>`];
+    keys.forEach((key, j) => {
+      const slotDate = addCalendarDays(baseDate, j);
+      slotDate.setMinutes((i % 4) * 15);
+      slotDate.setHours(Math.floor(i / 4));
+      const isoString = getSafeIsoString(slotDate);
+      const item = flat[isoString];
+      const busy = item ? !!item.busy : false;
+      const totalSecondsWorked = item?.tasksWorked
+        ? Object.values(item.tasksWorked).reduce((sum, v) => sum + v, 0)
+        : 0;
+      const requiredMs = app.currentRequiredSlots?.get?.(isoString) || 0;
+      const bg = getCellBgStyles(busy, totalSecondsWorked, requiredMs);
+      const inlineStyle = bg.background ? `background: ${bg.background};` : `background-color: ${bg.backgroundColor};`;
+      rowCells.push(`<td class="agenda-cell" data-day="${j}" data-time="${i}" data-iso="${isoString}" style="border-top: ${isFullHour ? "3" : "1"}px solid black; ${inlineStyle}"></td>`);
+    });
+    rowsHtml += `<tr>${rowCells.join("")}</tr>`;
+  }
+
+  if (!document.getElementById("agenda-controls")) {
+    container.innerHTML = `
+      <div id="agenda-controls" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+        <h3 style="margin: 0;">Agenda</h3>
+        <div style="display: flex; gap: 5px;">
+          <button type="button" id="btn-mode-busy" class="btn btn-secondary btn-sm" data-action="mode-busy" style="padding: 2px 10px;">Busy</button>
+          <button type="button" id="btn-mode-work" class="btn btn-secondary btn-sm" data-action="mode-work" style="padding: 2px 10px;">Work</button>
+        </div>
+        <div style="display: flex; gap: 5px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="shift-prev" style="padding: 2px 10px;">←</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="shift-reset" style="padding: 2px 10px;">Reset</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-shift-next" data-action="shift-next" style="padding: 2px 10px;">→</button>
+        </div>
+      </div>
+      <div id="agenda-table-wrapper"></div>`;
+  }
+  const busyBtn = document.getElementById("btn-mode-busy");
+  if (busyBtn) {
+    busyBtn.classList.toggle("btn-primary", app.agendaMode === "busy");
+    busyBtn.classList.toggle("btn-secondary", app.agendaMode !== "busy");
+    if (!busyBtn.dataset.tooltipBound) {
+      busyBtn.dataset.tooltipBound = "1";
+      Tooltip.bind(busyBtn, `<div style="font-weight: bold; font-size: 1.05em; margin-bottom: 6px; border-bottom: 1px solid #eee; padding-bottom: 4px;">Busy Mode</div><p style="margin: 0; font-size: 0.9em; line-height: 1.4; color: #444;">Click and drag over slots to block out sleep, commitments, or unavailable hours. These are subtracted from your available workable time.</p>`);
+    }
+  }
+  const workBtn = document.getElementById("btn-mode-work");
+  if (workBtn) {
+    workBtn.classList.toggle("btn-primary", app.agendaMode === "work");
+    workBtn.classList.toggle("btn-secondary", app.agendaMode !== "work");
+    if (!workBtn.dataset.tooltipBound) {
+      workBtn.dataset.tooltipBound = "1";
+      Tooltip.bind(workBtn, `<div style="font-weight: bold; font-size: 1.05em; margin-bottom: 6px; border-bottom: 1px solid #eee; padding-bottom: 4px;">Work Mode</div><p style="margin: 0; font-size: 0.9em; line-height: 1.4; color: #444;">Click and drag over slots to retroactively add or remove logged work for any task, adjusting both elapsed progress and the visual agenda.</p>`);
+    }
+  }
+  const tableWrapper = document.getElementById("agenda-table-wrapper");
+  if (tableWrapper) {
+    tableWrapper.innerHTML = `<table id="agenda-table" style="user-select: none;">${rowsHtml}</table>`;
+  }
+
+  buildAgendaSelector();
+  attachAgendaSlotTooltipHandlers();
+  updateCurrentTimeLine();
+  if (!app._agendaLineInterval) {
+    app._agendaLineInterval = setInterval(() => updateCurrentTimeLine(), 1000);
+  }
+}
+
+export function shiftAgenda(direction) {
+  if (direction === "reset") app.agendaOffsetDays = 0;
+  else app.agendaOffsetDays = (app.agendaOffsetDays || 0) + direction;
+  renderAgenda();
+}
+
+export function setAgendaMode(mode) {
+  app.agendaMode = mode;
+  renderAgenda();
+}
+
+function getDataFromCell(cell) {
+  const day = parseInt(cell.dataset.day, 10);
+  const time = parseInt(cell.dataset.time, 10);
+  const iso = cell.dataset.iso;
+  const d = new Date(iso);
+  const item = (app.store?.getState?.()?.agendaDays?.[dayKeyForDate(d)] || {})[slotKeyForIso(iso)];
+  return { day, time, iso, busy: item ? !!item.busy : false };
+}
+
+const isInBox = (target, side1, side2) =>
+  target.day >= Math.min(side1.day, side2.day) && target.day <= Math.max(side1.day, side2.day) &&
+  target.time >= Math.min(side1.time, side2.time) && target.time <= Math.max(side1.time, side2.time);
+
+function getWorkEditCapacity(taskId, isos, add) {
+  const flat = flatLoadedAgenda();
+  return isos.reduce((total, iso) => {
+    const slot = flat[iso];
+    const taskWork = Math.max(0, Number(slot?.tasksWorked?.[taskId]) || 0);
+    if (!add) return total + taskWork;
+    const totalWork = Object.values(slot?.tasksWorked || {}).reduce(
+      (sum, seconds) => sum + Math.max(0, Number(seconds) || 0), 0);
+    return total + Math.max(0, SLOT_SECONDS - totalWork);
+  }, 0);
+}
+
+async function applyWorkEdit(taskId, isos, add, deltaSec, agendaOnly = false) {
+  const task = tasksMap()[taskId];
+  if (!task || !isos.length || !(deltaSec > 0)) return;
+  const sign = add ? 1 : -1;
+  const flat = flatLoadedAgenda();
+  const capacities = isos.map((iso) => {
+    const slot = flat[iso];
+    if (!add) return Math.max(0, Number(slot?.tasksWorked?.[taskId]) || 0);
+    const total = Object.values(slot?.tasksWorked || {}).reduce(
+      (sum, seconds) => sum + Math.max(0, Number(seconds) || 0), 0);
+    return Math.max(0, SLOT_SECONDS - total);
+  });
+  const allocations = capacities.map(() => 0);
+  let remaining = deltaSec;
+  let activeIndices = capacities.map((c, i) => (c > 0 ? i : -1)).filter((i) => i >= 0);
+  while (remaining > 0 && activeIndices.length) {
+    const share = remaining / activeIndices.length;
+    let allocated = 0;
+    for (const index of activeIndices) {
+      const amount = Math.min(share, capacities[index] - allocations[index]);
+      allocations[index] += amount;
+      allocated += amount;
+    }
+    remaining -= allocated;
+    activeIndices = activeIndices.filter((i) => capacities[i] - allocations[i] > 0);
+  }
+
+  const edits = isos.map((iso, index) => ({ iso, amount: allocations[index] })).filter((e) => e.amount > 0);
+  const byDay = {};
+  const ensureDay = async (dayKey) => {
+    if (!byDay[dayKey]) {
+      const existing = (await app.store.ensureAgendaDay(dayKey)) || {};
+      byDay[dayKey] = JSON.parse(JSON.stringify(existing));
+    }
+    return byDay[dayKey];
+  };
+
+  // eslint-disable-next-line no-await-in-loop
+  for (const { iso, amount } of edits) {
+    const d = new Date(iso);
+    const dayKey = dayKeyForDate(d);
+    const slot = slotKeyForIso(iso);
+    // eslint-disable-next-line no-await-in-loop
+    const dayNode = await ensureDay(dayKey);
+    const value = { ...(dayNode[slot] || {}), tasksWorked: { ...((dayNode[slot] || {}).tasksWorked || {}) } };
+    const current = Math.max(0, Number(value.tasksWorked[taskId]) || 0);
+    value.tasksWorked[taskId] = add ? current + amount : current - amount;
+    // Strip zero entries so pruned day nodes stay clean.
+    if (value.tasksWorked[taskId] <= 0) delete value.tasksWorked[taskId];
+    dayNode[slot] = value;
+  }
+
+  if (!agendaOnly) {
+    const statistics = statisticsMap();
+    const realStats = statistics ? Object.values(statistics).filter(isRealProgressStat) : [];
+    const statDelta = new Map();
+    for (const { iso, amount } of edits) {
+      const t = new Date(iso).getTime();
+      for (const scale of Object.values(scalesMap())) {
+        const start = new Date(scale.start).getTime();
+        if (t >= start && t < getCalendarDurationEnd(scale.start, scale.duration)) {
+          if (task.times?.[scale.id]) {
+            task.times[scale.id].elapsed = Math.max(0, Math.round((Number(task.times[scale.id].elapsed) || 0) + sign * amount));
+          }
+        }
+      }
+      for (const stat of realStats) {
+        const start = new Date(stat.start).getTime();
+        if (stat.duration && t >= start && t < getCalendarDurationEnd(stat.start, stat.duration)) {
+          statDelta.set(stat, (statDelta.get(stat) || 0) + sign * amount);
+        }
+      }
+    }
+    statDelta.forEach((delta, stat) => {
+      const entry = (stat.tasks || []).find((x) => x.id === taskId);
+      if (!entry) return;
+      const raw = entry.rawElapsed !== undefined ? Number(entry.rawElapsed) : Number(entry.elapsed) || 0;
+      entry.rawElapsed = Math.max(0, Math.round(raw + delta));
+      if (!entry.isHabit) entry.elapsed = Math.max(0, Math.round((Number(entry.elapsed) || 0) + delta));
+    });
+    if (realStats.length && statDelta.size) {
+      await app.store.saveAll({ statistics });
+    }
+  }
+
+  await app.store.saveAgendaDays(byDay);
+  if (!agendaOnly) await app.store.saveTask(task);
+}
+
+function openWorkEditModal(isos) {
+  isos = [...isos].sort();
+  const tasks = sortedTasks();
+  if (!tasks.length) { alert("Create a task first."); return; }
+  const def = isos.length * SLOT_SECONDS;
+
+  showModal({
+    title: `Edit work (${isos.length} slot${isos.length > 1 ? "s" : ""})`,
+    bodyHtml: `
+      <div class="form-group">
+        <label>Task</label>
+        <select id="work-edit-task">
+          ${tasks.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}${t.running ? " (running)" : ""}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-group">
+        <label><input type="radio" name="work-edit-action" value="add" checked> I worked on this task during these slots</label>
+        <label><input type="radio" name="work-edit-action" value="remove"> I did NOT work on this task during these slots</label>
+      </div>
+      <div class="form-group">
+        <label>Amount of work to add / remove</label>
+        <input type="text" class="duration-input" id="work-edit-duration" value="${formatDurationInput(def)}" placeholder="e.g. 1h 30min" aria-label="Amount of work">
+        <small class="duration-input-help">Use h, min, and s as needed (e.g. 1h 30min 15s). Bare numbers mean minutes, or seconds after minutes.</small>
+        <p style="font-size: 0.85em; color: #666; margin: 6px 0 0;">
+          This amount updates the task's elapsed time and the agenda. Enable the option below to leave task times unchanged.
+        </p>
+        <p id="work-edit-available" style="font-size: 0.85em; color: #777; margin: 6px 0 0;"></p>
+        <label style="display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 0.85em; color: #777;">
+          <input type="checkbox" id="work-edit-agenda-only">
+          Only update the agenda (leave task times unchanged)
+        </label>
+      </div>
+      <div class="form-group" id="warning-field-modal" style="display:none;">
+        <p style="color: red;" id="warning-modal"></p>
+      </div>`,
+    submitLabel: "Apply",
+    onSubmit: async () => {
+      const taskId = document.getElementById("work-edit-task").value;
+      const add = document.querySelector('input[name="work-edit-action"]:checked').value === "add";
+      const delta = readDurationInput(document.getElementById("work-edit-duration"));
+      if (delta === null) return;
+      const agendaOnly = document.getElementById("work-edit-agenda-only").checked;
+      const warn = (msg) => {
+        const warning = document.getElementById("warning-modal");
+        const field = document.getElementById("warning-field-modal");
+        if (warning) warning.innerText = msg;
+        if (field) field.style.display = "block";
+      };
+      if (tasksMap()[taskId]?.running) { warn("Please stop this task before editing its work."); return; }
+      if (delta <= 0) { warn("Please enter an amount greater than zero."); return; }
+      const available = getWorkEditCapacity(taskId, isos, add);
+      if (delta > available) {
+        warn(`You can only ${add ? "add" : "remove"} up to ${formatDuration(available * 1000)} for this task in the selected slots.`);
+        return;
+      }
+      await applyWorkEdit(taskId, isos, add, delta, agendaOnly);
+      closeModal("modal");
+      app.render.tasks?.();
+      app.render.timeScales?.();
+      renderAgenda();
+    },
+    onOpen: () => {
+      attachDurationInputGuards(document.getElementById("modal-body"));
+      const updateAvailableWork = () => {
+        const taskId = document.getElementById("work-edit-task")?.value;
+        const checked = document.querySelector('input[name="work-edit-action"]:checked');
+        const add = checked ? checked.value === "add" : true;
+        const available = getWorkEditCapacity(taskId, isos, add);
+        const el = document.getElementById("work-edit-available");
+        if (el) {
+          el.innerText = `Maximum ${add ? "available to add" : "work to remove"} for this task: ${formatDuration(available * 1000)}`;
+        }
+      };
+      document.getElementById("work-edit-task")?.addEventListener("change", updateAvailableWork);
+      document.querySelectorAll('input[name="work-edit-action"]').forEach((input) => {
+        input.addEventListener("change", updateAvailableWork);
+      });
+      updateAvailableWork();
+    },
+  });
+}
+
+function buildAgendaSelector() {
+  const table = document.getElementById("agenda-table");
+  if (!table) return;
+  let startCellData = null;
+  let currentHoverData = null;
+  app.previewAgenda = null;
+  app.isEditingAgenda = false;
+
+  const drawWorkSelection = (start, current) => {
+    document.querySelectorAll(".agenda-cell").forEach((cell) => {
+      const inBox = start && current && isInBox(getDataFromCell(cell), start, current);
+      cell.style.boxShadow = inBox ? "inset 0 0 0 2px #1976d2" : "";
+    });
+  };
+
+  const showPreview = () => {
+    const flat = flatLoadedAgenda();
+    const preview = { ...flat };
+    document.querySelectorAll(".agenda-cell").forEach((cell) => {
+      const cellData = getDataFromCell(cell);
+      if (startCellData && currentHoverData && isInBox(cellData, startCellData, currentHoverData)) {
+        if (!startCellData.busy) {
+          preview[cellData.iso] = { ...(preview[cellData.iso] || {}), iso: cellData.iso, busy: true, tasksWorked: (preview[cellData.iso] || {}).tasksWorked || {} };
+        } else if (preview[cellData.iso]) {
+          preview[cellData.iso] = { ...preview[cellData.iso], busy: false };
+        }
+      }
+    });
+    app.previewAgenda = preview;
+    updateCurrentTimeLine(preview);
+    updateTimeScalesRender(preview);
+  };
+
+  table.addEventListener("mousedown", (event) => {
+    if (event.target.tagName === "TD" && event.target.classList.contains("agenda-cell")) {
+      startCellData = getDataFromCell(event.target);
+      currentHoverData = startCellData;
+      if (app.agendaMode === "work") drawWorkSelection(startCellData, currentHoverData);
+      else showPreview();
+      app.isEditingAgenda = true;
+    }
+  });
+
+  table.addEventListener("mouseover", (event) => {
+    if (startCellData && event.target.tagName === "TD" && event.target.classList.contains("agenda-cell")) {
+      currentHoverData = getDataFromCell(event.target);
+      if (app.agendaMode === "work") drawWorkSelection(startCellData, currentHoverData);
+      else showPreview();
+    }
+  });
+
+  if (app._agendaMouseUpHandler) document.removeEventListener("mouseup", app._agendaMouseUpHandler);
+  app._agendaMouseUpHandler = async () => {
+    if (!startCellData || !currentHoverData) return;
+    if (app.agendaMode === "work") {
+      const isos = [];
+      document.querySelectorAll(".agenda-cell").forEach((cell) => {
+        const cellData = getDataFromCell(cell);
+        if (isInBox(cellData, startCellData, currentHoverData)) isos.push(cellData.iso);
+      });
+      const from = startCellData;
+      startCellData = null;
+      currentHoverData = null;
+      app.isEditingAgenda = false;
+      drawWorkSelection(null, null);
+      void from;
+      openWorkEditModal(isos);
+      return;
+    }
+    const start = startCellData;
+    const current = currentHoverData;
+    startCellData = null;
+    currentHoverData = null;
+    app.isEditingAgenda = false;
+    app.previewAgenda = null;
+
+    const byDay = {};
+    const ensureDay = async (dayKey) => {
+      if (!byDay[dayKey]) {
+        const existing = (await app.store.ensureAgendaDay(dayKey)) || {};
+        byDay[dayKey] = JSON.parse(JSON.stringify(existing));
+      }
+      return byDay[dayKey];
+    };
+    // eslint-disable-next-line no-await-in-loop
+    for (const cell of [...document.querySelectorAll(".agenda-cell")]) {
+      const cellData = getDataFromCell(cell);
+      if (!isInBox(cellData, start, current)) continue;
+      const d = new Date(cellData.iso);
+      const dayKey = dayKeyForDate(d);
+      const slot = slotKeyForIso(cellData.iso);
+      // eslint-disable-next-line no-await-in-loop
+      const dayNode = await ensureDay(dayKey);
+      const value = { ...(dayNode[slot] || {}), tasksWorked: { ...((dayNode[slot] || {}).tasksWorked || {}) } };
+      value.busy = !start.busy ? true : false;
+      dayNode[slot] = value;
+    }
+    await app.store.saveAgendaDays(byDay);
+    await renderAgenda();
+    updateTimeScalesRender();
+  };
+  document.addEventListener("mouseup", app._agendaMouseUpHandler);
+}
+
+export function initAgenda() {
+  const container = document.getElementById("root-agenda");
+  container?.addEventListener("click", (event) => {
+    const actionEl = event.target.closest?.("[data-action]");
+    const action = actionEl?.dataset?.action;
+    if (action === "mode-busy") setAgendaMode("busy");
+    else if (action === "mode-work") setAgendaMode("work");
+    else if (action === "shift-prev") shiftAgenda(-1);
+    else if (action === "shift-next") shiftAgenda(1);
+    else if (action === "shift-reset") shiftAgenda("reset");
+  });
+}
+
+export { flattenAgendaDays };

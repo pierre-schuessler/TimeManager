@@ -1,9 +1,9 @@
 /**
- * Boots the real legacy `script.js` + `progress-morph.js` against a dependency-free simulated
+ * Boots the real app (`index.html` + `src/main.js`) against a dependency-free simulated
  * browser environment (DOM, storage, workers, audio, timers, clock and Firebase SDK).
  *
  * Every call loads a fresh module graph via a `?suite=<token>` query (propagated to local imports
- * by tests/v1/firebase-cdn-loader.mjs) and restores every touched global in `cleanup()`.
+ * by firebase-cdn-loader.mjs) and restores every touched global in `cleanup()`.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -90,6 +90,7 @@ export async function createApp(options = {}) {
     reducedMotion: options.reducedMotion ?? true,
   });
 
+  const entryPath = options.entry || 'src/main.js';
   const document = new FakeDocument(readFileSync(INDEX_PATH, 'utf8'));
   const storage = createFakeStorage(options.storage || {});
   const generatedIds = [];
@@ -338,9 +339,9 @@ export async function createApp(options = {}) {
     restoreGlobals(saved);
   };
 
+  const scriptUrl = pathToFileURL(path.join(ROOT, entryPath)).href + `?suite=${token}`;
   const previousSdk = setActiveFirebaseSdk(sdk);
   try {
-    const scriptUrl = pathToFileURL(path.join(ROOT, 'script.js')).href + `?suite=${token}`;
     await import(scriptUrl);
   } catch (error) {
     setActiveFirebaseSdk(previousSdk);
@@ -385,7 +386,7 @@ export async function createApp(options = {}) {
     resizeObservers,
     workers,
     worker: workers[0] || null,
-    scriptUrl: pathToFileURL(path.join(ROOT, 'script.js')).href + `?suite=${token}`,
+    scriptUrl,
     moduleUrl(relativePath) {
       return pathToFileURL(path.join(ROOT, relativePath)).href + `?suite=${token}`;
     },

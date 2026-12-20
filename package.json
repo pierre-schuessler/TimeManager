@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Time Manager — a static PWA for balancing work against available time.",
   "scripts": {
-    "test": "node tests/v1/all-tests.mjs",
-    "test:all": "node tests/v1/all-tests.mjs",
+    "test": "node tests/v2/all-tests.mjs",
+    "test:all": "node tests/v2/all-tests.mjs",
     "test:v2": "node tests/v2/all-tests.mjs"
   },
   "engines": {

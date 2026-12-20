@@ -1,7 +1,7 @@
 /**
- * In-memory Firebase v12 modular API implementation used by the current-version suite.
+ * In-memory Firebase v12 modular API implementation used by the test suite.
  *
- * The production `script.js` imports the real modular functions from the Firebase CDN. The
+ * The production `src/io/firebase.js` imports the real modular functions from the Firebase CDN. The
  * test-only CDN loader resolves those imports to `firebase-sdk-shim.mjs`, which forwards each
  * call to the fake SDK created here. Nothing in production code knows about this module.
  */
@@ -49,9 +49,11 @@ export function createFakeFirebaseSdk(options = {}) {
     ref: [],
     child: [],
     get: [],
+    getDetails: [],
     set: [],
     update: [],
     onValue: [],
+    query: [],
     onAuthStateChanged: [],
   };
   const interceptors = {
@@ -113,8 +115,17 @@ export function createFakeFirebaseSdk(options = {}) {
     else node[leaf] = clone(value);
   }
 
-  function makeSnapshot(path) {
-    const node = getNode(path);
+  function makeSnapshot(path, modifiers = []) {
+    let node = getNode(path);
+    if (node && typeof node === 'object' && !Array.isArray(node)) {
+      for (const modifier of modifiers || []) {
+        if (!modifier || typeof modifier !== 'object') continue;
+        if (modifier.__fakeModifier === 'limitToFirst') {
+          const entries = Object.entries(node).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+          node = Object.fromEntries(entries.slice(0, Math.max(0, modifier.limit)));
+        }
+      }
+    }
     return {
       key: splitPath(path).at(-1) || null,
       exists() {
@@ -232,6 +243,12 @@ export function createFakeFirebaseSdk(options = {}) {
     get currentUser() {
       return currentUser ? { ...currentUser } : null;
     },
+    get listenerPaths() {
+      return [...valueListeners]
+        .filter((listener) => listener.active)
+        .map((listener) => listener.path)
+        .sort();
+    },
     setUser(user) {
       currentUser = user ? { uid: user.uid, email: user.email } : null;
       notifyAuth();
@@ -342,14 +359,33 @@ export function createFakeFirebaseSdk(options = {}) {
       return makeRef(parentRef.db, path);
     },
     get(refValue) {
-      calls.get.push(refValue.path);
+      const isQuery = Boolean(refValue && refValue.__fakeFirebaseQuery);
+      const path = refValue.path;
+      const modifiers = isQuery ? refValue.modifiers : [];
+      calls.get.push(path);
+      calls.getDetails.push({ path, isQuery, modifiers: clone(modifiers) });
       return Promise.resolve().then(async () => {
         if (typeof interceptors.get === 'function') {
-          const outcome = await interceptors.get(refValue.path, () => makeSnapshot(refValue.path));
+          const outcome = await interceptors.get(path, () => makeSnapshot(path, modifiers));
           if (outcome !== false) return outcome;
         }
-        return makeSnapshot(refValue.path);
+        return makeSnapshot(path, modifiers);
       });
+    },
+    query(refValue, ...modifiers) {
+      calls.query.push({ path: refValue.path });
+      return {
+        __fakeFirebaseQuery: true,
+        db: refValue.db,
+        path: refValue.path,
+        modifiers,
+      };
+    },
+    orderByKey() {
+      return { __fakeModifier: 'orderByKey' };
+    },
+    limitToFirst(limit) {
+      return { __fakeModifier: 'limitToFirst', limit };
     },
     set(refValue, value) {
       return performWrite('set', refValue, { value }, [refValue, value]);

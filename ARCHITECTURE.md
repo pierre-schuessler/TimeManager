@@ -54,6 +54,10 @@ Other data can load when needed:
 
 This avoids downloading or parsing the user's entire history before showing the main screen.
 
+When signed in, Firebase reads are scoped too. The store never subscribes to the whole `users/{uid}` tree. It keeps `onValue` listeners only on the sections it uses (`timeScales`, `tasks`, `statistics`) and on the agenda day nodes currently visible in the window. Shifting the agenda window unsubscribes the days that left and subscribes/loads the days that entered. Agenda history outside the window is neither watched nor downloaded.
+
+If a requested day node doesn't exist, the Firebase backend does a one-key `orderByKey().limitToFirst(1)` peek at the agenda root to detect legacy flat-format maps. Only when that peek indicates legacy data is the agenda read, converted, and rewritten immediately in the day-partitioned layout.
+
 ## Agenda layout
 
 Agenda data is stored by day and time slot instead of as one large flat object:
@@ -85,7 +89,7 @@ Sign-up and login are separate actions:
 
 If sign-up migration fails before the local data is wiped, the local data remains available.
 
-## Proposed file layout
+## File layout
 
 ```text
 index.html
@@ -121,8 +125,7 @@ src/
     local-backend.js
     firebase-backend.js
 tests/
-  v1/
   v2/
 ```
 
-The v1 test suite remains the safety net for the current app. The v2 tests will describe this new structure before the production code is migrated.
+`tests/v2/all-tests.mjs` is the single test suite, with the fake browser, clock, Firebase SDK and harness helpers alongside it in `tests/v2/`.
