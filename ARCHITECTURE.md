@@ -34,7 +34,7 @@ Only code under `io/` deals with external persistence or Firebase auth.
 - `io/store.js` is the state hub. Other modules ask it for data and submit changes through it.
 - `io/local-backend.js` and `io/firebase-backend.js` implement storage operations for their respective backends.
 - `io/auth.js` handles sign-up, login, logout, and session changes.
-- `io/firebase.js` is the only file that imports Firebase from the CDN.
+- `io/firebase.js` is the only file that imports Firebase from the CDN. It also keeps call/snapshot counters for the debug panel; `main.js` injects them into `ui/debug.js` so UI code never imports Firebase directly.
 
 There is no separate backend-interface module. `io/store.js` defines and uses the operations that the two backends must provide.
 
@@ -89,6 +89,10 @@ Sign-up and login are separate actions:
 
 If sign-up migration fails before the local data is wiped, the local data remains available.
 
+## Firebase debug panel
+
+`ui/debug.js` renders a small fixed panel showing live Firebase SDK call counts (`get`, `set`, `update`, `onValue`), active listeners, snapshot events, and recent operations. It opens only when the signed-in account's normalized email (trimmed, lowercased) has a SHA-256 hash listed in `src/debug-config.js`, and it closes on logout. `core/sha256.js` provides the synchronous hash helper.
+
 ## File layout
 
 ```text
@@ -98,6 +102,7 @@ timerWorker.js
 service-worker.js
 src/
   main.js
+  debug-config.js
   timer.js
   audio.js
   progress-morph.js
@@ -108,6 +113,7 @@ src/
     stats.js
     agenda.js
     timer-math.js
+    sha256.js
   ui/
     modal.js
     header.js
@@ -118,6 +124,7 @@ src/
     agenda.js
     statistics.js
     help.js
+    debug.js
   io/
     firebase.js
     auth.js

@@ -41,6 +41,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { register } from 'node:module';
+import { createHash } from 'node:crypto';
 
 register(new URL('./firebase-cdn-loader.mjs', import.meta.url).href);
 
@@ -125,9 +126,11 @@ const V2_FILES = [
   'src/main.js', 'src/timer.js', 'src/audio.js', 'src/progress-morph.js',
   'src/core/duration.js', 'src/core/dates.js', 'src/core/tasks.js',
   'src/core/stats.js', 'src/core/agenda.js', 'src/core/timer-math.js',
+  'src/core/sha256.js', 'src/debug-config.js',
   'src/ui/modal.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
   'src/ui/tasks.js', 'src/ui/focused.js', 'src/ui/scales.js',
   'src/ui/agenda.js', 'src/ui/statistics.js', 'src/ui/help.js',
+  'src/ui/debug.js',
   'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js',
   'src/io/local-backend.js', 'src/io/firebase-backend.js',
   'ARCHITECTURE.md',
@@ -667,6 +670,39 @@ check('SW fetch is network-first with cache + offline-navigation fallbacks', asy
   eq(await (await swFetch(off, req)).responded, 'cached:./style.css', 'cache fallback');
   const nav = { method: 'GET', url: 'https://example.com/deep/page', mode: 'navigate' };
   eq(await (await swFetch(off, nav)).responded, 'cached:./offline.html', 'offline page fallback');
+});
+
+__section('core/sha256');
+
+check('sha256Hex matches standard vectors, multi-block input, and Unicode', async () => {
+  const { sha256Hex } = await v2mod('src/core/sha256.js', 'sha256Hex');
+  eq(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'empty string');
+  eq(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'abc');
+  for (const input of ['hello world', 'a'.repeat(1000), 'café ☕ 日本語', 'pierre@schussler.eu']) {
+    const expected = createHash('sha256').update(input).digest('hex');
+    eq(sha256Hex(input), expected, `sha256Hex(${JSON.stringify(input.slice(0, 20))})`);
+  }
+});
+
+__section('debug allowlist');
+
+check('debug allowlist normalizes emails and contains only the two allowed accounts', async () => {
+  const { isDebugEmailAllowed, hashEmail } = await v2mod('src/ui/debug.js', 'isDebugEmailAllowed');
+  const { DEBUG_EMAIL_HASHES } = await v2mod('src/debug-config.js', 'DEBUG_EMAIL_HASHES');
+  const hash = (email) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+  deepEq(
+    [...DEBUG_EMAIL_HASHES].sort(),
+    [hash('pierre@schussler.eu'), hash('test@test.test')].sort(),
+    'allowlist hashes',
+  );
+  ok(isDebugEmailAllowed('pierre@schussler.eu'), 'pierre allowed');
+  ok(isDebugEmailAllowed('  PIERRE@Schussler.EU  '), 'normalized email allowed');
+  ok(isDebugEmailAllowed('test@test.test'), 'test account allowed');
+  eq(isDebugEmailAllowed('r@example.com'), false, 'other accounts denied');
+  eq(isDebugEmailAllowed(''), false, 'empty email denied');
+  eq(isDebugEmailAllowed(null), false, 'missing email denied');
+  eq(isDebugEmailAllowed('pierre@schussler.eu', []), false, 'empty allowlist denies everyone');
+  eq(hashEmail(' Pierre@Schussler.EU '), hash('pierre@schussler.eu'), 'hashEmail normalizes');
 });
 
 /* =================================================================== */
@@ -1249,6 +1285,59 @@ check('auth error messages map Firebase codes to friendly text', async () => {
   ok(wrongPw.length > 0 && wrongPw !== notFound, 'invalid-credential has its own message');
 });
 
+__section('io/firebase stats');
+
+check('firebase wrapper counts calls, active listeners, snapshot events, and can reset', async () => {
+  const { withFirebaseSdk } = await import('./firebase-sdk-shim.mjs');
+  const fake = createFakeFirebaseSdk({
+    data: { users: { u1: { tasks: { t1: { name: 'A' } } } } },
+    nowMs: () => NOW,
+  });
+  await withFirebaseSdk(fake, async () => {
+    const fb = await v2mod('src/io/firebase.js', 'initFirebase');
+    const sdk = fb.initFirebase();
+    const noticed = [];
+    const off = fb.subscribeFirebaseStats((snapshot) => noticed.push(snapshot));
+    const tasksRef = sdk.ref(sdk.db, 'users/u1/tasks');
+    await sdk.get(tasksRef);
+    const leafRef = sdk.child(tasksRef, 't1');
+    await sdk.set(leafRef, { name: 'B' });
+    await sdk.update(tasksRef, { t2: { name: 'C' } });
+
+    let snapshots = 0;
+    const stop = sdk.onValue(tasksRef, () => { snapshots += 1; });
+    await sdk.update(tasksRef, { t3: { name: 'D' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const stats = fb.getFirebaseStats();
+    eq(stats.get, 1, 'get calls');
+    eq(stats.set, 1, 'set calls');
+    eq(stats.update, 2, 'update calls');
+    eq(stats.onValue, 1, 'onValue subscriptions');
+    eq(stats.activeListeners, 1, 'active listeners');
+    eq(stats.events, snapshots, 'snapshot events match callbacks');
+    ok(stats.events >= 2, 'initial + update snapshots counted');
+    deepEq(stats.operations.map((entry) => entry.op), ['get', 'set', 'update', 'onValue', 'update'], 'recent ops');
+    eq(stats.operations[0].path, 'users/u1/tasks', 'get path');
+    eq(stats.operations[1].path, 'users/u1/tasks/t1', 'set path');
+    ok(noticed.length >= 5, 'stats listeners notified');
+
+    stop();
+    stop();
+    eq(fb.getFirebaseStats().activeListeners, 0, 'unsubscribe is idempotent');
+    fb.resetFirebaseStats();
+    const reset = fb.getFirebaseStats();
+    eq(reset.get, 0, 'reset get');
+    eq(reset.set, 0, 'reset set');
+    eq(reset.update, 0, 'reset update');
+    eq(reset.onValue, 0, 'reset onValue');
+    eq(reset.events, 0, 'reset events');
+    eq(reset.activeListeners, 0, 'active listeners kept accurate');
+    deepEq(reset.operations, [], 'reset operations');
+    off();
+  });
+});
+
 /* =================================================================== */
 /*  LAYER 4 - UI rendering & interaction (app booted, views only)      */
 /* =================================================================== */
@@ -1398,6 +1487,68 @@ test('ui / static files', 'PWA metadata, icons, audio and offline page stay cons
   }
   const offline = readText('offline.html');
   assert.match(offline, /location\.reload\(\)/);
+});
+
+__section('ui / debug panel');
+
+test('ui / debug panel', 'only allowlisted accounts see the live Firebase stats panel; reset and close work', async () => {
+  await withApp({}, async (h) => {
+    eq(h.document.getElementById('debug-panel'), null, 'signed-out boot has no debug panel');
+  });
+  await withApp({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {} } } },
+    },
+  }, async (h) => {
+    eq(h.document.getElementById('debug-panel'), null, 'non-allowlisted account has no debug panel');
+  });
+  await withApp({
+    firebase: {
+      user: { uid: 'u9', email: '  Test@TEST.Test  ' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: mkTask('t1', 'Remote') } } } },
+    },
+  }, async (h) => {
+    const doc = h.document;
+    const panel = doc.getElementById('debug-panel');
+    ok(panel, 'allowlisted normalized email shows the debug panel');
+    includes(panel.textContent, 'Firebase debug');
+    includes(panel.textContent, 'get:');
+    includes(panel.textContent, 'onValue:');
+    includes(panel.textContent, 'snapshot events:');
+    includes(panel.textContent, 'users/u9/tasks');
+    ok(/get: [1-9]\d*/.test(panel.textContent), 'boot reads counted');
+
+    click(panel.querySelector('#debug-reset'));
+    await h.settle(2);
+    const resetPanel = doc.getElementById('debug-panel');
+    ok(resetPanel, 'reset keeps the panel open');
+    includes(resetPanel.textContent, 'get: 0');
+    includes(resetPanel.textContent, 'set: 0');
+    includes(resetPanel.textContent, 'update: 0');
+    includes(resetPanel.textContent, 'onValue: 0');
+    includes(resetPanel.textContent, 'snapshot events: 0');
+    includes(resetPanel.textContent, 'none');
+
+    click(resetPanel.querySelector('#debug-close'));
+    await h.settle(1);
+    eq(doc.getElementById('debug-panel'), null, 'Close removes the panel');
+  });
+});
+
+test('ui / debug panel', 'the debug panel disappears when an allowlisted account logs out', async () => {
+  await withApp({
+    firebase: {
+      user: { uid: 'u9', email: 'pierre@schussler.eu' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {} } } },
+    },
+  }, async (h) => {
+    ok(h.document.getElementById('debug-panel'), 'panel visible while allowlisted account is signed in');
+    click(h.document.getElementById('btn-profile'));
+    click(h.document.getElementById('btn-logout'));
+    await h.settle();
+    eq(h.document.getElementById('debug-panel'), null, 'panel removed on logout');
+  });
 });
 
 __section('ui / rendering');

@@ -3,7 +3,13 @@
 // task (crediting the away gap), and hides the loading overlay.
 
 import { app, tasksMap, scalesMap } from "./ui/context.js";
-import { initFirebase } from "./io/firebase.js";
+import {
+  initFirebase,
+  getFirebaseStats,
+  subscribeFirebaseStats,
+  resetFirebaseStats,
+} from "./io/firebase.js";
+import { initDebugView, syncDebugView } from "./ui/debug.js";
 import { createAuthService } from "./io/auth.js";
 import { createStore } from "./io/store.js";
 import { renderHeader, showGiveUpReminder } from "./ui/header.js";
@@ -124,6 +130,7 @@ async function giveUp() {
 let bootstrapped = false;
 
 async function handleSession(user) {
+  syncDebugView(user);
   await app.store.activate(user);
   await app.store.ensureSection("statistics");
   renderAll();
@@ -138,6 +145,11 @@ async function handleSession(user) {
 
 async function boot() {
   const sdk = initFirebase();
+  initDebugView({
+    getStats: getFirebaseStats,
+    subscribeStats: subscribeFirebaseStats,
+    resetStats: resetFirebaseStats,
+  });
   const store = createStore({ storage: window.localStorage, sdk });
   app.store = store;
 
