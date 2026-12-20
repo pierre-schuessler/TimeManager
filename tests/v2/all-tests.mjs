@@ -531,6 +531,565 @@ check('group keys are namespaced by task / time scale; registries start empty', 
   eq(m.expandedProgressGroups.size, 0);
 });
 
+check('duration guards block invalid typing/paste, restore on input, format on blur, and read seconds', async () => {
+  const { attachDurationInputGuards, readDurationInput } = await v2mod('src/core/duration.js', 'attachDurationInputGuards');
+  const input = {
+    value: '1h', selectionStart: 2, selectionEnd: 2, lastRange: null, validity: null,
+    handlers: {},
+    addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); },
+    setSelectionRange(a, b) { this.lastRange = [a, b]; },
+    setCustomValidity(message) { this.validity = message; },
+    reported: 0,
+    reportValidity() { this.reported += 1; },
+  };
+  const fire = (type, event = {}) => {
+    const evt = { preventDefault() { evt.defaultPrevented = true; }, ...event };
+    for (const fn of input.handlers[type] || []) fn(evt);
+    return evt;
+  };
+  attachDurationInputGuards({ querySelectorAll: () => [input] });
+  // Beforeinput: non-insert ignored; insert valid allowed; insert invalid blocked; null data ignored.
+  eq(fire('beforeinput', { inputType: 'deleteContentBackward', data: null }).defaultPrevented, undefined, 'delete ignored');
+  eq(fire('beforeinput', { inputType: 'insertText', data: ' 30min' }).defaultPrevented, undefined, 'valid insert');
+  eq(fire('beforeinput', { inputType: 'insertText', data: 'x' }).defaultPrevented, true, 'invalid insertion blocked');
+  eq(fire('beforeinput', { inputType: 'insertText', data: null }).defaultPrevented, undefined, 'null data ignored');
+  // Paste validates the inserted clipboard text; missing clipboard counts as empty.
+  eq(fire('paste', { clipboardData: { getData: () => ' 10min' } }).defaultPrevented, undefined, 'valid paste');
+  eq(fire('paste', { clipboardData: { getData: () => 'abc' } }).defaultPrevented, true, 'invalid paste blocked');
+  eq(fire('paste', {}).defaultPrevented, undefined, 'empty paste allowed');
+  // Input: invalid value rolls back to last valid and moves caret to the end.
+  input.value = '1h x'; fire('input');
+  eq(input.value, '1h', 'invalid input reverted');
+  deepEq(input.lastRange, [2, 2], 'caret restored to end');
+  input.value = '1h 30min'; fire('input');
+  eq(input.value, '1h 30min', 'valid input kept');
+  // Blur formats the human value and clears custom validity.
+  input.value = '90min'; input.validity = 'stale';
+  fire('blur');
+  eq(input.value, '1h 30min', 'blur formats value');
+  eq(input.validity, '', 'blur clears validity');
+  // readDurationInput returns seconds on valid input, null + error on invalid.
+  input.value = '2h 15min';
+  eq(readDurationInput(input), 8100, 'reads seconds');
+  eq(input.validity, '', 'valid read clears validity');
+  input.value = 'oops';
+  eq(readDurationInput(input), null, 'invalid read returns null');
+  ok(input.validity && input.validity.includes('Enter a duration'), 'custom validity message set');
+  eq(input.reported, 1, 'reportValidity called once');
+  eq(readDurationInput(null), null, 'missing input returns null');
+});
+
+__section('core/dates extras');
+
+check('date key helpers round-trip local day keys in slash and dash forms', async () => {
+  const d = await v2mod('src/core/dates.js', 'dayKeyForDate');
+  const instant = new Date(2026, 2, 10, 12, 34, 56, 789);
+  eq(d.dayKeyForDate(instant), '2026/03/10', 'Date object');
+  eq(d.dayKeyForDate(instant.toISOString()), '2026/03/10', 'ISO string');
+  eq(d.dashKeyForDate(instant), '2026-03-10', 'dash key from date');
+  const fromSlash = d.dateForDayKey('2026/03/10');
+  eq([fromSlash.getFullYear(), fromSlash.getMonth(), fromSlash.getDate(), fromSlash.getHours()].join(','), '2026,2,10,0', 'slash key date');
+  const fromDash = d.dateForDayKey('2026-03-10');
+  eq([fromDash.getFullYear(), fromDash.getMonth(), fromDash.getDate()].join(','), '2026,2,10', 'dash key date');
+  eq(d.slashKey('2026-03-10'), '2026/03/10');
+  eq(d.dashKey('2026/03/10'), '2026-03-10');
+  eq(d.dashKeyForDate(new Date(2025, 0, 5)), '2025-01-05', 'zero padding');
+});
+
+__section('core/stats extras');
+
+check('hasRecordedScaleWork ignores give-up/zero stats and matches only the given scale', async () => {
+  const s = await v2mod('src/core/stats.js', 'hasRecordedScaleWork');
+  const stats = {
+    gave: { name: 'User Gave Up', scaleId: 's1', timeWorked: 100, tasks: [] },
+    zero: { name: 'Daily', scaleId: 's1', timeWorked: 0, tasks: [{ elapsed: 0 }] },
+    other: { name: 'Weekly', scaleId: 's2', timeWorked: 100, tasks: [] },
+  };
+  eq(s.hasRecordedScaleWork('s1', stats), false, 'no real work on s1 yet');
+  stats.worked = { name: 'Daily', scaleId: 's1', timeWorked: 0, tasks: [{ elapsed: 30 }] };
+  eq(s.hasRecordedScaleWork('s1', stats), true, 'task work counts');
+  eq(s.hasRecordedScaleWork('s2', stats), true, 'other scale work counts separately');
+  eq(s.hasRecordedScaleWork('missing', stats), false);
+  eq(s.hasRecordedScaleWork('s1', null), false);
+});
+
+check('pruneLeadingZeroStats removes only leading zero stats per scale and reports changes', async () => {
+  const s = await v2mod('src/core/stats.js', 'pruneLeadingZeroStats');
+  const stats = {
+    z1: { name: 'Daily', scaleId: 's1', start: '2026-03-01T00:00:00Z', timeWorked: 0, tasks: [] },
+    z2: { name: 'Daily', scaleId: 's1', start: '2026-03-02T00:00:00Z', timeWorked: 0, tasks: [{ elapsed: 0 }] },
+    w1: { name: 'Daily', scaleId: 's1', start: '2026-03-03T00:00:00Z', timeWorked: 10, tasks: [] },
+    zLater: { name: 'Daily', scaleId: 's1', start: '2026-03-04T00:00:00Z', timeWorked: 0, tasks: [] },
+    s2z1: { name: 'Weekly', scaleId: 's2', start: '2026-03-01T00:00:00Z', timeWorked: 0, tasks: [] },
+    s2z2: { name: 'Weekly', scaleId: 's2', start: '2026-03-08T00:00:00Z', timeWorked: 0, tasks: [] },
+    gave: { name: 'User Gave Up', scaleId: 's1', start: '2026-01-01T00:00:00Z', timeWorked: 0, tasks: [] },
+    noScale: { name: 'Orphan', start: '2026-01-01T00:00:00Z', timeWorked: 0, tasks: [] },
+  };
+  eq(s.pruneLeadingZeroStats(stats), true, 'reports removals');
+  deepEq(Object.keys(stats).sort(), ['gave', 'noScale', 'w1', 'zLater'], 'leading zeros and all-zero s2 removed');
+  eq(s.pruneLeadingZeroStats(stats), false, 'second pass changes nothing');
+  eq(s.pruneLeadingZeroStats(null), false, 'null safe');
+  const empty = {};
+  eq(s.pruneLeadingZeroStats(empty), false, 'empty map safe');
+});
+
+check('getGiveUpEvents filters give-up records with a start and sorts newest first', async () => {
+  const { getGiveUpEvents } = await v2mod('src/core/stats.js', 'getGiveUpEvents');
+  const stats = {
+    a: { id: 'a', name: 'User Gave Up', start: '2026-03-01T00:00:00Z' },
+    b: { id: 'b', name: 'User Gave Up', start: '2026-03-03T00:00:00Z' },
+    c: { id: 'c', name: 'Daily', start: '2026-03-04T00:00:00Z' },
+    d: { id: 'd', name: 'User Gave Up' },
+    e: { id: 'e', name: 'User Gave Up', start: '2026-03-02T00:00:00Z' },
+  };
+  deepEq(getGiveUpEvents(stats).map((x) => x.id), ['b', 'e', 'a'], 'newest first');
+  deepEq(getGiveUpEvents(null), [], 'null safe');
+});
+
+check('getTimeScaleStreak counts full cycles newest-first, caps task time, and ignores give-up events', async () => {
+  const { getTimeScaleStreak } = await v2mod('src/core/stats.js', 'getTimeScaleStreak');
+  const stats = {
+    c1: { name: 'Daily', scaleId: 's1', start: '2026-03-01T00:00:00Z', goal: 100, tasks: [{ elapsed: 100, goal: 100 }] },
+    c2: { name: 'Daily', scaleId: 's1', start: '2026-03-02T00:00:00Z', goal: 200, tasks: [{ elapsed: 200, goal: 100 }, { elapsed: 100, goal: 100 }] },
+    zeroGoal: { name: 'Daily', scaleId: 's1', start: '2026-03-04T00:00:00Z', goal: 0, tasks: [] },
+    gave: { name: 'User Gave Up', scaleId: 's1', start: '2026-03-05T00:00:00Z', goal: 0, tasks: [] },
+    other: { name: 'Weekly', scaleId: 's2', start: '2026-03-06T00:00:00Z', goal: 0, tasks: [] },
+    partial: { name: 'Daily', scaleId: 's1', start: '2026-03-03T00:00:00Z', goal: 100, tasks: [{ elapsed: 50, goal: 100 }] },
+  };
+  eq(getTimeScaleStreak('s1', stats), 1, 'zero-goal newest counts, then partial breaks');
+  delete stats.partial;
+  eq(getTimeScaleStreak('s1', stats), 3, 'zero-goal + two completed cycles');
+  const capped = {
+    cap: { name: 'Daily', scaleId: 's1', start: '2026-03-04T00:00:00Z', goal: 200, tasks: [{ elapsed: 200, goal: 100 }] },
+    older: { name: 'Daily', scaleId: 's1', start: '2026-03-03T00:00:00Z', goal: 100, tasks: [{ elapsed: 100, goal: 100 }] },
+  };
+  eq(getTimeScaleStreak('s1', capped), 0, 'elapsed is capped at each task goal, so incomplete cycle breaks');
+  eq(getTimeScaleStreak('nobody', stats), 0, 'unknown scale has no streak');
+  eq(getTimeScaleStreak('s1', null), 0, 'null safe');
+});
+
+__section('core/tasks extras');
+
+check('habit progress math and goal/elapsed helpers agree across habit and standard tasks', async () => {
+  const t = await v2mod('src/core/tasks.js', 'getHabitProgress');
+  const habit = { isHabit: true, sessionDuration: 600, times: { s1: { sessions: 1, targetSessions: 3, elapsed: 700, goal: 9999 } } };
+  const pct = t.getHabitProgress(habit, 's1');
+  ok(Math.abs(pct - (700 / 1800) * 100) < 1e-9, `partial habit pct ${pct}`);
+  eq(t.getProgressGoal(habit, 's1'), 1800, 'habit goal = target x session');
+  eq(t.getProgressElapsed(habit, 's1'), 700, 'habit elapsed rounds back from pct');
+  habit.times.s1.elapsed = 5000;
+  ok(Math.abs(t.getHabitProgress(habit, 's1') - (1199 / 1800) * 100) < 1e-9, 'next session limit clamps to -1ms');
+  eq(t.getProgressElapsed(habit, 's1'), 1199, 'elapsed clamped');
+  habit.times.s1.sessions = 3; habit.times.s1.elapsed = 0;
+  eq(t.getHabitProgress(habit, 's1'), 100, 'completed sessions give 100% even with zero elapsed');
+  habit.times.s1.targetSessions = 0;
+  eq(t.getHabitProgress(habit, 's1'), 0, 'zero target -> 0%');
+  eq(t.getProgressGoal(habit, 's1'), 0, 'zero target -> zero goal');
+  const std = { isHabit: false, times: { s1: { elapsed: 1234, goal: 3600 } } };
+  eq(t.getProgressGoal(std, 's1'), 3600);
+  eq(t.getProgressElapsed(std, 's1'), 1234);
+  eq(t.getProgressGoal({ isHabit: false }, 's1'), 0, 'missing times -> 0 goal');
+  eq(t.getProgressElapsed({ isHabit: false }, 's1'), 0, 'missing times -> 0 elapsed');
+});
+
+check('normalizeTasks fills defaults, keeps existing elapsed/goals, and adds per-scale times', async () => {
+  const t = await v2mod('src/core/tasks.js', 'normalizeTasks');
+  const scales = { s1: { id: 's1' }, s2: { id: 's2' } };
+  const raw = {
+    a: {
+      name: 'Habit', isHabit: true, sessionDuration: 1200, running: 1,
+      times: { s1: { goal: 500, elapsed: 30 } },
+      subtasks: [{ name: 'Sub', done: true, deleteTimeout: 5, deleteAt: 9 }],
+    },
+    b: {
+      id: 'custom', name: 'Standard',
+      times: { s2: { elapsed: 9, goal: 99, sessions: 2, targetSessions: 4 } },
+      subtasks: null,
+    },
+  };
+  const out = t.normalizeTasks(raw, scales);
+  deepEq(Object.keys(out).sort(), ['a', 'custom'], 'keyed by task id');
+  const a = out.a;
+  eq(a.id, 'a'); eq(a.isHabit, true); eq(a.sessionDuration, 1200); eq(a.running, true);
+  deepEq(a.times.s1, { goal: 500, elapsed: 30, sessions: 0, targetSessions: 1 }, 's1 defaults + preserved values');
+  deepEq(a.times.s2, { elapsed: 0, goal: 1200, sessions: 0, targetSessions: 1 }, 'habit default goal = sessionDuration');
+  eq(a.subtasks['0'].id, '0'); eq(a.subtasks['0'].done, false);
+  eq('deleteTimeout' in a.subtasks['0'], false); eq('deleteAt' in a.subtasks['0'], false);
+  const b = out.custom;
+  eq(b.isHabit, false); eq(b.sessionDuration, 1800); eq(b.running, false);
+  deepEq(b.subtasks, {}, 'null subtasks -> {}');
+  deepEq(b.times.s2, { elapsed: 9, goal: 99, sessions: 2, targetSessions: 4 }, 'existing times kept');
+  deepEq(b.times.s1, { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 }, 'standard default goal 3600');
+  eq(Object.keys(t.normalizeTasks(null, scales)).length, 0, 'null tasks -> {}');
+  eq(Object.keys(t.normalizeTasks({ x: null }, scales)).length, 1, 'null task entry survives with defaults');
+});
+
+check('normalizeScales drops junk/adds ids; tasksNeedNormalization/scalesNeedNormalization detect legacy shapes', async () => {
+  const t = await v2mod('src/core/tasks.js', 'normalizeScales');
+  deepEq(t.normalizeScales(null), {});
+  deepEq(t.normalizeScales({ s1: { name: 'Daily' }, bad: null, k: { id: 'real', name: 'Weekly' } }), {
+    s1: { name: 'Daily', id: 's1' },
+    real: { id: 'real', name: 'Weekly' },
+  }, 'normalized scales');
+  eq(t.normalizeScales({ k: { id: 'real', name: 'Weekly' } }).real.id, 'real', 'id follows key');
+  eq(t.scalesNeedNormalization(null), false);
+  eq(t.scalesNeedNormalization([]), false);
+  eq(t.scalesNeedNormalization({ s1: { id: 's1' } }), false, 'clean scales');
+  eq(t.scalesNeedNormalization({ s1: { name: 'x' } }), true, 'missing id');
+  eq(t.scalesNeedNormalization({ s1: { id: 'wrong' } }), true, 'key/id mismatch');
+  eq(t.scalesNeedNormalization({ bad: null }), true, 'junk entry');
+  const scales = { s1: { id: 's1' } };
+  const clean = {
+    t1: {
+      id: 't1', isHabit: false, sessionDuration: 1800, running: false,
+      times: { s1: { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 } },
+      subtasks: { x: { id: 'x', name: 'sub' } },
+    },
+  };
+  eq(t.tasksNeedNormalization(clean, scales), false, 'clean task map');
+  eq(t.tasksNeedNormalization(null, scales), false);
+  eq(t.tasksNeedNormalization([], scales), false);
+  const variants = [
+    ['non-object task', { t1: 'junk' }],
+    ['missing id', { t1: { ...clean.t1, id: undefined } }],
+    ['missing isHabit', { t1: { ...clean.t1, isHabit: undefined } }],
+    ['missing sessionDuration', { t1: { ...clean.t1, sessionDuration: undefined } }],
+    ['missing running', { t1: { ...clean.t1, running: undefined } }],
+    ['missing times', { t1: { ...clean.t1, times: undefined } }],
+    ['array times', { t1: { ...clean.t1, times: [] } }],
+    ['array subtasks', { t1: { ...clean.t1, subtasks: [] } }],
+    ['null subtasks', { t1: { ...clean.t1, subtasks: null } }],
+    ['subtask no id', { t1: { ...clean.t1, subtasks: { x: { name: 's' } } } }],
+    ['subtask deleteAt', { t1: { ...clean.t1, subtasks: { x: { id: 'x', deleteAt: 1 } } } }],
+    ['subtask deleteTimeout', { t1: { ...clean.t1, subtasks: { x: { id: 'x', deleteTimeout: 1 } } } }],
+    ['missing scale time', { t1: { ...clean.t1, times: {} } }],
+    ['missing sessions', { t1: { ...clean.t1, times: { s1: { elapsed: 0, goal: 3600, targetSessions: 1 } } } }],
+    ['missing targetSessions', { t1: { ...clean.t1, times: { s1: { elapsed: 0, goal: 3600, sessions: 0 } } } }],
+  ];
+  for (const [label, raw] of variants) eq(t.tasksNeedNormalization(raw, scales), true, label);
+});
+
+check('sortTasks orders by numeric order (missing/NaN => 0) and defaultTimesForTask uses habit rules', async () => {
+  const t = await v2mod('src/core/tasks.js', 'sortTasks');
+  const tasks = {
+    b: { id: 'b', order: 2 }, m: { id: 'm' }, a: { id: 'a', order: 1 }, x: { id: 'x', order: 'nope' },
+  };
+  deepEq(t.sortTasks(tasks).map((task) => task.id), ['m', 'x', 'a', 'b'], 'stable default 0 ordering');
+  deepEq(t.sortTasks(null), []);
+  const std = t.defaultTimesForTask({ isHabit: false }, ['s1', 's2']);
+  deepEq(std.s1, { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 });
+  const habit = t.defaultTimesForTask({ isHabit: true, sessionDuration: 900 }, ['s1']);
+  deepEq(habit.s1, { elapsed: 0, goal: 900, sessions: 0, targetSessions: 1 });
+  const habitDefault = t.defaultTimesForTask({ isHabit: true }, ['s1']);
+  eq(habitDefault.s1.goal, 1800, 'missing sessionDuration defaults to 1800');
+});
+
+__section('core/agenda extras');
+
+check('agenda day/slot part helpers and flatten/nest tree round-trip with junk skipped', async () => {
+  const a = await v2mod('src/core/agenda.js', 'dayKeyParts');
+  deepEq(a.dayKeyParts('2026/03/09'), { year: 2026, month: 3, day: 9 });
+  const ms = a.slotStartTimeMs('2026/03/10', '08:15');
+  eq(ms, new Date(2026, 2, 10, 8, 15, 0, 0).getTime(), 'slotStartTimeMs local time');
+  eq(ms, new Date(a.isoForSlot('2026/03/10', '08:15')).getTime(), 'matches isoForSlot');
+  const dayMap = {
+    '2026/03/10': { '08:00': { busy: true }, '08:15': { tasksWorked: { t1: 60 } } },
+    '2026/03/11': { '09:00': { busy: true } },
+  };
+  const flat = a.flattenAgendaDays(dayMap);
+  deepEq(Object.keys(flat).sort(), [
+    a.isoForSlot('2026/03/10', '08:00'), a.isoForSlot('2026/03/10', '08:15'), a.isoForSlot('2026/03/11', '09:00'),
+  ].sort(), 'flattened ISO Z keys');
+  flat[a.isoForSlot('2026/03/10', '08:00')].busy = false;
+  eq(dayMap['2026/03/10']['08:00'].busy, true, 'flattened slots are copies');
+  const tree = a.nestAgendaTree(dayMap);
+  deepEq(a.unnestAgendaTree(tree), dayMap, 'tree round-trip');
+  deepEq(a.unnestAgendaTree({
+    '2026': { '03': { '10': { '08:00': { busy: true } }, '11': 'bad-day' } },
+    '2025': null,
+    'x': { '01': { '01': null } },
+  }), { '2026/03/10': { '08:00': { busy: true } } }, 'junk branches skipped');
+  deepEq(a.unnestAgendaTree(null), {});
+});
+
+check('simulateWorkAllocation allocates deficits before cycle end and reports required work today', async () => {
+  const a = await v2mod('src/core/agenda.js', 'simulateWorkAllocation');
+  const nowMs = new Date(2026, 2, 10, 10, 0, 0).getTime();
+  const midnight = new Date(2026, 2, 10, 0, 0, 0);
+  const task = { id: 't1', name: 'T', times: { s1: { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 } } };
+  const scales = { s1: { id: 's1', name: 'Daily', duration: 1, start: midnight.toISOString() } };
+  const lastSlotIso = new Date(2026, 2, 10, 23, 0, 0, 0).toISOString().split('.')[0] + 'Z';
+  const sim = a.simulateWorkAllocation({
+    tasks: { t1: task }, timeScales: scales, nowMs, onlyScaleId: 's1',
+    agendaData: { [lastSlotIso]: { busy: true, iso: lastSlotIso } },
+  });
+  const totalRequired = [...sim.requiredSlotMs.values()].reduce((sum, value) => sum + value, 0);
+  eq(totalRequired, 3600000, 'full 1h deficit allocated into non-busy slots');
+  eq(sim.requiredSlotMs.has(lastSlotIso), false, 'busy final slot gets no work');
+  eq(sim.requiredWorkTodayMs, 3600000, 'all required work is still today');
+  eq(sim.requiredWorkTodayByTask.get('t1'), 3600000);
+  eq(sim.overflowJobs.length, 0, 'fits within the day');
+  eq(sim.markers.length, 1, 'one completion marker');
+  eq(sim.markers[0].impossible, false);
+  eq(sim.markers[0].scaleName, 'Daily');
+  ok(Number.isFinite(sim.markers[0].limitTimeMs), 'marker has a limit time');
+});
+
+check('simulateWorkAllocation respects getElapsed, onlyScaleId, horizon cycles and busy-slot overflow', async () => {
+  const a = await v2mod('src/core/agenda.js', 'simulateWorkAllocation');
+  const nowMs = new Date(2026, 2, 10, 10, 0, 0).getTime();
+  const midnight = new Date(2026, 2, 10, 0, 0, 0);
+  const task = { id: 't1', times: { s1: { elapsed: 0, goal: 3600 }, s2: { elapsed: 0, goal: 1800 } } };
+  const scales = {
+    s1: { id: 's1', name: 'Daily', duration: 1, start: midnight.toISOString() },
+    s2: { id: 's2', name: 'Weekly', duration: 7, start: midnight.toISOString() },
+  };
+  const done = a.simulateWorkAllocation({
+    tasks: { t1: task }, timeScales: scales, nowMs, onlyScaleId: 's1', getElapsed: () => 3600,
+  });
+  eq(done.requiredWorkTodayMs, 0, 'fully done task needs no work');
+  eq(done.requiredSlotMs.size, 0);
+  eq(done.overflowJobs.length, 0);
+  eq(done.markers.length, 0);
+
+  const dailyOnly = a.simulateWorkAllocation({ tasks: { t1: task }, timeScales: scales, nowMs, onlyScaleId: 's1' });
+  ok(dailyOnly.markers.length > 0 && dailyOnly.markers.every((m) => m.scaleName === 'Daily'), 'only requested scale simulated');
+  // A single task's work in a day counts toward every scale, so the weekly deficit is covered by
+  // the daily allocation on the same day. A separate weekly-only task still schedules weekly work.
+  const weeklyTask = { id: 't2', times: { s2: { elapsed: 0, goal: 1800 } } };
+  const shared = a.simulateWorkAllocation({ tasks: { t1: task, t2: weeklyTask }, timeScales: scales, nowMs });
+  ok(shared.markers.some((m) => m.scaleName === 'Weekly'), 'weekly scale adds markers when unfiltered');
+  ok(shared.markers.some((m) => m.scaleName === 'Daily'), 'daily scale also present');
+
+  const future = a.simulateWorkAllocation({
+    tasks: { t1: task }, timeScales: { s1: scales.s1 }, nowMs, horizonMs: nowMs + DAY + HOUR, onlyScaleId: 's1',
+  });
+  eq(future.markers.length, 2, 'horizon schedules a second cycle');
+  eq(future.requiredWorkTodayMs, 3600000, 'future cycle work is not counted as required today');
+  eq(future.overflowJobs.length, 0);
+
+  const agendaData = {};
+  for (let h = 10; h < 24; h += 1) {
+    for (const m of [0, 15, 30, 45]) {
+      const iso = new Date(2026, 2, 10, h, m, 0, 0).toISOString().split('.')[0] + 'Z';
+      agendaData[iso] = { busy: true, iso };
+    }
+  }
+  const blocked = a.simulateWorkAllocation({
+    tasks: { t1: task }, timeScales: { s1: scales.s1 }, agendaData, nowMs, onlyScaleId: 's1',
+  });
+  eq(blocked.requiredSlotMs.size, 0, 'no work slots allocated while busy');
+  eq(blocked.overflowJobs.length, 1, 'deficit overflows');
+  eq(blocked.overflowJobs[0].amountMs, 3600000);
+  eq(blocked.markers.length, 1);
+  eq(blocked.markers[0].impossible, true, 'impossible marker');
+  eq(blocked.requiredWorkTodayMs, 3600000, 'overflow added to today requirement');
+  eq(blocked.requiredWorkTodayByTask.get('t1'), 3600000);
+});
+
+check('getScaleFreeTimeMs subtracts required work and busy slots; ended scales are 0', async () => {
+  const a = await v2mod('src/core/agenda.js', 'getScaleFreeTimeMs');
+  const nowMs = new Date(2026, 2, 10, 10, 0, 0).getTime();
+  const midnight = new Date(2026, 2, 10, 0, 0, 0);
+  const scale = { id: 's1', name: 'Daily', duration: 1, start: midnight.toISOString() };
+  const timeScales = { s1: scale };
+  const task = { id: 't1', times: { s1: { elapsed: 0, goal: 3600 } } };
+  eq(a.getScaleFreeTimeMs(scale, { tasks: { t1: task }, timeScales, nowMs }), 46_800_000, '14h available - 1h goal');
+  const busyIso = new Date(2026, 2, 10, 10, 0, 0, 0).toISOString().split('.')[0] + 'Z';
+  const agendaData = { [busyIso]: { busy: true, iso: busyIso } };
+  eq(a.getScaleFreeTimeMs(scale, { tasks: { t1: task }, timeScales, agendaData, nowMs }), 45_900_000,
+    'one busy slot removes 15m of free time');
+  eq(a.getScaleFreeTimeMs(scale, { tasks: { t1: task }, timeScales, agendaData, nowMs, getElapsed: () => 3600 }), 49_500_000,
+    'completed task needs no required time');
+  const ended = { id: 's1', name: 'Daily', duration: 1, start: new Date(2026, 2, 9, 0, 0, 0).toISOString() };
+  eq(a.getScaleFreeTimeMs(ended, { tasks: { t1: task }, timeScales: { s1: ended }, nowMs }), 0, 'ended cycle has no free time');
+});
+
+__section('progress-morph extras');
+
+check('setGroup updates registries, classes and aria for task and time-scale groups', async () => {
+  const { FakeDocument } = await import('./fake-dom.mjs');
+  const m = await v2mod('src/progress-morph.js', 'setGroup');
+  const doc = new FakeDocument(`<div id="root">
+    <div class="task-progress-list">
+      <div class="task-progress-row" data-task-id="t1">
+        <div class="task-progress-bar">
+          <span class="progress-indicator-value">0%</span>
+          <div class="task-progress-details"></div>
+        </div>
+      </div>
+    </div>
+    <div class="time-scale" data-scale-id="s2">
+      <div class="time-scale-progress-section">
+        <div class="time-scale-progress-block">
+          <div class="time-scale-progress-bar">
+            <span class="progress-indicator-value">0%</span>
+            <div class="time-scale-progress-expanded"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`);
+  const taskGroup = doc.querySelector('.task-progress-list');
+  const row = taskGroup.querySelector('.task-progress-row');
+  const bar = taskGroup.querySelector('.task-progress-bar');
+  m.expandedProgressGroups.clear(); m.hoverOnlyProgressGroups.clear();
+  m.setGroup(taskGroup, true, false);
+  ok(m.expandedProgressGroups.has('task:t1'), 'expanded registry');
+  eq(m.hoverOnlyProgressGroups.has('task:t1'), false, 'not hover-only');
+  eq(row.classList.contains('expanded'), true, 'row expanded');
+  eq(taskGroup.classList.contains('hover-expanded'), false);
+  eq(row.getAttribute('aria-expanded'), 'true');
+  eq(bar.querySelector('.task-progress-details').getAttribute('aria-hidden'), 'false');
+  eq(bar.querySelector('.progress-indicator-value').getAttribute('aria-hidden'), 'true');
+
+  m.setGroup(taskGroup, true, true);
+  ok(m.expandedProgressGroups.has('task:t1'), 'still expanded');
+  ok(m.hoverOnlyProgressGroups.has('task:t1'), 'hover-only registry set');
+  eq(taskGroup.classList.contains('hover-expanded'), true, 'group hover-expanded');
+  eq(row.classList.contains('expanded'), false, 'item not permanently expanded');
+  eq(row.getAttribute('aria-expanded'), 'true');
+  eq(bar.querySelector('.progress-indicator-value').getAttribute('aria-hidden'), 'true');
+
+  m.setGroup(taskGroup, false);
+  eq(m.expandedProgressGroups.has('task:t1'), false);
+  eq(m.hoverOnlyProgressGroups.has('task:t1'), false);
+  eq(row.classList.contains('expanded'), false);
+  eq(row.getAttribute('aria-expanded'), 'false');
+  eq(bar.querySelector('.task-progress-details').getAttribute('aria-hidden'), 'true');
+  eq(bar.querySelector('.progress-indicator-value').getAttribute('aria-hidden'), 'false');
+
+  const scaleGroup = doc.querySelector('.time-scale-progress-section');
+  m.setGroup(scaleGroup, true, false);
+  ok(m.expandedProgressGroups.has('time-scale:s2'), 'scale group key');
+  eq(scaleGroup.querySelector('.time-scale-progress-block').classList.contains('expanded'), true);
+  const before = new Set(m.expandedProgressGroups);
+  const keyless = doc.createElement('div');
+  m.setGroup(keyless, true);
+  deepEq([...m.expandedProgressGroups].sort(), [...before].sort(), 'group without task/scale key is ignored');
+});
+
+check('updateProgressIndicator clamps, labels, colours, and draws safely without layout', async () => {
+  const { FakeDocument } = await import('./fake-dom.mjs');
+  const m = await v2mod('src/progress-morph.js', 'updateProgressIndicator');
+  const doc = new FakeDocument(`<div class="task-progress-row"><div class="task-progress-bar">
+    <span class="progress-indicator-value">0%</span></div></div>`);
+  const bar = doc.querySelector('.task-progress-bar');
+  m.updateProgressIndicator(bar, 42.4, '#ff0000');
+  eq(Number(bar.dataset.progress), 0.424);
+  eq(bar.querySelector('.progress-indicator-value').textContent, '42%');
+  eq(bar.style.getPropertyValue('--progress-color'), '#ff0000');
+  m.updateProgressIndicator(bar, 250, '');
+  eq(Number(bar.dataset.progress), 1, 'clamped high');
+  eq(bar.querySelector('.progress-indicator-value').textContent, '100%');
+  eq(bar.style.getPropertyValue('--progress-color'), '#ff0000', 'empty color does not overwrite');
+  m.updateProgressIndicator(bar, -10, null, '3 / 4');
+  eq(Number(bar.dataset.progress), 0, 'clamped low');
+  eq(bar.querySelector('.progress-indicator-value').textContent, '3 / 4', 'custom label');
+  m.updateProgressIndicator(bar, 'junk', '#123456');
+  eq(Number(bar.dataset.progress), 0);
+  eq(bar.querySelector('.progress-indicator-value').textContent, '0%');
+});
+
+check('flyProgress resolves immediately for missing card boxes and settles in-place for present cards', async () => {
+  const { FakeDocument } = await import('./fake-dom.mjs');
+  const m = await v2mod('src/progress-morph.js', 'flyProgress');
+  const doc = new FakeDocument(`<div class="time-scale" data-scale-id="s1"><div class="time-scale-progress-section">
+    <div class="time-scale-progress-block" data-scale-id="s1">
+      <div class="time-scale-progress-bar"><span class="progress-indicator-value">0%</span></div>
+    </div></div></div>`);
+  const group = doc.querySelector('.time-scale-progress-section');
+  const bar = doc.querySelector('.time-scale-progress-bar');
+  const savedRaf = globalThis.requestAnimationFrame;
+  const savedCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    await m.flyProgress(group, new Map(), true, true, 0);
+    await m.flyProgress(group, new Map([['s1', { x: 1, y: 2, w: 3, h: 4 }]]), true, true, 0);
+    eq(bar._frame, 0, 'frame handle cleared after flight settles');
+    eq('_flyDone' in bar, false, 'settle callback removed');
+  } finally {
+    if (savedRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = savedRaf;
+    if (savedCancel === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = savedCancel;
+  }
+});
+
+__section('audio');
+
+check('audio ding queue schedules staggered plays plus queue timer; ring plays ring.mp3; failures swallowed', async () => {
+  const savedSetTimeout = globalThis.setTimeout;
+  const savedClearTimeout = globalThis.clearTimeout;
+  const savedAudio = globalThis.Audio;
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  const plays = [];
+  let failNext = false;
+  try {
+    globalThis.setTimeout = (fn, ms = 0) => {
+      const id = nextId++;
+      timers.set(id, { at: now + Number(ms || 0), fn });
+      return id;
+    };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    globalThis.Audio = class {
+      constructor(src) {
+        this.src = src;
+        if (failNext) { failNext = false; throw new Error('no audio device'); }
+      }
+      play() {
+        plays.push({ src: this.src, at: now });
+        return { catch() {} };
+      }
+    };
+    const runNext = () => {
+      const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+      if (!next) return false;
+      const [id, timer] = next;
+      timers.delete(id);
+      now = timer.at;
+      timer.fn();
+      return true;
+    };
+    const audio = await importFresh('src/audio.js');
+    audio.ding(2);
+    eq(plays.length, 0, 'dings are scheduled, not synchronous');
+    eq([...timers.values()].map((t) => t.at).sort((a, b) => a - b).join(','), '0,300,2100',
+      'two plays at 0/300ms and queue processor at 2100ms');
+    audio.ding(1);
+    eq([...timers.values()].length, 3, 'queued ding adds no timers while dinging');
+    runNext(); // 0ms play
+    eq(plays.length, 1);
+    eq(plays[0].at, 0);
+    runNext(); // 300ms play
+    eq(plays.length, 2);
+    eq(plays[1].at, 300);
+    runNext(); // 2100ms process next queue
+    eq(plays.length, 2, 'processor schedules the queued play rather than playing inline');
+    const remaining = [...timers.values()].map((t) => t.at).sort((a, b) => a - b);
+    deepEq(remaining, [2100, 3900], 'play at 2100 and next processor 1800ms later');
+    runNext(); // queued play at 2100
+    eq(plays.length, 3, 'queued ding plays after processor fires');
+    eq(plays[2].src, 'ding.mp3');
+    eq(plays[2].at, 2100);
+    while (runNext()) {}
+    eq(plays.length, 3, 'no further plays for exhausted queue');
+    eq(timers.size, 0);
+    audio.ring();
+    deepEq(plays.at(-1), { src: 'ring.mp3', at: now }, 'ring plays ring.mp3');
+    failNext = true;
+    audio.ring();
+    eq(plays.length, 4, 'constructor throw swallowed with no extra play');
+  } finally {
+    globalThis.setTimeout = savedSetTimeout;
+    globalThis.clearTimeout = savedClearTimeout;
+    globalThis.Audio = savedAudio;
+  }
+});
+
 __section('workers');
 
 function loadTimerWorker() {
@@ -1373,6 +1932,134 @@ check('auth error messages map Firebase codes to friendly text', async () => {
   ok(wrongPw.length > 0 && wrongPw !== notFound, 'invalid-credential has its own message');
 });
 
+check('auth error messages cover every known code and fall back to error message or generic text', async () => {
+  const mod = await v2mod('src/io/auth.js', 'authErrorMessage');
+  const expected = {
+    'auth/user-not-found': 'No account found for this email. Try signing up first, or check the address and try again.',
+    'auth/invalid-credential': 'Incorrect email or password. Please try again.',
+    'auth/wrong-password': 'Incorrect email or password. Please try again.',
+    'auth/invalid-email': "That email address doesn't look valid.",
+    'auth/email-already-in-use': 'An account with this email already exists. Try logging in instead.',
+    'auth/weak-password': 'That password is too weak. Use at least 6 characters.',
+    'auth/too-many-requests': 'Too many attempts. Please wait a little while and try again.',
+    'auth/network-request-failed': 'Network problem reaching the sign-in service. Check your connection and retry.',
+  };
+  for (const [code, message] of Object.entries(expected)) {
+    eq(mod.authErrorMessage({ code }), message, code);
+  }
+  eq(mod.authErrorMessage({ code: 'auth/unknown', message: 'Custom failure' }), 'Custom failure',
+    'unknown code uses error message');
+  eq(mod.authErrorMessage({ code: 'auth/unknown' }), 'Something went wrong. Please try again.',
+    'unknown code without message uses generic text');
+  eq(mod.authErrorMessage(null), 'Something went wrong. Please try again.', 'null error uses generic text');
+  eq(mod.authErrorMessage(undefined), 'Something went wrong. Please try again.', 'undefined error uses generic text');
+  eq(mod.authErrorMessage({ message: 'Bare message' }), 'Bare message', 'missing code uses error message');
+});
+
+check('createAuthService validates the sdk, copies the initial user, and tracks auth state changes', async () => {
+  const mod = await v2mod('src/io/auth.js', 'createAuthService');
+  let caught = null;
+  try { mod.createAuthService(); } catch (error) { caught = error; }
+  ok(caught && /sdk/i.test(caught.message), 'missing sdk throws');
+  caught = null;
+  try { mod.createAuthService({}); } catch (error) { caught = error; }
+  ok(caught && /sdk/i.test(caught.message), 'empty options throw');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u1', email: 'A@Example.com' },
+    nowMs: () => NOW,
+  });
+  const seen = [];
+  const svc = mod.createAuthService({ sdk, onSession: (user) => seen.push(user) });
+  const initial = svc.currentUser();
+  deepEq(initial, { uid: 'u1', email: 'A@Example.com' }, 'initial user exposed');
+  initial.email = 'mutated@example.com';
+  eq(svc.currentUser().email, 'A@Example.com', 'currentUser returns a defensive copy');
+  eq(sdk.calls.onAuthStateChanged.length, 1, 'subscribed to auth state changes');
+  await flushTurns();
+  ok(seen.some((user) => user?.uid === 'u1'), 'onSession received the current user');
+  await sdk.setUser({ uid: 'u2', email: 'b@example.com' });
+  await flushTurns();
+  deepEq(svc.currentUser(), { uid: 'u2', email: 'b@example.com' }, 'auth update refreshes currentUser');
+  ok(seen.some((user) => user?.uid === 'u2'), 'onSession saw the update');
+  await sdk.setUser(null);
+  await flushTurns();
+  eq(svc.currentUser(), null, 'sign-out clears currentUser');
+  eq(seen.at(-1), null, 'onSession saw the sign-out');
+});
+
+check('onSession late subscribers fire once asynchronously, can cancel, and listener failures are isolated', async () => {
+  const mod = await v2mod('src/io/auth.js', 'createAuthService');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u1', email: 'a@example.com' },
+    nowMs: () => NOW,
+  });
+  const svc = mod.createAuthService({ sdk });
+  await flushTurns();
+  const late = [];
+  const offLate = svc.onSession((user) => late.push(user));
+  eq(late.length, 0, 'late subscriber not called synchronously');
+  await flushTurns();
+  eq(late.length, 1, 'late subscriber called once');
+  eq(late[0]?.uid, 'u1', 'late subscriber received current user');
+  offLate();
+  await sdk.setUser({ uid: 'u2', email: 'b@example.com' });
+  await flushTurns();
+  eq(late.length, 1, 'unsubscribed listener ignores later updates');
+  const cancelled = [];
+  const offCancelled = svc.onSession((user) => cancelled.push(user));
+  offCancelled();
+  await flushTurns();
+  eq(cancelled.length, 0, 'unsubscribing before the microtask cancels the initial call');
+  const savedError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args.map(String).join(' '));
+  let offThrower = null;
+  try {
+    offThrower = svc.onSession(() => { throw new Error('listener boom'); });
+    await flushTurns();
+    await sdk.setUser(null);
+    await flushTurns();
+  } finally {
+    console.error = savedError;
+    offThrower?.();
+  }
+  ok(logs.filter((line) => line.includes('auth session listener failed:')).length >= 2,
+    'throwing listener logged for both late call and auth update');
+  eq(svc.currentUser(), null, 'session still updates when a listener throws');
+});
+
+check('signUp awaits onSignedUp with the new user and skips it when account creation fails', async () => {
+  const mod = await v2mod('src/io/auth.js', 'createAuthService');
+  const sdk = createFakeFirebaseSdk({
+    accounts: { 'taken@example.com': { password: 'secret123', uid: 'ut' } },
+    nowMs: () => NOW,
+  });
+  const steps = [];
+  let signedUpUser = null;
+  const svc = mod.createAuthService({
+    sdk,
+    onSignedUp: async (user) => {
+      steps.push('callback-start');
+      signedUpUser = user;
+      await Promise.resolve();
+      steps.push('callback-end');
+    },
+  });
+  const created = await svc.signUp('fresh@example.com', 'secret123');
+  eq(created?.email, 'fresh@example.com', 'new user returned');
+  ok(signedUpUser && signedUpUser.uid === created.uid, 'onSignedUp received the created user');
+  deepEq(steps, ['callback-start', 'callback-end'], 'signUp waits for onSignedUp to finish');
+  eq(sdk.calls.signUp.length, 1, 'one account creation call');
+  signedUpUser = null;
+  steps.length = 0;
+  let caught = null;
+  try { await svc.signUp('taken@example.com', 'secret123'); } catch (error) { caught = error; }
+  ok(caught && caught.code === 'auth/email-already-in-use', 'existing email rejects');
+  eq(signedUpUser, null, 'onSignedUp not called when creation fails');
+  deepEq(steps, [], 'no callback steps on failure');
+  eq(svc.currentUser()?.email, 'fresh@example.com', 'failed signup leaves the prior session');
+});
+
 __section('io/firebase stats');
 
 check('firebase wrapper counts calls, active listeners, snapshot events, and can reset', async () => {
@@ -1424,6 +2111,1445 @@ check('firebase wrapper counts calls, active listeners, snapshot events, and can
     deepEq(reset.operations, [], 'reset operations');
     off();
   });
+});
+
+check('firebase stats ignores non-function subscribers, caps operations at 40, and keeps active listeners across reset', async () => {
+  const { withFirebaseSdk } = await import('./firebase-sdk-shim.mjs');
+  const fake = createFakeFirebaseSdk({ nowMs: () => NOW });
+  await withFirebaseSdk(fake, async () => {
+    const fb = await v2mod('src/io/firebase.js', 'initFirebase');
+    const sdk = fb.initFirebase();
+    eq(fb.initFirebase(), sdk, 'initFirebase returns the cached singleton');
+    eq(fake.calls.initializeApp.length, 1, 'initialized once');
+    eq(fake.calls.getAnalytics.length, 1, 'analytics requested once');
+    const noop = fb.subscribeFirebaseStats(null);
+    eq(typeof noop, 'function', 'non-function subscriber returns noop unsubscribe');
+    noop();
+    fb.subscribeFirebaseStats('not a function')();
+    const ref = sdk.ref(sdk.db, 'users/u1/tasks');
+    const stop = sdk.onValue(ref, () => {});
+    eq(fb.getFirebaseStats().activeListeners, 1, 'one active listener');
+    fb.resetFirebaseStats();
+    const afterReset = fb.getFirebaseStats();
+    eq(afterReset.activeListeners, 1, 'reset keeps the active listener gauge');
+    eq(afterReset.onValue, 0, 'reset zeroes onValue');
+    for (let i = 0; i < 45; i += 1) {
+      await sdk.get(sdk.ref(sdk.db, `users/u1/n${i}`));
+    }
+    const stats = fb.getFirebaseStats();
+    eq(stats.get, 45, 'all gets counted');
+    eq(stats.operations.length, 40, 'operations capped at 40');
+    eq(stats.operations[0].path, 'users/u1/n5', 'oldest operations dropped');
+    eq(stats.operations.at(-1).path, 'users/u1/n44', 'newest operation kept');
+    stop();
+    eq(fb.getFirebaseStats().activeListeners, 0, 'listener released');
+  });
+});
+
+check('firebase stats listener failures are swallowed and sync onValue failures roll back the listener gauge', async () => {
+  const { withFirebaseSdk } = await import('./firebase-sdk-shim.mjs');
+  const fake = createFakeFirebaseSdk({ nowMs: () => NOW });
+  await withFirebaseSdk(fake, async () => {
+    const fb = await v2mod('src/io/firebase.js', 'initFirebase');
+    const sdk = fb.initFirebase();
+    const good = [];
+    const savedError = console.error;
+    const logs = [];
+    console.error = (...args) => logs.push(args.map(String).join(' '));
+    const offThrow = fb.subscribeFirebaseStats(() => { throw new Error('stats boom'); });
+    const offGood = fb.subscribeFirebaseStats((snapshot) => good.push(snapshot.get));
+    try {
+      await sdk.get(sdk.ref(sdk.db, 'users/u1/tasks'));
+    } finally {
+      console.error = savedError;
+      offThrow();
+      offGood();
+    }
+    ok(good.includes(1), 'healthy subscriber still notified after a throwing one');
+    eq(logs.length, 0, 'debug listener exceptions are swallowed silently');
+    let caught = null;
+    try { sdk.onValue(Object.create(null), () => {}); } catch (error) { caught = error; }
+    ok(caught, 'onValue synchronous failure is rethrown');
+    const stats = fb.getFirebaseStats();
+    eq(stats.onValue, 1, 'failed subscription still counted');
+    eq(stats.activeListeners, 0, 'active listener gauge rolled back on sync throw');
+    eq(stats.operations.at(-1).op, 'onValue');
+    eq(stats.operations.at(-1).path, '');
+  });
+});
+
+check('firebase stats derives operation paths from ref.path, URL strings, and odd targets', async () => {
+  const { withFirebaseSdk } = await import('./firebase-sdk-shim.mjs');
+  const fake = createFakeFirebaseSdk({ nowMs: () => NOW });
+  await withFirebaseSdk(fake, async () => {
+    const fb = await v2mod('src/io/firebase.js', 'initFirebase');
+    const sdk = fb.initFirebase();
+    const db = sdk.db;
+    let nextRef = null;
+    fake.ref = () => nextRef;
+    fake.get = async () => null;
+    const getWith = async (value) => {
+      nextRef = value;
+      return sdk.get(sdk.ref(db, 'ignored'));
+    };
+    await getWith({ toString: () => 'https://example.firebaseio.com/users/u1/tasks.json' });
+    await getWith({ toString: () => 'https://example.firebaseio.com/users/u1/caf%C3%A9/tasks.json' });
+    await getWith({ toString: () => 'not a url' });
+    await getWith({ toString: () => { throw new Error('bad toString'); } });
+    await getWith(Object.create(null));
+    await getWith({ path: 'users/direct' });
+    let caught = null;
+    try { await sdk.get(null); } catch (error) { caught = error; }
+    ok(caught, 'null target fails downstream after being recorded');
+    deepEq(fb.getFirebaseStats().operations.map((entry) => entry.path), [
+      'users/u1/tasks',
+      'users/u1/café/tasks',
+      'not a url',
+      '',
+      '',
+      'users/direct',
+      '',
+    ], 'operation paths across ref shapes');
+  });
+});
+
+async function flushTurns(turns = 5) {
+  for (let i = 0; i < turns; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+check('debug helpers normalize emails, hash empty values to empty, and accept custom hash lists', async () => {
+  const mod = await v2mod('src/ui/debug.js', 'normalizeEmailForHash');
+  eq(mod.normalizeEmailForHash('  MiXeD@Example.COM \t'), 'mixed@example.com', 'trim + lowercase');
+  eq(mod.normalizeEmailForHash(null), '', 'null -> empty');
+  eq(mod.normalizeEmailForHash(undefined), '', 'undefined -> empty');
+  eq(mod.normalizeEmailForHash(42), '42', 'numbers stringified');
+  eq(mod.hashEmail(''), '', 'empty email hashes to empty');
+  eq(mod.hashEmail('   '), '', 'whitespace email hashes to empty');
+  eq(mod.hashEmail(null), '', 'null email hashes to empty');
+  const expectedHash = createHash('sha256').update('alice@example.com').digest('hex');
+  eq(mod.hashEmail('  Alice@Example.COM '), expectedHash, 'hash uses normalized email');
+  ok(mod.isDebugEmailAllowed('alice@example.com', [expectedHash]), 'custom hash allows');
+  ok(mod.isDebugEmailAllowed(' ALICE@example.com ', [`  ${expectedHash.toUpperCase()}  `]),
+    'custom hash list trims and lowercases entries');
+  eq(mod.isDebugEmailAllowed('alice@example.com', ['not-a-match']), false, 'non-matching hash denies');
+  eq(mod.isDebugEmailAllowed('alice@example.com', null), false, 'null hash list denies');
+  eq(mod.isDebugEmailAllowed('', [expectedHash]), false, 'empty email denied even with allowlist');
+});
+
+check('debug view panel renders live stats, escapes paths, resets, closes, and cleans up subscribers', async () => {
+  await withApp({}, async (h) => {
+    const debug = await v2mod('src/ui/debug.js', 'initDebugView');
+    let stats = {
+      get: 2, set: 1, update: 3, onValue: 4, activeListeners: 1, events: 5,
+      operations: [
+        { op: 'get', path: 'users/u1/tasks' },
+        { op: 'onValue', path: '<img src=x onerror=alert(1)>' },
+      ],
+    };
+    let subscriber = null;
+    let subscribeCount = 0;
+    let unsubscribeCount = 0;
+    let resetCount = 0;
+    debug.initDebugView({
+      getStats: () => stats,
+      subscribeStats: (callback) => {
+        subscribeCount += 1;
+        subscriber = callback;
+        return () => { unsubscribeCount += 1; };
+      },
+      resetStats: () => {
+        resetCount += 1;
+        stats = {
+          get: 0, set: 0, update: 0, onValue: 0, activeListeners: 0, events: 0, operations: [],
+        };
+      },
+    });
+    const doc = h.document;
+    eq(debug.syncDebugView(null), false, 'null user hides panel');
+    eq(doc.getElementById('debug-panel'), null, 'no panel for null user');
+    eq(debug.syncDebugView({ email: 'nobody@example.com' }, ['deadbeef']), false, 'denied user hides panel');
+    eq(doc.getElementById('debug-panel'), null, 'no panel for denied user');
+    const allowedHash = debug.hashEmail('alice@example.com');
+    eq(debug.syncDebugView({ email: ' Alice@Example.com ' }, [allowedHash]), true, 'allowed user shows panel');
+    const panel = doc.getElementById('debug-panel');
+    ok(panel, 'panel appended to the document');
+    eq(panel.style.position, 'fixed', 'panel is an overlay');
+    includes(panel.textContent, 'Firebase debug');
+    includes(panel.textContent, 'get: 2');
+    includes(panel.textContent, 'set: 1');
+    includes(panel.textContent, 'update: 3');
+    includes(panel.textContent, 'onValue: 4 (active 1)');
+    includes(panel.textContent, 'snapshot events: 5');
+    includes(panel.textContent, 'users/u1/tasks');
+    includes(panel.textContent, '<img src=x onerror=alert(1)>');
+    ok(panel.innerHTML.includes('&lt;img src=x onerror=alert(1)&gt;'), 'operation path HTML is escaped');
+    eq(panel.querySelector('img'), null, 'operation path is not parsed as an element');
+    const rowText = panel.textContent;
+    ok(rowText.indexOf('onValue <img') < rowText.indexOf('get users/u1/tasks'),
+      'recent operations shown newest first');
+    eq(subscribeCount, 1, 'subscribed once when panel opens');
+    debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
+    eq(doc.querySelectorAll('#debug-panel').length, 1, 'second sync reuses the same panel');
+    eq(subscribeCount, 1, 'second sync does not resubscribe');
+    stats = { ...stats, get: 9 };
+    subscriber();
+    includes(doc.getElementById('debug-panel').textContent, 'get: 9', 'stats listener re-renders live');
+    click(panel.querySelector('#debug-reset'));
+    eq(resetCount, 1, 'reset button calls resetStats');
+    const resetPanel = doc.getElementById('debug-panel');
+    includes(resetPanel.textContent, 'get: 0');
+    includes(resetPanel.textContent, 'none');
+    click(resetPanel.querySelector('#debug-close'));
+    eq(doc.getElementById('debug-panel'), null, 'close removes panel');
+    eq(unsubscribeCount, 1, 'close unsubscribes stats listener');
+    debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
+    ok(doc.getElementById('debug-panel'), 'panel can reopen after close');
+    eq(subscribeCount, 2, 'reopening subscribes again');
+    debug.syncDebugView({ email: 'other@example.com' }, [allowedHash]);
+    eq(doc.getElementById('debug-panel'), null, 'non-allowlisted sync hides open panel');
+    eq(unsubscribeCount, 2, 'hiding unsubscribes');
+    debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
+    debug.destroyDebugView();
+    eq(doc.getElementById('debug-panel'), null, 'destroyDebugView removes panel');
+    eq(unsubscribeCount, 3, 'destroyDebugView unsubscribes');
+    debug.initDebugView({ getStats: () => null });
+    debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
+    const nullStatsPanel = doc.getElementById('debug-panel');
+    ok(nullStatsPanel && nullStatsPanel.textContent.includes('get: 0'), 'null stats render as zeroes');
+    debug.destroyDebugView();
+  });
+});
+
+__section('local backend extras');
+
+check('cleanTask/cleanTasks strip transient handles, coerce flags and key by task id', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'cleanTask');
+  deepEq(mod.cleanTask(null), { subtasks: {}, running: false }, 'null task defaults');
+  const cleaned = mod.cleanTask({
+    name: 'X', running: 1, extra: 'kept',
+    subtasks: {
+      a: { id: 'a', done: true, deleteTimeout: 77, deleteAt: 9 },
+      b: { id: 'b', done: 0 },
+    },
+  });
+  eq(cleaned.running, true, 'running coerced true');
+  eq(cleaned.extra, 'kept', 'other fields preserved');
+  eq(cleaned.subtasks.a.deleteTimeout, undefined, 'deleteTimeout stripped');
+  eq(cleaned.subtasks.a.deleteAt, 9, 'only deleteTimeout stripped');
+  eq(cleaned.subtasks.a.done, false, 'pending delete resets done');
+  eq(cleaned.subtasks.b.done, false, 'done coerced false');
+  const list = mod.cleanTasks({
+    key1: { id: 'real', name: 'A', subtasks: {} },
+    key2: { name: 'B' },
+  });
+  deepEq(Object.keys(list).sort(), ['key2', 'real'], 'keyed by id when present');
+  eq(list.real.name, 'A');
+  eq(list.key2.running, false);
+  deepEq(mod.cleanTasks(null), {});
+});
+
+check('legacyFlatToTree builds nested day slots, drops iso and skips junk', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'legacyFlatToTree');
+  const iso = new Date(2026, 2, 9, 8, 15).toISOString().split('.')[0] + 'Z';
+  const tree = mod.legacyFlatToTree({
+    [iso]: { iso, busy: true, tasksWorked: { t1: 30 } },
+    'not-a-date': { busy: true },
+    junk: null,
+  });
+  deepEq(tree, {
+    '2026': { '03': { '09': { '08:15': { busy: true, tasksWorked: { t1: 30 } } } } },
+  }, 'nested tree without transient iso');
+  deepEq(mod.legacyFlatToTree(null), {});
+});
+
+check('isLegacyAgendaKey detects ISO timestamp keys; migrateAgendaValue tolerates junk', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'isLegacyAgendaKey');
+  eq(mod.isLegacyAgendaKey(new Date(2026, 2, 9, 8, 0).toISOString()), true, 'ISO key');
+  eq(mod.isLegacyAgendaKey('2026'), false, 'year branch');
+  eq(mod.isLegacyAgendaKey('not a date with T'), false, 'invalid date with T');
+  eq(mod.isLegacyAgendaKey(123), false, 'non-string');
+  eq(mod.isLegacyAgendaKey(null), false, 'null');
+  for (const value of [null, undefined, 'text', 12, []]) {
+    deepEq(mod.migrateAgendaValue(value), { tree: {}, migrated: false }, `junk ${JSON.stringify(value)}`);
+  }
+  eq(mod.migrateAgendaValue({}).migrated, false, 'empty map not migrated');
+});
+
+check('createLocalBackend requires a storage object and exports the section contract', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  let caught = null;
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { value: undefined, configurable: true, writable: true });
+    try { mod.createLocalBackend({ storage: null }); } catch (error) { caught = error; }
+    ok(caught && /storage/i.test(caught.message), 'missing storage throws');
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'localStorage', saved);
+    else delete globalThis.localStorage;
+  }
+  eq(mod.V2_PREFIX, 'time-manager:v2:');
+  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'statistics']);
+});
+
+check('local backend migrates legacy bare keys to v2 on first load and removes the old keys', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const midnight = new Date(NOW); midnight.setHours(0, 0, 0, 0);
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const storage = createFakeStorage({
+    timeScales: { s1: { name: 'Daily', duration: 1, start: midnight.toISOString() } },
+    tasks: {
+      t1: {
+        name: 'Legacy', times: { s1: { elapsed: 500, goal: 1800 } },
+        subtasks: { sub: { id: 'sub', name: 'Sub', deleteTimeout: 5, done: true } },
+      },
+    },
+    statistics: {
+      zero: { id: 'zero', name: 'Daily', scaleId: 's1', start: '2026-03-01T00:00:00.000Z', timeWorked: 0, tasks: [] },
+      work: { id: 'work', name: 'Daily', scaleId: 's1', start: '2026-03-02T00:00:00.000Z', timeWorked: 10, tasks: [] },
+    },
+    agenda: { [legacyIso]: { iso: legacyIso, busy: true, tasksWorked: { t1: 600 } } },
+    mystery: { foo: 1 },
+  });
+  const backend = mod.createLocalBackend({ storage });
+  const tasks = await backend.loadSection('tasks');
+  eq(storage.getItem('tasks'), null, 'bare tasks removed');
+  eq(storage.getItem('timeScales'), null, 'bare scales removed while migrating tasks');
+  ok(storage.json('time-manager:v2:tasks')?.t1, 'tasks written to v2');
+  eq(storage.json('time-manager:v2:timeScales')?.s1?.id, 's1', 'scale id normalized');
+  eq(tasks.t1.id, 't1');
+  eq(tasks.t1.isHabit, false);
+  eq(tasks.t1.sessionDuration, 1800);
+  eq(tasks.t1.times.s1.sessions, 0);
+  eq(tasks.t1.times.s1.targetSessions, 1);
+  eq(tasks.t1.times.s1.elapsed, 500, 'existing elapsed preserved');
+  eq(tasks.t1.subtasks.sub.deleteTimeout, undefined, 'pending delete stripped');
+  eq(tasks.t1.subtasks.sub.done, false, 'pending delete persisted not done');
+  eq((await backend.loadSection('timeScales')).s1.name, 'Daily');
+  const stats = await backend.loadSection('statistics');
+  eq(stats.zero, undefined, 'leading zero pruned');
+  ok(stats.work, 'real stats kept');
+  eq(storage.getItem('statistics'), null, 'bare statistics removed');
+  ok(storage.json('time-manager:v2:statistics')?.work, 'statistics written to v2');
+  const agenda = await backend.loadSection('agenda');
+  eq(storage.getItem('agenda'), null, 'bare agenda removed');
+  ok(agenda['2026']?.['03']?.['09']?.['08:00']?.busy, 'legacy agenda became day tree');
+  eq(storage.json('time-manager:v2:agenda')['2026']['03']['09']['08:00'].iso, undefined, 'iso dropped');
+  const mystery = await backend.loadSection('mystery');
+  deepEq(mystery, { foo: 1 });
+  ok(storage.json('time-manager:v2:mystery')?.foo, 'unknown section migrated verbatim');
+  eq(storage.getItem('mystery'), null, 'bare unknown key removed');
+});
+
+check('local backend prefers the v2 key over a stale legacy key and tolerates corrupt JSON', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const storage = createFakeStorage({
+    'time-manager:v2:tasks': { t2: mkTask('t2', 'New') },
+    tasks: { t1: mkTask('t1', 'Old') },
+    'time-manager:v2:timeScales': '{broken json',
+    timeScales: dailyScale(),
+    'time-manager:v2:statistics': '{broken',
+    'time-manager:v2:agenda': '{broken',
+  });
+  const backend = mod.createLocalBackend({ storage });
+  const tasks = await backend.loadSection('tasks');
+  deepEq(Object.keys(tasks), ['t2'], 'v2 key wins');
+  ok(storage.getItem('tasks'), 'stale legacy key left untouched');
+  const scales = await backend.loadSection('timeScales');
+  eq(scales.s1.id, 's1', 'corrupt v2 falls back to legacy migration');
+  ok(storage.json('time-manager:v2:timeScales')?.s1, 'corrupt v2 rewritten');
+  eq(storage.getItem('timeScales'), null, 'legacy removed after successful rewrite');
+  deepEq(await backend.loadSection('statistics'), {}, 'corrupt v2 with no legacy yields {}');
+  deepEq(await backend.loadSection('agenda'), {}, 'corrupt v2 agenda yields {}');
+});
+
+check('local backend loadSection preserves stored task fields, rejects non-object agenda, and migrates mixed agenda', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const legacyIso = new Date(2026, 2, 9, 8, 15).toISOString().split('.')[0] + 'Z';
+  const storage = createFakeStorage({
+    'time-manager:v2:tasks': {
+      t1: {
+        id: 't1', name: 'Raw', running: true,
+        subtasks: { s: { id: 's', done: true, deleteTimeout: 42 } },
+      },
+    },
+    'time-manager:v2:agenda': {
+      [legacyIso]: { iso: legacyIso, busy: true, tasksWorked: { t1: 120 } },
+      '2026': { '03': { '09': { '08:00': { busy: false, tasksWorked: { t1: 999 } } } } },
+    },
+  });
+  const backend = mod.createLocalBackend({ storage });
+  const tasks = await backend.loadSection('tasks');
+  eq(tasks.t1.subtasks.s.deleteTimeout, 42, 'loadSection does not strip transient fields');
+  eq(tasks.t1.subtasks.s.done, true, 'stored done kept');
+  eq(tasks.t1.running, true, 'stored running kept');
+  const agenda = await backend.loadSection('agenda');
+  eq(agenda[legacyIso], undefined, 'ISO key removed');
+  eq(agenda['2026']['03']['09']['08:00'].busy, false, 'nested entry wins collision');
+  eq(agenda['2026']['03']['09']['08:00'].tasksWorked.t1, 999);
+  eq(agenda['2026']['03']['09']['08:15'].busy, true, 'legacy-only slot merged');
+  eq(storage.json('time-manager:v2:agenda')[legacyIso], undefined, 'mixed root immediately rewritten');
+  const day = await backend.loadAgendaDay('2026/03/09');
+  eq(day['08:00'].tasksWorked.t1, 999, 'loadAgendaDay returns nested day');
+  deepEq(await backend.loadAgendaDay('2026/03/11'), {}, 'missing day -> {}');
+  storage.setItem('time-manager:v2:agenda', JSON.stringify(['not', 'object']));
+  deepEq(await backend.loadSection('agenda'), {}, 'array agenda -> {}');
+  storage.setItem('time-manager:v2:agenda', JSON.stringify('text'));
+  deepEq(await backend.loadSection('agenda'), {}, 'string agenda -> {}');
+});
+
+check('local backend saveSection/saveAll clean tasks, write agenda raw, and only save present sections', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const storage = createFakeStorage();
+  const backend = mod.createLocalBackend({ storage });
+  await backend.saveAll({});
+  await backend.saveAll({ tasks: undefined, statistics: undefined });
+  deepEq(storage.toObject(), {}, 'empty saveAll writes nothing');
+  await backend.saveSection('tasks', {
+    t1: mkTask('t1', 'Clean', 0, 3600, {
+      subtasks: { s: { id: 's', done: true, deleteTimeout: 12 } },
+    }),
+  });
+  const cleaned = storage.json('time-manager:v2:tasks').t1;
+  eq(cleaned.subtasks.s.deleteTimeout, undefined, 'deleteTimeout stripped');
+  eq(cleaned.subtasks.s.done, false, 'pending delete -> not done');
+  await backend.saveSection('statistics', { a: 1 });
+  deepEq(storage.json('time-manager:v2:statistics'), { a: 1 }, 'other section raw');
+  await backend.saveSection('agenda', { tree: true });
+  deepEq(storage.json('time-manager:v2:agenda'), { tree: true }, 'agenda section written raw');
+  storage.removeItem('time-manager:v2:statistics');
+  storage.removeItem('time-manager:v2:agenda');
+  await backend.saveAll({
+    tasks: { t2: mkTask('t2', 'Only') },
+    statistics: { b: 2 },
+  });
+  ok(storage.json('time-manager:v2:tasks')?.t2, 'present tasks saved');
+  deepEq(storage.json('time-manager:v2:statistics'), { b: 2 }, 'present statistics saved');
+  eq(storage.getItem('time-manager:v2:timeScales'), null, 'absent timeScales not written');
+  eq(storage.getItem('time-manager:v2:agenda'), null, 'absent agenda not written');
+  await backend.saveSection('statistics', null);
+  deepEq(storage.json('time-manager:v2:statistics'), {}, 'null section -> {}');
+});
+
+check('local backend saveTask/saveSubtask skip missing ids, preserve siblings, and persist pending deletes cleanly', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const storage = createFakeStorage({
+    'time-manager:v2:tasks': { t1: mkTask('t1', 'Keep', 0, 3600, { subtasks: { a: { id: 'a', name: 'A' } } }) },
+  });
+  const backend = mod.createLocalBackend({ storage });
+  await backend.saveTask({ name: 'No id' });
+  await backend.saveTask(null);
+  await backend.saveSubtask('t1', { name: 'No id' });
+  await backend.saveSubtask('', { id: 's' });
+  await backend.saveSubtask('missing', { id: 's', name: 'S' });
+  await backend.saveSubtask('t1', null);
+  eq(Object.keys(storage.json('time-manager:v2:tasks')).join(','), 't1', 'invalid saves do not add tasks');
+  eq(Object.keys(storage.json('time-manager:v2:tasks').t1.subtasks).join(','), 'a', 'no subtask added');
+  await backend.saveTask(mkTask('t2', 'Second'));
+  deepEq(Object.keys(storage.json('time-manager:v2:tasks')).sort(), ['t1', 't2'], 'saveTask adds new');
+  await backend.saveSubtask('t1', { id: 'b', name: 'B', done: true, deleteTimeout: 999 });
+  const subs = storage.json('time-manager:v2:tasks').t1.subtasks;
+  ok(subs.a, 'sibling subtask preserved');
+  eq(subs.b.deleteTimeout, undefined, 'deleteTimeout stripped');
+  eq(subs.b.done, false, 'pending delete stored not done');
+  await backend.saveSubtask('t1', { id: 'b', name: 'B2', done: true });
+  eq(storage.json('time-manager:v2:tasks').t1.subtasks.b.done, true, 'normal done kept');
+  eq(storage.json('time-manager:v2:tasks').t1.subtasks.b.name, 'B2', 'subtask updated');
+});
+
+check('local backend saveAgendaDays prunes slots, removes empty days, and cleans legacy bare agenda entries', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const iso10 = new Date(2026, 2, 10, 8, 0).toISOString().split('.')[0] + 'Z';
+  const iso11 = new Date(2026, 2, 11, 9, 0).toISOString().split('.')[0] + 'Z';
+  const storage = createFakeStorage({
+    'time-manager:v2:agenda': { '2026': { '03': { '09': { '08:00': { busy: true } } } } },
+    agenda: {
+      [iso10]: { iso: iso10, busy: true },
+      [iso11]: { iso: iso11, busy: true },
+    },
+  });
+  const backend = mod.createLocalBackend({ storage });
+  await backend.saveAgendaDays({
+    '2026/03/10': {
+      '08:00': { busy: false, tasksWorked: {} },
+      '08:15': { busy: true, iso: 'legacy' },
+    },
+  });
+  const tree = storage.json('time-manager:v2:agenda');
+  deepEq(tree['2026']['03']['10'], { '08:15': { busy: true } }, 'empty slots pruned, iso stripped');
+  ok(tree['2026']['03']['09']['08:00'].busy, 'existing day kept');
+  const remaining = storage.json('agenda');
+  eq(remaining[iso10], undefined, 'saved day removed from legacy bare agenda');
+  ok(remaining[iso11], 'other legacy day kept');
+  await backend.saveAgendaDays({ '2026/03/09': { '08:00': { busy: false, tasksWorked: {} } } });
+  eq(storage.json('time-manager:v2:agenda')['2026']['03']['09'], undefined, 'empty day node deleted');
+  await backend.saveAgendaDays({ '2026/03/11': { '09:00': { busy: true } } });
+  eq(storage.getItem('agenda'), null, 'bare legacy agenda removed once all its days are saved');
+});
+
+check('local backend saveTaskAndAgendaDays supports task-only, days-only, and neither', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const storage = createFakeStorage();
+  const backend = mod.createLocalBackend({ storage });
+  await backend.saveTaskAndAgendaDays(null, null);
+  await backend.saveTaskAndAgendaDays({}, {});
+  deepEq(storage.toObject(), {}, 'neither task nor days writes nothing');
+  await backend.saveTaskAndAgendaDays(mkTask('t1', 'Task only'), {});
+  ok(storage.json('time-manager:v2:tasks')?.t1, 'task-only writes task');
+  eq(storage.getItem('time-manager:v2:agenda'), null, 'task-only does not write agenda');
+  storage.removeItem('time-manager:v2:tasks');
+  await backend.saveTaskAndAgendaDays(null, { '2026/03/10': { '08:00': { busy: true } } });
+  eq(storage.getItem('time-manager:v2:tasks'), null, 'days-only does not write task');
+  ok(storage.json('time-manager:v2:agenda')?.['2026']?.['03']?.['10']?.['08:00']?.busy, 'days-only writes agenda');
+});
+
+check('local backend watch methods return no-op unsubscribers, snapshot migrates, wipe keeps unrelated keys', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const storage = createFakeStorage({
+    timeScales: { s1: { name: 'Daily', duration: 1, start: dailyScale().s1.start } },
+    tasks: { t1: { name: 'Legacy', times: { s1: { elapsed: 3, goal: 10 } } } },
+    statistics: { s: { id: 's', name: 'Daily', scaleId: 's1', start: '2026-03-01T00:00:00.000Z', timeWorked: 5, tasks: [] } },
+    agenda: { [legacyIso]: { iso: legacyIso, busy: true } },
+    unrelated: 'keep',
+    'time-manager:v2:other': '{"keep":true}',
+  });
+  const backend = mod.createLocalBackend({ storage });
+  const offSection = backend.watchSection('tasks', () => {});
+  const offDay = backend.watchAgendaDay('2026/03/10', () => {});
+  eq(typeof offSection, 'function', 'watchSection returns function');
+  eq(typeof offDay, 'function', 'watchAgendaDay returns function');
+  offSection(); offDay();
+  const snap = await backend.snapshot();
+  ok(snap.timeScales?.s1, 'snapshot scales migrated');
+  ok(snap.tasks?.t1, 'snapshot tasks migrated');
+  ok(snap.statistics?.s, 'snapshot statistics migrated');
+  ok(snap.agenda?.['2026']?.['03']?.['09']?.['08:00']?.busy, 'snapshot agenda migrated');
+  eq(storage.getItem('tasks'), null, 'legacy task key removed by snapshot migration');
+  ok(storage.json('time-manager:v2:tasks')?.t1, 'v2 tasks written');
+  await backend.wipe();
+  for (const section of ['timeScales', 'tasks', 'agenda', 'statistics']) {
+    eq(storage.getItem(`time-manager:v2:${section}`), null, `wipe v2 ${section}`);
+  }
+  eq(storage.getItem('unrelated'), 'keep', 'unrelated bare key kept');
+  eq(storage.getItem('time-manager:v2:other'), '{"keep":true}', 'unrelated v2-prefixed key kept');
+});
+
+__section('firebase backend extras');
+
+check('normalizeSdk accepts passthrough, modular SDK and raw fake shapes', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'normalizeSdk');
+  let caught = null;
+  try { mod.normalizeSdk(null); } catch (error) { caught = error; }
+  ok(caught && /sdk/i.test(caught.message), 'missing sdk throws');
+  const bag = { auth: { currentUser: null }, db: { database: true }, ref() {} };
+  eq(mod.normalizeSdk(bag), bag, 'complete bag returned untouched');
+  const fake = createFakeFirebaseSdk({ nowMs: () => NOW });
+  const normalizedFake = mod.normalizeSdk(fake);
+  eq(normalizedFake.auth, fake.auth, 'raw fake auth kept');
+  eq(normalizedFake.db, fake.database, 'raw fake database exposed as db');
+  eq(typeof normalizedFake.ref, 'function', 'ref preserved');
+  const rawModular = {
+    initializeApp(config) { return { config, app: true }; },
+    getAuth(app) { return { authFor: app }; },
+    getDatabase(app) { return { dbFor: app }; },
+    ref() {},
+    extra: 'kept',
+  };
+  const normalizedModular = mod.normalizeSdk(rawModular);
+  deepEq(normalizedModular.app, { config: {}, app: true }, 'initializeApp called with empty config');
+  deepEq(normalizedModular.auth, { authFor: normalizedModular.app }, 'getAuth(app)');
+  deepEq(normalizedModular.db, { dbFor: normalizedModular.app }, 'getDatabase(app)');
+  eq(normalizedModular.extra, 'kept', 'other SDK functions spread');
+  const minimal = mod.normalizeSdk({ database: { d: 1 } });
+  eq(minimal.auth, null, 'missing auth -> null');
+  eq(minimal.db, minimal.database, 'database fallback');
+  eq(mod.normalizeSdk({ auth: {} }).db, null, 'missing db -> null');
+});
+
+check('agendaToTree converts legacy flat maps; createFirebaseBackend requires sdk and uid', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'agendaToTree');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const tree = mod.agendaToTree({ [legacyIso]: { iso: legacyIso, busy: true } });
+  eq(tree[legacyIso], undefined, 'legacy key converted');
+  ok(tree['2026']['03']['09']['08:00'].busy, 'nested slot present');
+  deepEq(mod.agendaToTree(null), {}, 'null -> {}');
+  const sdk = createFakeFirebaseSdk({ nowMs: () => NOW });
+  let caught = null;
+  try { mod.createFirebaseBackend({ sdk }); } catch (error) { caught = error; }
+  ok(caught && /uid/i.test(caught.message), 'missing uid throws');
+  caught = null;
+  try { mod.createFirebaseBackend({ uid: 'u1' }); } catch (error) { caught = error; }
+  ok(caught && /sdk/i.test(caught.message), 'missing sdk throws');
+});
+
+check('firebase backend loadSection returns {} for missing/null sections and coerces junk agenda', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: 'junk' } } },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  deepEq(await backend.loadSection('tasks'), {}, 'missing tasks -> {}');
+  deepEq(await backend.loadSection('statistics'), {}, 'missing statistics -> {}');
+  deepEq(await backend.loadSection('timeScales'), {}, 'missing timeScales -> {}');
+  deepEq(await backend.loadSection('agenda'), {}, 'junk agenda -> {}');
+  eq(sdk.calls.set.length, 0, 'no writes for junk agenda');
+});
+
+check('firebase backend saveSection cleans tasks, converts agenda, and writes other sections raw', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const sdk = createFakeFirebaseSdk({ user: { uid: 'u9', email: 'r@example.com' }, nowMs: () => NOW });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const task = mkTask('t1', 'Clean', 0, 3600, {
+    subtasks: { s: { id: 's', name: 'S', done: true, deleteTimeout: 9 } },
+  });
+  await backend.saveSection('tasks', { t1: task });
+  const storedTask = sdk.data.users.u9.tasks.t1;
+  eq(storedTask.subtasks.s.deleteTimeout, undefined, 'deleteTimeout stripped');
+  eq(storedTask.subtasks.s.done, false, 'pending delete not done');
+  await backend.saveSection('timeScales', dailyScale());
+  eq(sdk.data.users.u9.timeScales.s1.id, 's1', 'other section raw');
+  await backend.saveSection('statistics', { a: 1 });
+  deepEq(sdk.data.users.u9.statistics, { a: 1 });
+  await backend.saveSection('agenda', {
+    [legacyIso]: { iso: legacyIso, busy: true },
+    '2026': { '03': { '09': { '08:15': { busy: false, tasksWorked: { t1: 5 } } } } },
+  });
+  const storedAgenda = sdk.data.users.u9.agenda;
+  eq(storedAgenda[legacyIso], undefined, 'legacy key converted away');
+  ok(storedAgenda['2026']['03']['09']['08:00'].busy, 'legacy slot written');
+  eq(storedAgenda['2026']['03']['09']['08:15'].tasksWorked.t1, 5, 'nested kept');
+  eq(sdk.calls.set.at(-1).path, 'users/u9/agenda');
+  await backend.saveSection('statistics', null);
+  deepEq(sdk.data.users.u9.statistics, {}, 'null section -> {}');
+});
+
+check('firebase backend saveAll is a no-op when empty, set for one section, update for many, with no-update fallback', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const make = () => createFakeFirebaseSdk({ user: { uid: 'u9', email: 'r@example.com' }, nowMs: () => NOW });
+  const sdk = make();
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  await backend.saveAll();
+  await backend.saveAll({});
+  await backend.saveAll({ unknown: { x: 1 } });
+  eq(sdk.calls.set.length, 0, 'empty/all-unknown saveAll writes nothing');
+  eq(sdk.calls.update.length, 0);
+  await backend.saveAll({
+    tasks: {
+      t1: mkTask('t1', 'One', 0, 3600, { subtasks: { s: { id: 's', deleteTimeout: 2 } } }),
+    },
+  });
+  eq(sdk.calls.set.length, 1, 'single section uses set');
+  eq(sdk.calls.set[0].path, 'users/u9/tasks');
+  eq(sdk.calls.set[0].value.t1.subtasks.s.deleteTimeout, undefined, 'cleaned before writing');
+  eq(sdk.calls.update.length, 0, 'no update for single section');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  await backend.saveAll({
+    timeScales: dailyScale(),
+    tasks: { t2: mkTask('t2', 'Two') },
+    statistics: { s: { id: 's', name: 'Daily' } },
+    agenda: { [legacyIso]: { iso: legacyIso, busy: true } },
+  });
+  eq(sdk.calls.set.length, 1, 'multi-section uses no extra set');
+  eq(sdk.calls.update.length, 1, 'one update for multi-section');
+  const call = sdk.calls.update[0];
+  eq(call.path, 'users/u9');
+  deepEq(Object.keys(call.updates).sort(), ['agenda', 'statistics', 'tasks', 'timeScales']);
+  eq(call.updates.agenda[legacyIso], undefined, 'agenda converted');
+  ok(call.updates.agenda['2026']['03']['09']['08:00'].busy, 'converted agenda stored');
+  eq(call.updates.tasks.t2.id, 't2');
+  const sdk2 = make();
+  delete sdk2.update;
+  const backend2 = mod.createFirebaseBackend({ sdk: sdk2, uid: 'u9' });
+  await backend2.saveAll({ timeScales: dailyScale(), tasks: { t3: mkTask('t3', 'Three') } });
+  eq(sdk2.calls.set.length, 2, 'fallback writes each section with set');
+  deepEq(sdk2.calls.set.map((c) => c.path).sort(), ['users/u9/tasks', 'users/u9/timeScales']);
+  ok(sdk2.data.users.u9.tasks.t3 && sdk2.data.users.u9.timeScales.s1, 'fallback data stored');
+});
+
+check('firebase backend saveTask/saveSubtask skip missing ids, clean payloads, and write targeted paths', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({ user: { uid: 'u9', email: 'r@example.com' }, nowMs: () => NOW });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  await backend.saveTask({ name: 'No id' });
+  await backend.saveTask(null);
+  await backend.saveSubtask('t1', { name: 'No id' });
+  await backend.saveSubtask('', { id: 's' });
+  await backend.saveSubtask('t1', null);
+  eq(sdk.calls.set.length, 0, 'invalid saves are no-ops');
+  await backend.saveTask(mkTask('t1', 'Saved', 0, 3600, {
+    subtasks: { s: { id: 's', done: true, deleteTimeout: 4 } },
+  }));
+  eq(sdk.calls.set.at(-1).path, 'users/u9/tasks/t1');
+  const stored = sdk.calls.set.at(-1).value;
+  eq(stored.subtasks.s.done, false, 'pending delete cleaned to not done');
+  eq(stored.subtasks.s.deleteTimeout, undefined);
+  eq(stored.running, false, 'running coerced');
+  await backend.saveSubtask('t1', { id: 's', name: 'Updated', done: true, deleteTimeout: 55 });
+  eq(sdk.calls.set.at(-1).path, 'users/u9/tasks/t1/subtasks/s');
+  eq(sdk.calls.set.at(-1).value.deleteTimeout, undefined);
+  eq(sdk.calls.set.at(-1).value.done, false, 'pending delete stored not done');
+  await backend.saveSubtask('t1', { id: 's', name: 'Done', done: true });
+  eq(sdk.calls.set.at(-1).value.done, true, 'normal done kept');
+  eq(sdk.calls.set.at(-1).value.deleteTimeout, undefined);
+});
+
+check('firebase backend watch methods stream values, coerce bad day nodes, log errors, and wrap odd unsubscribes', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const { fakeValueError } = await import('./fake-firebase.mjs');
+  const bareSdk = createFakeFirebaseSdk({ user: { uid: 'u9', email: 'r@example.com' }, nowMs: () => NOW });
+  delete bareSdk.onValue;
+  const bare = mod.createFirebaseBackend({ sdk: bareSdk, uid: 'u9' });
+  eq(typeof bare.watchSection('tasks', () => {}), 'function', 'no onValue -> noop unsubscribe');
+  eq(typeof bare.watchAgendaDay('2026/03/10', () => {}), 'function', 'no onValue -> noop unsubscribe (day)');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          tasks: { t1: mkTask('t1', 'Live') },
+          agenda: { '2026': { '03': { '10': { '08:00': { busy: true } } } } },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const taskValues = [];
+  const dayValues = [];
+  const offTasks = backend.watchSection('tasks', (v) => taskValues.push(v));
+  const offDay = backend.watchAgendaDay('2026/03/10', (v) => dayValues.push(v));
+  await flushTurns();
+  eq(taskValues[0]?.t1?.name, 'Live', 'watchSection receives value');
+  eq(dayValues[0]?.['08:00']?.busy, true, 'watchAgendaDay receives day node');
+  sdk.replaceData({
+    users: {
+      u9: {
+        tasks: { t1: mkTask('t1', 'Live') },
+        agenda: { '2026': { '03': { '10': ['bad'] } } },
+      },
+    },
+  });
+  await flushTurns();
+  deepEq(dayValues.at(-1), {}, 'non-object day node coerced to {}');
+  ok(Array.isArray(taskValues.at(-1)) === false, 'section value still delivered raw');
+  offTasks();
+  offDay();
+  const sdkErr = createFakeFirebaseSdk({ user: { uid: 'u9', email: 'r@example.com' }, nowMs: () => NOW });
+  sdkErr.interceptors.onValue = () => fakeValueError(new Error('listener down'));
+  const backendErr = mod.createFirebaseBackend({ sdk: sdkErr, uid: 'u9' });
+  const savedError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args.map(String).join(' '));
+  try {
+    backendErr.watchSection('tasks', () => {});
+    backendErr.watchAgendaDay('2026/03/10', () => {});
+    await flushTurns();
+  } finally {
+    console.error = savedError;
+  }
+  eq(logs.filter((line) => line.includes('Firebase listener error:')).length, 2,
+    'errors logged for both watchers');
+  const sdkOdd = createFakeFirebaseSdk({ user: { uid: 'u9', email: 'r@example.com' }, nowMs: () => NOW });
+  sdkOdd.onValue = () => undefined;
+  const backendOdd = mod.createFirebaseBackend({ sdk: sdkOdd, uid: 'u9' });
+  const offOdd = backendOdd.watchSection('tasks', () => {});
+  const offOddDay = backendOdd.watchAgendaDay('2026/03/10', () => {});
+  eq(typeof offOdd, 'function', 'odd unsubscribe wrapped');
+  eq(typeof offOddDay, 'function', 'odd day unsubscribe wrapped');
+  offOdd();
+  offOddDay();
+});
+
+check('firebase backend loadAgendaDay takes day-node fast paths (incl. empty {}) and skips peeks after loadSection(agenda)', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          agenda: {
+            '2026': { '03': { '10': { '08:00': { busy: true, tasksWorked: {} } }, '11': {} } },
+          },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const day = await backend.loadAgendaDay('2026/03/10');
+  eq(day['08:00'].busy, true, 'existing day returned');
+  eq(sdk.calls.query.length, 0, 'no legacy peek for an existing day');
+  deepEq(await backend.loadAgendaDay('2026/03/11'), {}, 'stored empty day object returned');
+  eq(sdk.calls.query.length, 0, 'empty object day node needs no peek');
+  const sdk2 = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: { agenda: { '2026': { '03': { '10': { '08:00': { busy: true } } } } } },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend2 = mod.createFirebaseBackend({ sdk: sdk2, uid: 'u9' });
+  const tree = await backend2.loadSection('agenda');
+  ok(tree['2026']['03']['10']['08:00'].busy, 'tree loaded');
+  const queriesBefore = sdk2.calls.query.length;
+  deepEq(await backend2.loadAgendaDay('2026/03/12'), {}, 'missing day -> {}');
+  eq(sdk2.calls.query.length, queriesBefore, 'agenda load disabled the legacy peek');
+});
+
+check('firebase backend legacy peek skips multiple year branches one key at a time', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const legacyIso = new Date(2026, 2, 8, 8, 15).toISOString().split('.')[0] + 'Z';
+  const nested = { '08:00': { busy: true } };
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          agenda: {
+            '2024': { '03': { '09': nested } },
+            '2025': { '03': { '09': nested } },
+            '2026': { '03': { '10': nested } },
+            [legacyIso]: { iso: legacyIso, busy: true, tasksWorked: { t1: 30 } },
+          },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const day = await backend.loadAgendaDay('2026/03/08');
+  eq(day?.['08:15']?.busy, true, 'legacy-only day recovered');
+  const queries = sdk.calls.getDetails.filter((c) => c.isQuery && c.path === 'users/u9/agenda');
+  eq(queries.length, 4, 'peek skips 2024, 2025, 2026 then finds the ISO key');
+  ok(queries.every((q) => q.modifiers.some((m) => m.__fakeModifier === 'limitToFirst' && m.limit === 1)),
+    'every peek limited to one key');
+  deepEq(queries.slice(1).map((q) => q.modifiers.find((m) => m.__fakeModifier === 'startAt')?.value),
+    ['2024-', '2025-', '2026-'], 'cursors advance past each year branch');
+  ok(sdk.calls.getDetails.some((c) => !c.isQuery && c.path === 'users/u9/agenda'),
+    'whole agenda read only for the actual migration');
+  const stored = sdk.data.users.u9.agenda;
+  eq(stored[legacyIso], undefined, 'legacy key removed after rewrite');
+  ok(stored['2026']['03']['08']['08:15'].busy, 'legacy day persisted');
+  ok(stored['2024']['03']['09']['08:00'].busy, 'other year branch preserved');
+});
+
+check('firebase backend legacy peek returns false after scanning year branches and logs errors once (cached)', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const nested = { '08:00': { busy: true } };
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          agenda: {
+            '2024': { '03': { '09': nested } },
+            '2025': { '03': { '09': nested } },
+            '2026': { '03': { '09': nested } },
+          },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  deepEq(await backend.loadAgendaDay('2026/03/11'), {}, 'missing day -> {}');
+  const queries = sdk.calls.getDetails.filter((c) => c.isQuery && c.path === 'users/u9/agenda');
+  eq(queries.length, 4, '2024, 2025, 2026 then empty cursor');
+  ok(!sdk.calls.getDetails.some((c) => !c.isQuery && c.path === 'users/u9/agenda'),
+    'no whole-agenda read when no legacy key exists');
+  deepEq(await backend.loadAgendaDay('2026/03/12'), {}, 'second missing day still {}');
+  eq(sdk.calls.getDetails.filter((c) => c.isQuery && c.path === 'users/u9/agenda').length, 4,
+    'legacy check result cached');
+  const sdkErr = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: { '2024': { '03': { '09': nested } } } } } },
+    nowMs: () => NOW,
+  });
+  sdkErr.interceptors.get = (path) => {
+    if (path === 'users/u9/agenda') throw new Error('peek fail');
+    return false;
+  };
+  const backendErr = mod.createFirebaseBackend({ sdk: sdkErr, uid: 'u9' });
+  const savedError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args.map(String).join(' '));
+  try {
+    deepEq(await backendErr.loadAgendaDay('2026/03/11'), {}, 'peek failure treats day as empty');
+    deepEq(await backendErr.loadAgendaDay('2026/03/12'), {}, 'failure cached as no legacy');
+  } finally {
+    console.error = savedError;
+  }
+  eq(logs.filter((line) => line.includes('Firebase legacy agenda check failed:')).length, 1,
+    'peek error logged once');
+  eq(sdkErr.calls.getDetails.filter((c) => c.isQuery && c.path === 'users/u9/agenda').length, 1,
+    'failed peek cached');
+});
+
+check('firebase backend snapshot loads all sections, wipe clears the user node, saveTaskAndAgendaDays falls back without update', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          timeScales: dailyScale(),
+          tasks: { t1: mkTask('t1', 'Snap') },
+          statistics: { s: { id: 's', name: 'Daily' } },
+          agenda: { [legacyIso]: { iso: legacyIso, busy: true } },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const snap = await backend.snapshot();
+  ok(snap.timeScales.s1 && snap.tasks.t1 && snap.statistics.s, 'sections in snapshot');
+  ok(snap.agenda['2026']['03']['09']['08:00'].busy, 'agenda in snapshot migrated');
+  eq(sdk.data.users.u9.agenda[legacyIso], undefined, 'snapshot migration rewrote agenda');
+  const sdk2 = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { tasks: { old: mkTask('old', 'Old') } } } },
+    nowMs: () => NOW,
+  });
+  delete sdk2.update;
+  const backend2 = mod.createFirebaseBackend({ sdk: sdk2, uid: 'u9' });
+  const before = sdk2.calls.set.length;
+  await backend2.saveTaskAndAgendaDays(null, {});
+  await backend2.saveTaskAndAgendaDays({}, {});
+  eq(sdk2.calls.set.length, before, 'empty combined save is a no-op');
+  await backend2.saveTaskAndAgendaDays(mkTask('t1', 'T1'), {
+    '2026/03/10': { '08:00': { busy: true } },
+    '2026/03/11': { '08:00': { busy: false, tasksWorked: {} } },
+  });
+  const fallbackSets = sdk2.calls.set.slice(before);
+  eq(fallbackSets.length, 3, 'task + two days written separately without update');
+  deepEq(fallbackSets.map((c) => c.path).sort(), [
+    'users/u9/agenda/2026/03/10',
+    'users/u9/agenda/2026/03/11',
+    'users/u9/tasks/t1',
+  ]);
+  eq(fallbackSets.find((c) => c.path.endsWith('03/11')).value, null, 'empty day removed via null');
+  await backend2.saveTaskAndAgendaDays(mkTask('t2', 'T2'), null);
+  eq(sdk2.calls.set.at(-1).path, 'users/u9/tasks/t2', 'task-only combined save writes just the task');
+  await backend.wipe();
+  eq(sdk.calls.set.at(-1).path, 'users/u9', 'wipe targets the user node');
+  eq(sdk.calls.set.at(-1).value, null, 'wipe writes null');
+  deepEq(sdk.data.users?.u9, undefined, 'user data removed');
+});
+
+__section('store extras');
+
+check('store.ensureSection rejects unknown sections, serves cache without backend rereads, and loads agenda tree into days', async () => {
+  const seed = {
+    'time-manager:v2:timeScales': dailyScale(),
+    'time-manager:v2:tasks': { t1: mkTask('t1', 'T') },
+    'time-manager:v2:statistics': { s: { id: 's', name: 'Daily' } },
+    'time-manager:v2:agenda': {
+      '2026': {
+        '03': {
+          '09': { '08:00': { busy: true } },
+          '10': { '09:00': { busy: false, tasksWorked: { t1: 30 } } },
+        },
+      },
+    },
+  };
+  const { store } = await makeStore({ storage: seed });
+  await store.activate(null);
+  eq(await store.ensureSection('bogus'), null, 'unknown section -> null');
+  eq(await store.ensureSection(null), null, 'null section -> null');
+  eq(store.getTask('missing'), null, 'getTask missing -> null');
+  eq(store.getTask('t1')?.name, 'T', 'getTask existing');
+  const days = await store.ensureSection('agenda');
+  deepEq(Object.keys(days).sort(), ['2026/03/09', '2026/03/10'], 'tree flattened into day map');
+  eq(days['2026/03/09']['08:00'].busy, true);
+  eq(days['2026/03/10']['09:00'].tasksWorked.t1, 30);
+  eq(store.getSection('agenda'), days, 'cached day map returned');
+  eq(store.getState().agenda, days, 'state.agenda mirrors days once loaded');
+  eq(store.getState().agendaDays, days);
+  const fb = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: mkTask('t1', 'Remote') } } } },
+    },
+  });
+  await fb.store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flushTurns();
+  const taskGets = () => fb.sdk.calls.getDetails.filter((c) => c.path === 'users/u9/tasks').length;
+  const taskGetsBefore = taskGets();
+  await fb.store.ensureSection('tasks');
+  await fb.store.ensureSection('timeScales');
+  eq(taskGets(), taskGetsBefore, 'cached sections are not reread');
+  const statsGets = () => fb.sdk.calls.getDetails.filter((c) => c.path === 'users/u9/statistics').length;
+  const statsBefore = statsGets();
+  deepEq(await fb.store.ensureSection('statistics'), {}, 'missing statistics load as {}');
+  eq(statsGets() - statsBefore, 1, 'statistics read once');
+  await fb.store.ensureSection('statistics');
+  eq(statsGets() - statsBefore, 1, 'second ensure uses cache');
+  await fb.store.activate(null);
+});
+
+check('store.syncStatus follows the active session and onChange isolates/unsubscribes listeners', async () => {
+  const { store } = await makeStore({
+    storage: { 'time-manager:v2:timeScales': dailyScale() },
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {} } } },
+    },
+  });
+  await store.activate(null);
+  eq(await store.syncStatus(), 'local', 'signed-out is local');
+  const seenA = [];
+  const offA = store.onChange((state, meta) => seenA.push(meta.source));
+  const savedError = console.error;
+  const errors = [];
+  console.error = (...args) => errors.push(args.map(String).join(' '));
+  let offB;
+  try {
+    offB = store.onChange(() => { throw new Error('listener boom'); });
+    await store.saveTask(mkTask('t1', 'Local'));
+  } finally {
+    console.error = savedError;
+    offB?.();
+  }
+  ok(seenA.includes('local'), 'listener A saw local save');
+  ok(errors.some((line) => line.includes('store listener failed')), 'throwing listener isolated & logged');
+  offA();
+  const countAfterOff = seenA.length;
+  await store.saveTask(mkTask('t2', 'Local 2'));
+  eq(seenA.length, countAfterOff, 'unsubscribed listener no longer called');
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  eq(await store.syncStatus(), 'firebase', 'signed-in is firebase');
+  await store.activate(null);
+  eq(await store.syncStatus(), 'local', 'logout is local');
+});
+
+check('store.saveAll persists the default scale on first save, ignores data.agenda, and persists agendaDays', async () => {
+  const { store, storage } = await makeStore();
+  await store.activate(null);
+  const defaultState = store.getState();
+  const defaultId = Object.keys(defaultState.timeScales)[0];
+  ok(defaultState.timeScales[defaultId], 'default scale created in memory');
+  eq(storage.getItem('time-manager:v2:timeScales'), null, 'default scale not written yet');
+  await store.saveAll({ tasks: { t1: mkTask('t1', 'First') } });
+  const storedScales = storage.json('time-manager:v2:timeScales');
+  eq(storedScales[defaultId]?.name, 'Daily', 'default scale persisted on first real save');
+  eq(storage.json('time-manager:v2:tasks').t1.times[defaultId].goal, 3600,
+    'tasks normalized with default scale');
+  const scalesAfterFirst = JSON.stringify(storage.json('time-manager:v2:timeScales'));
+  await store.saveAll({
+    statistics: {
+      s: {
+        id: 's', name: 'Daily', scaleId: defaultId, start: '2026-03-01T00:00:00.000Z',
+        timeWorked: 5, tasks: [],
+      },
+    },
+  });
+  eq(JSON.stringify(storage.json('time-manager:v2:timeScales')), scalesAfterFirst,
+    'scales not rewritten when absent');
+  ok(storage.json('time-manager:v2:statistics').s, 'statistics saved');
+  ok(storage.json('time-manager:v2:tasks').t1, 'tasks untouched');
+  const agendaTree = { '2026': { '03': { '09': { '08:00': { busy: true } } } } };
+  await store.saveAll({ agenda: agendaTree });
+  eq(storage.getItem('time-manager:v2:agenda'), null, 'data.agenda alone is not persisted');
+  eq(store.getState().agendaDays['2026/03/09']['08:00'].busy, true, 'data.agenda fills cache day map');
+  const dayMap = { '2026/03/10': { '09:00': { busy: true } } };
+  await store.saveAll({ agendaDays: dayMap });
+  deepEq(storage.json('time-manager:v2:agenda'), dayMap, 'agendaDays payload persisted through backend');
+});
+
+check('store.saveTask ignores missing ids; saveSubtask handles missing task/id and persists pending deletes', async () => {
+  const { store, storage } = await makeStore({
+    storage: {
+      'time-manager:v2:timeScales': dailyScale(),
+      'time-manager:v2:tasks': { t1: mkTask('t1', 'T') },
+    },
+  });
+  await store.activate(null);
+  let notified = 0;
+  store.onChange(() => { notified += 1; });
+  await store.saveTask({ name: 'No id' });
+  await store.saveTask(null);
+  await store.saveSubtask('missing', { id: 's', name: 'S' });
+  await store.saveSubtask('t1', { name: 'No id' });
+  await store.saveSubtask('t1', null);
+  eq(notified, 0, 'invalid saves do not notify');
+  eq(storage.json('time-manager:v2:tasks').t1.subtasks.s, undefined, 'no subtask written');
+  await store.saveSubtask('t1', { id: 's1', name: 'Pending', done: true, deleteTimeout: 5000 });
+  const persisted = storage.json('time-manager:v2:tasks').t1.subtasks.s1;
+  eq(persisted.deleteTimeout, undefined, 'deleteTimeout stripped on persist');
+  eq(persisted.done, false, 'pending delete persisted as not done');
+  eq(store.getTask('t1').subtasks.s1.deleteTimeout, 5000, 'cache keeps pending handle');
+  eq(store.getTask('t1').subtasks.s1.done, true, 'cache keeps raw done flag until timer');
+  await store.saveSubtask('t1', { id: 's2', name: 'Done', done: true });
+  eq(storage.json('time-manager:v2:tasks').t1.subtasks.s2.done, true, 'normal done persisted');
+});
+
+check('remote snapshots normalize tasks/scales/stats and immediately rewrite migrated sections', async () => {
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {}, statistics: {} } } },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flushTurns();
+  await store.settle();
+  const setsBefore = sdk.calls.set.length;
+  sdk.replaceData({
+    users: {
+      u9: {
+        timeScales: { s1: { name: 'Daily', duration: 1, start: dailyScale().s1.start } },
+        tasks: {
+          old: {
+            name: 'Old', times: { s1: { elapsed: 7, goal: 60 } },
+            subtasks: [{ id: 'a', name: 'Sub' }],
+          },
+        },
+        statistics: {
+          zero: {
+            id: 'zero', scaleId: 's1', name: 'Daily', start: '2026-03-01T00:00:00.000Z',
+            goal: 100, timeWorked: 0, tasks: [],
+          },
+          work: {
+            id: 'work', scaleId: 's1', name: 'Daily', start: '2026-03-02T00:00:00.000Z',
+            goal: 100, timeWorked: 50, tasks: [{ elapsed: 50, goal: 100 }],
+          },
+        },
+      },
+    },
+  });
+  await flushTurns();
+  await store.settle();
+  await flushTurns();
+  const data = sdk.data.users.u9;
+  eq(data.timeScales.s1.id, 's1', 'normalized scale id rewritten');
+  eq(data.tasks.old.id, 'old', 'task id rewritten');
+  eq(data.tasks.old.isHabit, false, 'task defaults rewritten');
+  eq(data.tasks.old.sessionDuration, 1800);
+  eq(data.tasks.old.times.s1.sessions, 0);
+  eq(data.tasks.old.times.s1.targetSessions, 1);
+  ok(data.tasks.old.subtasks && !Array.isArray(data.tasks.old.subtasks), 'subtasks normalized to map');
+  eq(data.tasks.old.subtasks.a.name, 'Sub');
+  eq(data.statistics.zero, undefined, 'leading zero stat pruned remotely');
+  ok(data.statistics.work, 'worked stat kept remotely');
+  ok(store.getSection('timeScales').s1, 'cache scales normalized');
+  eq(store.getTask('old').name, 'Old', 'cache tasks normalized');
+  eq(store.getSection('statistics').zero, undefined, 'cache stats pruned');
+  ok(store.getSection('statistics').work, 'cache stats kept');
+  eq(sdk.calls.set.length - setsBefore, 3, 'each migrated section rewritten');
+  deepEq(
+    sdk.calls.set.slice(setsBefore).map((c) => c.path).sort(),
+    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    'rewrites target the section paths',
+  );
+  await store.activate(null);
+});
+
+check('remote task/scale structural changes are flagged; elapsed-only updates and invalid payloads are not', async () => {
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: { t1: mkTask('t1', 'Remote', 0) },
+            statistics: {},
+          },
+        },
+      },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flushTurns();
+  await store.settle();
+  const metas = [];
+  store.onChange((state, meta) => metas.push(meta));
+  const remoteSince = (from) => metas.slice(from).filter((m) => m.source === 'remote');
+  const replaceUser = async (patch) => {
+    const before = metas.length;
+    sdk.replaceData({
+      users: { u9: { timeScales: dailyScale(), tasks: { t1: mkTask('t1', 'Remote', 0) }, statistics: {}, ...patch } },
+    });
+    await flushTurns();
+    await store.settle();
+    await flushTurns();
+    return remoteSince(before);
+  };
+  let added = await replaceUser({
+    tasks: { t1: { ...mkTask('t1', 'Remote', 0), times: { s1: { elapsed: 120, goal: 3600, sessions: 0, targetSessions: 1 } }, running: true, startedAt: NOW } },
+  });
+  ok(added.length >= 1, 'remote update emitted');
+  ok(added.every((m) => m.structural.tasks === false && m.structural.timeScales === false),
+    'elapsed/running-only update is not structural');
+  eq(store.getTask('t1').times.s1.elapsed, 120, 'elapsed cache updated');
+  added = await replaceUser({ tasks: { t1: mkTask('t1', 'Renamed', 0) } });
+  ok(added.some((m) => m.structural.tasks === true), 'rename is structural');
+  added = await replaceUser({
+    tasks: {
+      t1: {
+        ...mkTask('t1', 'Remote', 0),
+        times: { s1: { elapsed: 0, goal: 7200, sessions: 0, targetSessions: 1 } },
+      },
+    },
+  });
+  ok(added.some((m) => m.structural.tasks === true), 'goal change is structural');
+  added = await replaceUser({
+    tasks: {
+      t1: {
+        ...mkTask('t1', 'Remote', 0),
+        subtasks: { sub: { id: 'sub', name: 'New' } },
+      },
+    },
+  });
+  ok(added.some((m) => m.structural.tasks === true), 'subtask change is structural');
+  const changedScale = dailyScale();
+  changedScale.s1.duration = 3;
+  added = await replaceUser({ timeScales: changedScale });
+  ok(added.some((m) => m.structural.timeScales === true), 'scale duration change is structural');
+  const setsBefore = sdk.calls.set.length;
+  added = await replaceUser({ timeScales: 'junk', statistics: 'junk' });
+  ok(added.length >= 1 && added.every((m) => m.structural.tasks === false && m.structural.timeScales === false),
+    'invalid timeScales/statistics payloads are not structural');
+  eq(sdk.calls.set.length, setsBefore, 'invalid timeScales/statistics trigger no migration write');
+  eq(store.getSection('timeScales').s1.duration, 3, 'invalid timeScales keeps previous scales');
+  deepEq(store.getSection('statistics'), {}, 'invalid statistics become {}');
+  added = await replaceUser({ tasks: ['not', 'a', 'map'] });
+  ok(added.some((m) => m.structural.tasks === true), 'tasks replaced by an array empties the task map (structural)');
+  deepEq(store.getSection('tasks'), {}, 'array tasks become empty map');
+  const setsAfterEmptyTasks = sdk.calls.set.length;
+  added = await replaceUser({ timeScales: 'junk', tasks: ['not', 'a', 'map'], statistics: 'junk' });
+  ok(added.length >= 1 && added.every((m) => m.structural.tasks === false && m.structural.timeScales === false),
+    'repeating invalid payloads when already empty is not structural');
+  eq(sdk.calls.set.length, setsAfterEmptyTasks, 'repeated invalid payloads trigger no migration write');
+  await store.activate(null);
+});
+
+check('remote task echoes preserve a pending subtask deletion', async () => {
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: {
+              t1: mkTask('t1', 'T', 0, 3600, {
+                subtasks: { s1: { id: 's1', name: 'Sub', done: false } },
+              }),
+            },
+            statistics: {},
+          },
+        },
+      },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flushTurns();
+  await store.settle();
+  await store.saveSubtask('t1', { id: 's1', name: 'Sub', done: true, deleteTimeout: 5000 });
+  await flushTurns();
+  await store.settle();
+  await flushTurns();
+  const cached = store.getTask('t1').subtasks.s1;
+  eq(cached.deleteTimeout, 5000, 'pending delete handle survives remote echo');
+  eq(cached.done, true, 'pending delete keeps done true in cache');
+  eq(sdk.data.users.u9.tasks.t1.subtasks.s1.deleteTimeout, undefined, 'Firebase never stores deleteTimeout');
+  eq(sdk.data.users.u9.tasks.t1.subtasks.s1.done, false, 'Firebase stores pending delete as not done');
+  await store.activate(null);
+});
+
+check('agenda day snapshots update the cache, coerce non-objects, and stale listeners are ignored after logout', async () => {
+  const storeMod = await v2mod('src/io/store.js', 'createStore');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: {
+      users: {
+        u9: {
+          timeScales: dailyScale(),
+          tasks: {},
+          agenda: { '2026': { '03': { '10': { '08:00': { busy: true } } } } },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  // Capture the day-11 listener callback; the store normalizes the SDK once at
+  // creation time, so patch the raw fake before creating the store.
+  let capturedDayCb = null;
+  const originalOnValue = sdk.onValue.bind(sdk);
+  sdk.onValue = (ref, cb, err) => {
+    if (ref.path === 'users/u9/agenda/2026/03/11') capturedDayCb = cb;
+    return originalOnValue(ref, cb, err);
+  };
+  const store = storeMod.createStore({ storage: createFakeStorage(), sdk });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flushTurns();
+  store.watchAgendaDays(['2026-03-10']);
+  await flushTurns();
+  await store.settle();
+  ok(sdk.listenerPaths.includes('users/u9/agenda/2026/03/10'), 'dash day normalizes to slash path');
+  eq(store.getState().agendaDays?.['2026/03/10']?.['08:00']?.busy, true, 'initial day snapshot applied');
+  sdk.replaceData({
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: {},
+        agenda: { '2026': { '03': { '10': { '09:00': { busy: false, tasksWorked: { t1: 60 } } } } } },
+      },
+    },
+  });
+  await flushTurns();
+  await store.settle();
+  eq(store.getState().agendaDays['2026/03/10']['09:00'].tasksWorked.t1, 60, 'remote day update applied');
+  sdk.replaceData({
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: {},
+        agenda: { '2026': { '03': { '10': ['bad'] } } },
+      },
+    },
+  });
+  await flushTurns();
+  await store.settle();
+  deepEq(store.getState().agendaDays['2026/03/10'], {}, 'non-object day node coerced to {}');
+  // Register day 11, then invoke its listener after logout.
+  store.watchAgendaDays(['2026/03/10', '2026/03/11']);
+  await flushTurns();
+  ok(capturedDayCb, 'day-11 listener registered');
+  await store.activate(null);
+  deepEq(sdk.listenerPaths, [], 'logout unsubscribes all listeners');
+  store.watchAgendaDays(['2026/03/10']);
+  deepEq(sdk.listenerPaths, [], 'watching while signed out registers nothing');
+  capturedDayCb({ val: () => ({ '08:00': { busy: true } }) });
+  await flushTurns();
+  await store.settle();
+  eq(store.getState().agendaDays, null, 'stale day snapshot ignored after logout');
+});
+
+check('stageAgendaDays ignores empty input; saveTaskAndAgendaDays handles empty, task-only, days-only and default scale persistence', async () => {
+  const { store, storage } = await makeStore();
+  await store.activate(null);
+  let notified = 0;
+  store.onChange(() => { notified += 1; });
+  store.stageAgendaDays(null);
+  store.stageAgendaDays({});
+  store.stageAgendaDays(undefined);
+  eq(notified, 0, 'empty stage is a no-op');
+  eq(store.getState().agendaDays, null, 'agenda cache stays null');
+  store.stageAgendaDays({ '2026-03-08': { '08:00': { busy: true } } });
+  eq(store.getState().agendaDays['2026/03/08']['08:00'].busy, true, 'dash key normalized in stage');
+  eq(notified, 1, 'non-empty stage notifies');
+  await store.saveTaskAndAgendaDays(null, null);
+  await store.saveTaskAndAgendaDays({}, {});
+  await store.saveTaskAndAgendaDays({ id: '' }, {});
+  eq(notified, 1, 'empty combined save is a no-op');
+  eq(storage.getItem('time-manager:v2:tasks'), null, 'no task written yet');
+  await store.saveTaskAndAgendaDays(mkTask('t1', 'Combined'), { '2026/03/09': { '08:00': { busy: true } } });
+  ok(storage.json('time-manager:v2:timeScales'), 'default scale persisted before first combined write');
+  ok(storage.json('time-manager:v2:tasks').t1, 'task written');
+  ok(storage.json('time-manager:v2:agenda')['2026']['03']['09']['08:00'].busy, 'day written');
+  storage.removeItem('time-manager:v2:agenda');
+  await store.saveTaskAndAgendaDays(mkTask('t2', 'Task only'), null);
+  ok(storage.json('time-manager:v2:tasks').t2, 'task-only writes task');
+  eq(storage.getItem('time-manager:v2:agenda'), null, 'task-only leaves agenda untouched');
+  storage.removeItem('time-manager:v2:tasks');
+  await store.saveTaskAndAgendaDays(null, { '2026/03/10': { '09:00': { busy: true } } });
+  eq(storage.getItem('time-manager:v2:tasks'), null, 'days-only leaves tasks untouched');
+  ok(storage.json('time-manager:v2:agenda')['2026']['03']['10']['09:00'].busy, 'days-only writes agenda');
+});
+
+check('store.ensureAgendaRange loads only uncached days once; ensureAgendaDay caches hits', async () => {
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: {},
+            agenda: {
+              '2026': {
+                '03': {
+                  '09': { '08:00': { busy: true } },
+                  '11': { '10:00': { busy: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flushTurns();
+  await store.settle();
+  const firstDay = await store.ensureAgendaDay('2026/03/09');
+  eq(firstDay['08:00'].busy, true, 'day ensured');
+  const dayGets = (key) => sdk.calls.getDetails.filter((c) => !c.isQuery && c.path === `users/u9/agenda/${key}`).length;
+  const beforeEnsure = dayGets('2026/03/09');
+  await store.ensureAgendaDay('2026/03/09');
+  eq(dayGets('2026/03/09'), beforeEnsure, 'cached day not reread');
+  const detailBefore = sdk.calls.getDetails.length;
+  const range = await store.ensureAgendaRange('2026-03-09', '2026-03-11');
+  deepEq(Object.keys(range).sort(), ['2026/03/09', '2026/03/10', '2026/03/11'], 'range covers three days');
+  eq(range['2026/03/09']['08:00'].busy, true, 'cached day included');
+  eq(range['2026/03/11']['10:00'].busy, true, 'missing cached day loaded');
+  deepEq(range['2026/03/10'], {}, 'absent day loaded as {}');
+  const rangeGets = sdk.calls.getDetails.slice(detailBefore);
+  ok(!rangeGets.some((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/09'),
+    'cached day skipped in range load');
+  eq(rangeGets.filter((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/11').length, 1,
+    'uncached day loaded once');
+  eq(rangeGets.filter((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/10').length, 1,
+    'missing day read once');
+  const detailAfterRange = sdk.calls.getDetails.length;
+  const again = await store.ensureAgendaRange('2026-03-09', '2026-03-11');
+  deepEq(Object.keys(again).sort(), ['2026/03/09', '2026/03/10', '2026/03/11']);
+  eq(sdk.calls.getDetails.length, detailAfterRange, 'fully cached range issues no reads');
+  await store.activate(null);
+});
+
+check('store.migrateAndWipe rejects missing uid/sdk and migrates legacy local-storage keys', async () => {
+  const createStore = await v2mod('src/io/store.js', 'createStore');
+  const storage = createFakeStorage({ 'time-manager:v2:timeScales': dailyScale() });
+  const noSdk = createStore.createStore({ storage });
+  await noSdk.activate(null);
+  let caught = null;
+  try { await noSdk.migrateAndWipe(null); } catch (error) { caught = error; }
+  ok(caught && /uid/i.test(caught.message), 'missing uid throws');
+  caught = null;
+  try { await noSdk.migrateAndWipe({ uid: 'u1' }); } catch (error) { caught = error; }
+  ok(caught && /sdk/i.test(caught.message), 'missing sdk throws');
+  const legacyIso = new Date(2026, 2, 9, 8, 0).toISOString().split('.')[0] + 'Z';
+  const legacyStore = {
+    timeScales: { s1: { name: 'Daily', duration: 1, start: dailyScale().s1.start } },
+    tasks: { t1: { name: 'Legacy local', times: { s1: { elapsed: 15, goal: 100 } } } },
+    statistics: {
+      s: { id: 's', name: 'Daily', scaleId: 's1', start: '2026-03-01T00:00:00.000Z', timeWorked: 15, tasks: [] },
+    },
+    agenda: { [legacyIso]: { iso: legacyIso, busy: true } },
+  };
+  const fixture = await makeStore({ storage: legacyStore });
+  await fixture.store.activate(null);
+  await fixture.store.migrateAndWipe({ uid: 'um', email: 'm@example.com' });
+  const user = fixture.sdk.data.users.um;
+  eq(user.tasks.t1.name, 'Legacy local', 'legacy local task migrated');
+  eq(user.tasks.t1.times.s1.sessions, 0, 'task normalized during migration');
+  eq(user.timeScales.s1.id, 's1', 'scale normalized');
+  ok(user.statistics.s, 'statistics migrated');
+  ok(user.agenda['2026']['03']['09']['08:00'].busy, 'legacy agenda migrated');
+  for (const key of Object.keys(legacyStore)) {
+    eq(fixture.storage.getItem(key), null, `legacy local key ${key} wiped`);
+  }
+  await fixture.store.activate(null);
 });
 
 /* =================================================================== */
@@ -2972,6 +5098,1792 @@ test('e2e / persistence', 'stopping a legacy running task credits only the unrec
       `legacy elapsed includes full session, got ${stopped.times.s1.elapsed}`);
     ok(agendaWorkTotal(h) >= 600 && agendaWorkTotal(h) <= 603,
       `legacy agenda keeps prior 360s and adds only the 4min gap, got ${agendaWorkTotal(h)}`);
+  });
+});
+
+/* =================================================================== */
+/*  LAYER 4/5 EXTRAS - deeper UI interactions & e2e edge cases          */
+/* =================================================================== */
+
+function fireEvent(el, type, init = {}) {
+  const event = {
+    type,
+    target: el,
+    currentTarget: el,
+    bubbles: true,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this._stopped = true; },
+    ...init,
+  };
+  el.dispatchEvent(event);
+  return event;
+}
+
+function changeValue(el, value) {
+  el.value = value;
+  fireEvent(el, 'change');
+}
+
+function toggleCheckbox(el, checked) {
+  el.checked = checked;
+  fireEvent(el, 'change');
+}
+
+function quietConsoleErrors() {
+  const logs = [];
+  const original = console.error;
+  console.error = (...args) => { logs.push(args.map((arg) => String(arg)).join(' ')); };
+  return {
+    logs,
+    restore() { console.error = original; },
+  };
+}
+
+function readStatistics(h) {
+  return h.storage.json('time-manager:v2:statistics') || h.storage.json('statistics') || {};
+}
+
+__section('ui / header & modals');
+
+test('ui / header & modals', 'profile menu toggles, closes on outside click, and Escape closes and refocuses the profile button', async () => {
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data: { users: { u9: { timeScales: dailyScale(), tasks: {} } } } },
+  }, async (h) => {
+    const doc = h.document;
+    const profileButton = doc.getElementById('btn-profile');
+    const menu = doc.getElementById('profile-menu');
+    eq(menu.classList.contains('open'), false, 'menu initially closed');
+    eq(profileButton.getAttribute('aria-expanded'), 'false');
+    click(profileButton);
+    eq(menu.classList.contains('open'), true, 'first click opens menu');
+    eq(profileButton.getAttribute('aria-expanded'), 'true');
+    click(profileButton);
+    eq(menu.classList.contains('open'), false, 'second click closes menu');
+    eq(profileButton.getAttribute('aria-expanded'), 'false');
+    click(profileButton);
+    ok(menu.classList.contains('open'), 'menu reopened');
+    h.document.dispatchEvent({ type: 'click', target: doc.body });
+    eq(menu.classList.contains('open'), false, 'outside document click closes menu');
+    eq(profileButton.getAttribute('aria-expanded'), 'false', 'aria-expanded reset by outside click');
+    click(profileButton);
+    ok(menu.classList.contains('open'), 'menu reopened before Escape');
+    h.document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    eq(menu.classList.contains('open'), false, 'Escape closes menu');
+    eq(profileButton.getAttribute('aria-expanded'), 'false', 'aria-expanded reset by Escape');
+    eq(doc.activeElement, profileButton, 'focus returns to the profile button');
+  });
+});
+
+test('ui / header & modals', 'a failed logout logs the error and keeps the menu controls recoverable', async () => {
+  await withApp({
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data: { users: { u9: { timeScales: dailyScale(), tasks: {} } } } },
+  }, async (h) => {
+    const cap = quietConsoleErrors();
+    try {
+      h.sdk.interceptors.signOut = () => { throw new Error('offline'); };
+      click(h.document.getElementById('btn-profile'));
+      click(h.document.getElementById('btn-logout'));
+      await h.settle();
+      ok(cap.logs.some((line) => line.includes('Log out failed:')), 'error logged with context');
+      ok(h.document.getElementById('btn-profile'), 'still signed in after failed logout');
+      eq(h.document.getElementById('profile-menu').classList.contains('open'), false, 'menu closes before attempting logout');
+    } finally {
+      cap.restore();
+    }
+  });
+});
+
+test('ui / header & modals', 'closing via backdrop removes injected buttons and resets the submit button; clicks inside do not close', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'First', 0, 3600, { order: 0 }),
+    t2: mkTask('t2', 'Second', 0, 3600, { order: 1 }),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    const doc = h.document;
+    const editSecond = cardOf(h, 't2').querySelector('[data-action="edit"]');
+    ok(editSecond, 'edit button present');
+    click(editSecond);
+    await h.settle(2);
+    ok(doc.getElementById('delete-button'), 'delete button injected');
+    ok(doc.getElementById('move-up-button'), 'move-up button injected');
+    eq(doc.getElementById('btn-submit').innerText, 'Save Changes');
+    const modal = doc.getElementById('modal');
+    const body = doc.getElementById('modal-body');
+    click(modal, body);
+    ok(modal.classList.contains('active'), 'click inside modal body keeps it open');
+    click(modal, modal);
+    eq(modal.classList.contains('active'), false, 'direct backdrop click closes modal');
+    eq(doc.getElementById('delete-button'), null, 'stale delete button removed');
+    eq(doc.getElementById('move-up-button'), null, 'stale move-up button removed');
+    eq(doc.getElementById('btn-submit').innerText, '', 'submit label cleared');
+    eq(doc.getElementById('btn-submit').onclick, null, 'submit handler detached');
+    eq(doc.getElementById('btn-submit').disabled, false, 'submit re-enabled');
+    eq(doc.getElementById('btn-submit').style.display, '', 'submit display reset');
+    // Help modal closes via the close button and via Cancel.
+    click(doc.getElementById('btn-help'));
+    await h.settle(2);
+    ok(modal.classList.contains('active'), 'help modal opened');
+    click(doc.querySelector('.close-btn'));
+    eq(modal.classList.contains('active'), false, 'close button closes modal');
+    click(doc.getElementById('btn-help'));
+    await h.settle(2);
+    click(doc.getElementById('modal-cancel'));
+    eq(modal.classList.contains('active'), false, 'Cancel closes modal');
+  });
+});
+
+test('ui / header & modals', 'Tooltip clamps to the viewport edges, flips below near the top, moves, hides, and ignores editing mode', async () => {
+  await withApp({ storage: seedLocal({}) }, async (h) => {
+    const doc = h.document;
+    const busyBtn = doc.getElementById('btn-mode-busy');
+    fireEvent(busyBtn, 'mouseenter', { clientX: 5, clientY: 5 });
+    const tooltip = doc.getElementById('shared-tooltip');
+    ok(tooltip, 'tooltip created on first show');
+    eq(tooltip.style.opacity, '1');
+    includes(tooltip.textContent, 'Busy Mode');
+    eq(tooltip.style.left, '10px', 'x clamped to left margin');
+    eq(tooltip.style.top, '25px', 'y flips below the cursor near the top edge');
+    fireEvent(busyBtn, 'mousemove', { clientX: 2000, clientY: 400 });
+    eq(tooltip.style.left, '704px', 'x clamped to right margin (1024 - 310 - 10)');
+    eq(tooltip.style.top, '235px', 'y sits above the cursor (400 - 150 - 15)');
+    fireEvent(busyBtn, 'mouseleave');
+    eq(tooltip.style.opacity, '0', 'mouseleave hides tooltip');
+    fireEvent(busyBtn, 'mousemove', { clientX: 300, clientY: 300 });
+    eq(tooltip.style.left, '704px', 'hidden tooltip does not move');
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    ctx.app.isEditingAgenda = true;
+    fireEvent(busyBtn, 'mouseenter', { clientX: 300, clientY: 300 });
+    eq(tooltip.style.opacity, '0', 'tooltip suppressed while editing agenda');
+    ctx.app.isEditingAgenda = false;
+  });
+});
+
+__section('ui / auth modals');
+
+test('ui / auth modals', 'login errors for wrong password and invalid email show specific messages without a switch button', async () => {
+  const cap = quietConsoleErrors();
+  try {
+    for (const [code, expected] of [
+      ['auth/wrong-password', 'Incorrect email or password'],
+      ['auth/invalid-email', "doesn't look valid"],
+    ]) {
+      await withApp({}, async (h) => {
+        h.sdk.interceptors.signIn = () => {
+          const error = new Error(code);
+          error.code = code;
+          throw error;
+        };
+        click(h.document.getElementById('btn-open-login'));
+        await h.settle(2);
+        h.document.getElementById('email-input').value = 'typed@example.com';
+        h.document.getElementById('password-input').value = 'pw';
+        click(h.document.getElementById('btn-submit'));
+        await h.settle();
+        const errorEl = h.document.getElementById('auth-error');
+        eq(errorEl.style.display, 'block', 'error visible');
+        includes(errorEl.textContent, expected, `${code} message`);
+        eq(h.document.getElementById('auth-switch-btn'), null, 'no switch offered for this error');
+        ok(h.document.getElementById('modal').classList.contains('active'), 'modal stays open');
+        eq(h.document.getElementById('email-input').value, 'typed@example.com', 'typed email preserved');
+      });
+    }
+  } finally {
+    cap.restore();
+  }
+});
+
+test('ui / auth modals', 'login with no matching account offers Sign up instead and carries the email over', async () => {
+  const cap = quietConsoleErrors();
+  try {
+    await withApp({}, async (h) => {
+      click(h.document.getElementById('btn-open-login'));
+      await h.settle(2);
+      h.document.getElementById('email-input').value = 'missing@example.com';
+      h.document.getElementById('password-input').value = 'pw';
+      click(h.document.getElementById('btn-submit'));
+      await h.settle();
+      includes(h.document.getElementById('auth-error').textContent, 'No account found');
+      const switchBtn = h.document.getElementById('auth-switch-btn');
+      ok(switchBtn, 'switch button present');
+      includes(switchBtn.textContent.toLowerCase(), 'sign up');
+      click(switchBtn);
+      await h.settle(2);
+      eq(h.document.getElementById('modal-title').textContent, 'Sign up');
+      eq(h.document.getElementById('email-input').value, 'missing@example.com', 'email preserved across modal switch');
+      eq(h.document.getElementById('auth-switch-btn'), null, 'old switch button gone');
+    });
+  } finally {
+    cap.restore();
+  }
+});
+
+test('ui / auth modals', 'signup errors include the local-data notice; weak passwords get no switch, duplicate emails get Log in instead', async () => {
+  const cap = quietConsoleErrors();
+  try {
+    await withApp({}, async (h) => {
+      h.sdk.interceptors.signUp = () => {
+        const error = new Error('weak');
+        error.code = 'auth/weak-password';
+        throw error;
+      };
+      click(h.document.getElementById('btn-signup'));
+      await h.settle(2);
+      h.document.getElementById('email-input').value = 'weak@example.com';
+      h.document.getElementById('password-input').value = '123';
+      click(h.document.getElementById('btn-submit'));
+      await h.settle();
+      const errorEl = h.document.getElementById('auth-error');
+      includes(errorEl.textContent, 'password is too weak');
+      includes(errorEl.textContent, 'Your local data is still here on this device.');
+      eq(h.document.getElementById('auth-switch-btn'), null, 'weak-password has no switch button');
+    });
+    await withApp({
+      firebase: { accounts: { 'dup@example.com': { password: 'secret123', uid: 'u1' } } },
+    }, async (h) => {
+      click(h.document.getElementById('btn-signup'));
+      await h.settle(2);
+      h.document.getElementById('email-input').value = 'dup@example.com';
+      h.document.getElementById('password-input').value = 'secret123';
+      click(h.document.getElementById('btn-submit'));
+      await h.settle();
+      const errorEl = h.document.getElementById('auth-error');
+      includes(errorEl.textContent, 'already exists');
+      includes(errorEl.textContent, 'Your local data is still here on this device.');
+      const switchBtn = h.document.getElementById('auth-switch-btn');
+      ok(switchBtn, 'switch button offered for duplicate email');
+      includes(switchBtn.textContent.toLowerCase(), 'log in');
+      click(switchBtn);
+      await h.settle(2);
+      eq(h.document.getElementById('modal-title').textContent, 'Log in');
+      eq(h.document.getElementById('email-input').value, 'dup@example.com', 'email preserved');
+    });
+  } finally {
+    cap.restore();
+  }
+});
+
+__section('ui / give up');
+
+test('ui / give up', 'give-up warning counts prior give-ups with singular/plural wording and is absent on the first time', async () => {
+  const base = { scaleId: null, name: 'User Gave Up', timeWorked: 0, goal: 0, duration: 0, tasks: [] };
+  await withApp({ storage: seedLocal({}) }, async (h) => {
+    click(h.document.getElementById('btn-give-up'));
+    await h.settle(2);
+    eq(h.document.getElementById('modal-title').textContent, 'Give up?');
+    eq(h.document.getElementById('modal-body').textContent.includes('Warning: You have already given up'), false, 'no warning before any give-up');
+    eq(h.document.getElementById('btn-submit').style.display, 'none', 'main submit hidden for give-up modal');
+  });
+  for (const [count, text] of [[1, 'Warning: You have already given up 1 time.'], [2, 'Warning: You have already given up 2 times.']]) {
+    const statistics = {};
+    for (let i = 0; i < count; i += 1) {
+      statistics[`g${i}`] = { ...base, id: `g${i}`, start: new Date(NOW - (i + 1) * DAY).toISOString() };
+    }
+    await withApp({ storage: seedLocal({ statistics }) }, async (h) => {
+      click(h.document.getElementById('btn-give-up'));
+      await h.settle(2);
+      includes(h.document.getElementById('modal-body').textContent, text, 'warning wording');
+    });
+  }
+});
+
+test('ui / give up', 'an incorrect confirmation shakes the input, clears the animation after 300ms, and records nothing', async () => {
+  await withApp({ storage: seedLocal({}) }, async (h) => {
+    click(h.document.getElementById('btn-give-up'));
+    await h.settle(2);
+    const input = h.document.getElementById('give-up-confirmation');
+    input.value = 'not yet';
+    click(h.document.getElementById('btn-give-up-bell'));
+    await h.settle(2);
+    eq(input.style.animation, 'shake 0.3s', 'shake applied');
+    ok(h.document.getElementById('modal').classList.contains('active'), 'modal stays open');
+    deepEq(readStatistics(h), {}, 'no give-up recorded');
+    ok(!h.audioPlays.includes('ring.mp3'), 'bell did not ring');
+    await h.advance(320);
+    await h.settle(2);
+    eq(input.style.animation, '', 'shake animation cleared');
+  });
+});
+
+test('ui / give up', 'valid confirmation (case/space-insensitive) stops a running task, rings, saves the give-up, locks out, and ticks the countdown', async () => {
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Essay', 0, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+    await h.advance(2200);
+    await h.settle();
+    click(doc.getElementById('btn-give-up'));
+    await h.settle(2);
+    doc.getElementById('give-up-confirmation').value = '  I GIVE UP  ';
+    click(doc.getElementById('btn-give-up-bell'));
+    await h.settle();
+    await h.advance(20);
+    await h.settle(3);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes after ringing');
+    const stats = Object.values(readStatistics(h));
+    const giveUps = stats.filter((entry) => entry.name === 'User Gave Up');
+    eq(giveUps.length, 1, 'one give-up recorded');
+    eq(giveUps[0].scaleId, null);
+    eq(giveUps[0].timeWorked, 0);
+    eq(readV2Tasks(h).t1.running, false, 'running task stopped');
+    ok(readV2Tasks(h).t1.times.s1.elapsed >= 2, 'elapsed committed when give-up stopped the task');
+    ok(h.audioPlays.includes('ring.mp3'), 'bell sound requested');
+    const overlay = doc.getElementById('give-up-lockout-overlay');
+    ok(overlay && overlay.classList.contains('visible'), 'lockout overlay shown');
+    ok(doc.querySelector('main').classList.contains('give-up-locked'), 'main locked');
+    eq(doc.getElementById('btn-give-up').disabled, true, 'give-up button disabled');
+    const firstCountdown = doc.getElementById('give-up-lockout-countdown').textContent;
+    ok(firstCountdown.length > 0, 'countdown rendered');
+    await h.advance(1100);
+    await h.settle(3);
+    const secondCountdown = doc.getElementById('give-up-lockout-countdown').textContent;
+    ok(secondCountdown !== firstCountdown, 'countdown updates every second');
+    includes(overlay.textContent, 'You have given up 1 time.');
+  });
+});
+
+__section('ui / tasks');
+
+test('ui / tasks', 'editing a running task is blocked with an alert and leaves the timer running', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Busy task') } }) }, async (h) => {
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+    ok(h.document.body.classList.contains('active'), 'timer running');
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    ok(h.alertMessages.some((m) => m === 'Please stop the task before editing it.'), h.alertMessages.join('|'));
+    eq(h.document.getElementById('modal').classList.contains('active'), false, 'edit modal not opened');
+    eq(readV2Tasks(h).t1.running, true, 'task still running');
+  });
+});
+
+test('ui / tasks', 'habit checkbox toggles the visible field groups; declining type-change confirm aborts and keeps progress', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Standard', 600, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    h.controls.confirm = () => false;
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    eq(doc.getElementById('habit-view').style.display, 'none', 'habit fields hidden for standard task');
+    eq(doc.getElementById('standard-view').style.display, 'block', 'standard fields visible');
+    const habitCheckbox = doc.getElementById('modal-isHabit');
+    toggleCheckbox(habitCheckbox, true);
+    eq(doc.getElementById('habit-view').style.display, 'block', 'habit fields shown after toggle');
+    eq(doc.getElementById('standard-view').style.display, 'none', 'standard fields hidden after toggle');
+    toggleCheckbox(habitCheckbox, false);
+    eq(doc.getElementById('habit-view').style.display, 'none', 'toggling back hides habit fields');
+    eq(doc.getElementById('standard-view').style.display, 'block');
+    toggleCheckbox(habitCheckbox, true);
+    doc.getElementById('modal-taskName').value = 'Changed';
+    doc.getElementById('modal-session-duration').value = '45min';
+    doc.getElementById('modal-completed-s1').value = '2';
+    doc.getElementById('modal-target-s1').value = '4';
+    doc.getElementById('modal-elapsed-s1').value = '10min';
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    ok(h.confirmMessages.some((m) => m === 'Changing the task type will reset your current progress for this task. Are you sure you want to continue?'), h.confirmMessages.join('|'));
+    ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open when confirm declined');
+    const stored = readV2Tasks(h).t1;
+    eq(stored.isHabit, false, 'type unchanged');
+    eq(stored.name, 'Standard', 'name unchanged');
+    deepEq({ elapsed: stored.times.s1.elapsed, goal: stored.times.s1.goal }, { elapsed: 600, goal: 3600 }, 'progress unchanged');
+  });
+});
+
+test('ui / tasks', 'accepting type change saves habit sessions, target, session duration and computed goal', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Standard', 600, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    h.controls.confirm = () => true;
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    toggleCheckbox(doc.getElementById('modal-isHabit'), true);
+    doc.getElementById('modal-taskName').value = 'Habit now';
+    doc.getElementById('modal-session-duration').value = '45min';
+    doc.getElementById('modal-completed-s1').value = '2';
+    doc.getElementById('modal-target-s1').value = '4';
+    doc.getElementById('modal-elapsed-s1').value = '10min';
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    eq(h.confirmMessages.length, 1, 'confirm asked once');
+    const stored = readV2Tasks(h).t1;
+    eq(stored.name, 'Habit now');
+    eq(stored.isHabit, true);
+    eq(stored.sessionDuration, 2700);
+    eq(stored.times.s1.elapsed, 600, 'elapsed preserved');
+    eq(stored.times.s1.sessions, 2, 'sessions saved');
+    eq(stored.times.s1.targetSessions, 4, 'target saved');
+    eq(stored.times.s1.goal, 10800, 'goal computed from sessions × duration');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closed after save');
+    ok(cardOf(h, 't1').querySelector('.btn-snap'), 'habit card now has +1');
+  });
+});
+
+test('ui / tasks', 'declining type change while creating removes the unsaved draft and keeps the modal open', async () => {
+  await withApp({ storage: seedLocal({}) }, async (h) => {
+    const doc = h.document;
+    h.controls.confirm = () => false;
+    click(qa(doc, '#task-list-container > .task').find((el) => el.textContent.includes('+ New Task')));
+    await h.settle(2);
+    doc.getElementById('modal-taskName').value = 'Draft habit';
+    toggleCheckbox(doc.getElementById('modal-isHabit'), true);
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    eq(h.confirmMessages.length, 1, 'confirm asked');
+    ok(doc.getElementById('modal').classList.contains('active'), 'creation modal stays open');
+    deepEq(readV2Tasks(h), {}, 'draft not persisted');
+    eq(cardOf(h, 't1'), undefined);
+    eq(qa(doc, '#task-list-container > .task[data-task-id]').length, 0, 'no draft card rendered');
+    click(doc.getElementById('modal-cancel'));
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'cancel closes creation modal');
+  });
+});
+
+test('ui / tasks', 'invalid duration input keeps the edit modal open, leaves stored values untouched, and flags validity', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Timed', 600, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    const goalInput = doc.getElementById('modal-task-s1-goal');
+    goalInput.value = 'not a duration';
+    doc.getElementById('modal-taskName').value = 'Should not save';
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open');
+    ok(goalInput.validationMessage.includes('Enter a duration'), goalInput.validationMessage);
+    eq(goalInput._reportedValidity, true, 'reportValidity requested');
+    eq(readV2Tasks(h).t1.name, 'Timed', 'stored task unchanged');
+    eq(readV2Tasks(h).t1.times.s1.goal, 3600, 'goal unchanged');
+  });
+});
+
+test('ui / tasks', 'delete always saves and closes; declining keeps the task and accepting removes it from storage and UI', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Keep or drop', 0, 3600, { order: 0 }),
+    t2: mkTask('t2', 'Other', 0, 3600, { order: 1 }),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    const doc = h.document;
+    h.controls.confirm = () => false;
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    click(doc.getElementById('delete-button'));
+    await h.settle();
+    eq(h.confirmMessages.at(-1), 'Are you sure you want to delete "Keep or drop"', 'delete confirm names task');
+    ok(readV2Tasks(h).t1, 'declined delete keeps task');
+    ok(cardOf(h, 't1'), 'declined delete keeps card');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes even when declined');
+    h.controls.confirm = () => true;
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    click(doc.getElementById('delete-button'));
+    await h.settle();
+    eq(readV2Tasks(h).t1, undefined, 'accepted delete removes task from storage');
+    eq(cardOf(h, 't1'), undefined, 'accepted delete removes card');
+    ok(cardOf(h, 't2'), 'other task remains');
+  });
+});
+
+test('ui / tasks', 'Move Up appears only past the first task, swaps orders, persists both, and closes the modal', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'First', 0, 3600, { order: 0 }),
+    t2: mkTask('t2', 'Second', 0, 3600, { order: 1 }),
+    t3: mkTask('t3', 'Third', 0, 3600, { order: 2 }),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    const doc = h.document;
+    click(cardOf(h, 't1').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    eq(doc.getElementById('move-up-button'), null, 'first task has no Move Up');
+    click(doc.getElementById('modal-cancel'));
+    click(cardOf(h, 't3').querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    ok(doc.getElementById('move-up-button'), 'non-first task has Move Up');
+    click(doc.getElementById('move-up-button'));
+    await h.settle();
+    const stored = readV2Tasks(h);
+    eq(stored.t3.order, 1, 'moved task takes previous order');
+    eq(stored.t2.order, 2, 'previous task moves down');
+    eq(stored.t1.order, 0, 'unrelated task unchanged');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes after moving');
+    deepEq(taskCards(h).map((c) => c.dataset.taskId), ['t1', 't3', 't2'], 'rendered order updated');
+  });
+});
+
+test('ui / tasks', 'clicking a progress row expands its group without starting the timer', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Progress', 1800, 3600) } }) }, async (h) => {
+    const card = cardOf(h, 't1');
+    const row = card.querySelector('.task-progress-row');
+    ok(row, 'progress row present');
+    eq(row.classList.contains('expanded'), false);
+    eq(row.getAttribute('aria-expanded'), 'false');
+    click(row);
+    await h.settle(2);
+    ok(cardOf(h, 't1') === card, 'row click does not rebuild the card');
+    const rowAfter = card.querySelector('.task-progress-row');
+    eq(rowAfter.classList.contains('expanded'), true, 'row expanded');
+    eq(rowAfter.getAttribute('aria-expanded'), 'true', 'aria-expanded updated');
+    eq(h.document.body.classList.contains('active'), false, 'timer not started');
+    eq(readV2Tasks(h).t1.running, false, 'task not persisted as running');
+    ok(!h.worker.messagesFromApp.includes('start'), 'worker not started');
+    click(rowAfter);
+    await h.settle(2);
+    eq(card.querySelector('.task-progress-row').classList.contains('expanded'), false, 'second click collapses');
+  });
+});
+
+__section('ui / subtasks');
+
+function seedSubtaskTask(extra = {}, subtaskExtra = {}) {
+  const task = mkTask('t1', 'Parent task', 0, 3600, extra);
+  task.subtasks = {
+    sub1: {
+      id: 'sub1', name: 'Subtask', description: '', done: false,
+      deadline: null, cycle: null, ...subtaskExtra,
+    },
+  };
+  return task;
+}
+
+async function openFocusedFor(h, id = 't1') {
+  click(cardOf(h, id).querySelector('.open-task-button'));
+  await h.settle();
+  const root = h.document.getElementById('focused-task-root');
+  ok(root?.classList.contains('active'), 'focused view active');
+  return root;
+}
+
+async function openCreateSubtaskModal(h) {
+  const newSub = cardOf(h, 't1')?.querySelector('[data-action="new-subtask"]')
+    || qa(h.document, '#task-list-container > .task[data-task-id] .focused-new-subtask')[0];
+  ok(newSub, '+ New subtask control found');
+  click(newSub);
+  await h.settle(2);
+  eq(h.document.getElementById('modal-title').textContent, 'Create Subtask');
+}
+
+test('ui / subtasks', 'repeating subtasks require a deadline; cycle days fall back to 1 when blank', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Parent') } }) }, async (h) => {
+    const doc = h.document;
+    await openCreateSubtaskModal(h);
+    eq(doc.getElementById('modal-subtaskCycleLabel').style.display, 'none', 'cycle label hidden initially');
+    doc.getElementById('modal-subtaskName').value = 'Recurring';
+    toggleCheckbox(doc.getElementById('modal-subtaskCycle'), true);
+    eq(doc.getElementById('modal-subtaskCycleLabel').style.display, '', 'cycle label shown when checked');
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    eq(doc.getElementById('warning-modal').textContent, 'Deadline is required for repeating subtasks.');
+    eq(doc.getElementById('warning-field-modal').style.display, '', 'warning field visible');
+    ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open');
+    deepEq(readV2Tasks(h).t1.subtasks, {}, 'nothing saved yet');
+    doc.getElementById('modal-subtaskDeadline').value = '2026-03-20';
+    doc.getElementById('modal-subtaskCycleDays').value = '';
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    const stored = Object.values(readV2Tasks(h).t1.subtasks)[0];
+    ok(stored, 'subtask saved');
+    eq(stored.name, 'Recurring');
+    eq(stored.cycle, 1, 'blank/invalid cycle days default to 1');
+    eq(stored.deadline, new Date('2026-03-20').toISOString());
+    eq(stored.study, false);
+    eq(stored.studyDays, null);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closed after save');
+  });
+});
+
+test('ui / subtasks', 'study-day scheduling recommends spaced dates, handles near deadlines, and persists sorted selections', async () => {
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Parent') } }) }, async (h) => {
+    const doc = h.document;
+    await openCreateSubtaskModal(h);
+    doc.getElementById('modal-subtaskName').value = 'Exam prep';
+    doc.getElementById('modal-subtaskDeadline').value = '2026-03-20';
+    toggleCheckbox(doc.getElementById('modal-subtaskStudy'), true);
+    const container = doc.getElementById('modal-studyDaysContainer');
+    ok(container.style.display !== 'none', 'study container shown');
+    const boxes = qa(doc, '.study-day-cb');
+    eq(boxes.length, 10, 'one checkbox per day until deadline');
+    deepEq(boxes.filter((cb) => cb.checked).map((cb) => cb.value),
+      ['2026-03-10', '2026-03-11', '2026-03-13', '2026-03-17', '2026-03-18', '2026-03-19'],
+      'recommended spaced-repetition schedule');
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    const stored = Object.values(readV2Tasks(h).t1.subtasks)[0];
+    eq(stored.study, true);
+    deepEq(stored.studyDays.map((d) => d.date),
+      ['2026-03-10', '2026-03-11', '2026-03-13', '2026-03-17', '2026-03-18', '2026-03-19'], 'saved sorted study days');
+    ok(stored.studyDays.every((d) => d.completed === false), 'new study days not completed');
+
+    await openCreateSubtaskModal(h);
+    doc.getElementById('modal-subtaskName').value = 'Too soon';
+    toggleCheckbox(doc.getElementById('modal-subtaskStudy'), true);
+    eq(doc.getElementById('modal-studyDaysContainer').textContent.includes('Please set a deadline'), true, 'prompt without deadline');
+    changeValue(doc.getElementById('modal-subtaskDeadline'), '2026-03-10');
+    eq(qa(doc, '.study-day-cb').length, 0, 'no checkboxes when deadline is today');
+    includes(doc.getElementById('modal-studyDaysContainer').textContent, 'Deadline is too soon to schedule upcoming study days.');
+    toggleCheckbox(doc.getElementById('modal-subtaskStudy'), false);
+    eq(doc.getElementById('modal-studyDaysContainer').style.display, 'none', 'unchecking study hides container');
+    eq(doc.getElementById('modal-studyDaysContainer').innerHTML, '', 'container cleared when hidden');
+  });
+});
+
+test('ui / subtasks', 'editing a completed study day shows Done + Undo; Undo clears the completed flag and saves it', async () => {
+  const task = seedSubtaskTask({}, {
+    name: 'Study me', study: true,
+    deadline: '2026-03-20T00:00:00.000Z',
+    studyDays: [
+      { date: '2026-03-10', completed: true },
+      { date: '2026-03-11', completed: false },
+    ],
+  });
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const doc = h.document;
+    await openFocusedFor(h);
+    click(doc.querySelector('#focused-task-root .focused-subtask-gear'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Edit Subtask');
+    const boxes = qa(doc, '.study-day-cb');
+    eq(boxes.length, 10, 'all days up to the deadline rendered');
+    deepEq(boxes.filter((cb) => cb.checked).map((cb) => cb.value), ['2026-03-10', '2026-03-11'],
+      'only the existing study days are checked');
+    const firstBox = boxes.find((cb) => cb.value === '2026-03-10');
+    const secondBox = boxes.find((cb) => cb.value === '2026-03-11');
+    eq(firstBox.getAttribute('data-completed'), 'true');
+    eq(secondBox.getAttribute('data-completed'), 'false');
+    const firstRow = firstBox.parentElement.parentElement;
+    includes(firstRow.textContent, '(Done)', 'done marker shown');
+    const label = firstBox.closest('label');
+    includes(label.style.textDecoration, 'line-through', 'completed label struck through');
+    const undo = firstRow.querySelector('.study-undo');
+    ok(undo, 'Undo control shown for completed day');
+    eq(secondBox.parentElement.parentElement.querySelector('.study-undo'), null, 'no Undo for incomplete day');
+    click(undo);
+    eq(firstBox.getAttribute('data-completed'), 'false', 'Undo clears data-completed');
+    eq(label.style.textDecoration, 'none', 'strikethrough removed');
+    eq(firstRow.textContent.includes('(Done)'), false, 'Done text removed');
+    eq(undo.style.display, 'none', 'Undo link hidden');
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    const saved = readV2Tasks(h).t1.subtasks.sub1;
+    deepEq(saved.studyDays, [
+      { date: '2026-03-10', completed: false },
+      { date: '2026-03-11', completed: false },
+    ], 'Undo persisted; later unchecked days are not added');
+    eq(doc.getElementById('modal').classList.contains('active'), false);
+  });
+});
+
+test('ui / subtasks', 'toggling a one-off subtask schedules deletion after 5s; unchecking before then cancels the timer and saves done=false', async () => {
+  const task = seedSubtaskTask();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const doc = h.document;
+    await openFocusedFor(h);
+    let box = doc.querySelector('#focused-task-root .subtask-checkbox');
+    ok(box, 'subtask checkbox present');
+    box.checked = true;
+    fireEvent(box, 'change');
+    await h.settle();
+    ok(doc.querySelector('#focused-task-root .subtask-done'), 'row shown as done immediately');
+    await h.advance(2000);
+    await h.settle();
+    ok(readV2Tasks(h).t1.subtasks.sub1, 'not deleted before the 5s timer');
+    box = doc.querySelector('#focused-task-root .subtask-checkbox');
+    box.checked = false;
+    fireEvent(box, 'change');
+    await h.settle();
+    eq(readV2Tasks(h).t1.subtasks.sub1.done, false, 'uncheck saves done=false immediately');
+    await h.advance(6000);
+    await h.settle();
+    ok(readV2Tasks(h).t1.subtasks.sub1, 'cancelled timer does not delete the subtask');
+    ok(doc.querySelector('#focused-task-root .subtask-checkbox'), 'checkbox still rendered');
+  });
+});
+
+test('ui / subtasks', 'a one-off subtask left checked is deleted after 5 seconds', async () => {
+  const task = seedSubtaskTask();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    await openFocusedFor(h);
+    const box = h.document.querySelector('#focused-task-root .subtask-checkbox');
+    box.checked = true;
+    fireEvent(box, 'change');
+    await h.settle();
+    ok(readV2Tasks(h).t1.subtasks.sub1, 'still present immediately after checking');
+    await h.advance(5100);
+    await h.settle();
+    eq(readV2Tasks(h).t1.subtasks.sub1, undefined, 'deleted after timeout');
+    eq(h.document.querySelector('#focused-task-root .subtask-checkbox'), null, 'removed from focused view');
+  });
+});
+
+test('ui / subtasks', 'a repeating subtask checked rolls its deadline forward by the cycle and clears done after 5 seconds', async () => {
+  const task = seedSubtaskTask({}, { cycle: 3, deadline: '2026-03-20T00:00:00.000Z' });
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    await openFocusedFor(h);
+    const box = h.document.querySelector('#focused-task-root .subtask-checkbox');
+    box.checked = true;
+    fireEvent(box, 'change');
+    await h.settle();
+    ok(h.document.querySelector('#focused-task-root .cycle-subtask-done'), 'cycle done styling applied');
+    await h.advance(5100);
+    await h.settle();
+    const saved = readV2Tasks(h).t1.subtasks.sub1;
+    ok(saved, 'repeating subtask not deleted');
+    eq(saved.done, false, 'done reset after rollover');
+    eq(saved.cycle, 3, 'cycle preserved');
+    eq(saved.deadline, '2026-03-23T00:00:00.000Z', 'deadline advanced by 3 days');
+    ok(h.document.querySelector('#focused-task-root .subtask-checkbox'), 'subtask still rendered');
+  });
+});
+
+test('ui / subtasks', 'focused study button appears only when the next study day is due and marks that day complete', async () => {
+  const task = seedSubtaskTask({}, {
+    name: 'Study later', study: true,
+    deadline: '2026-03-20T00:00:00.000Z',
+    studyDays: [
+      { date: '2026-03-10', completed: false },
+      { date: '2026-03-11', completed: false },
+    ],
+  });
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const doc = h.document;
+    const root = await openFocusedFor(h);
+    const doneBtn = root.querySelector('.btn-study-done');
+    ok(doneBtn, 'study-done button shown for today');
+    eq(doneBtn.dataset.studyDate, '2026-03-10');
+    includes(root.textContent, 'Study: Today');
+    click(doneBtn);
+    await h.settle();
+    const saved = readV2Tasks(h).t1.subtasks.sub1;
+    deepEq(saved.studyDays, [
+      { date: '2026-03-10', completed: true },
+      { date: '2026-03-11', completed: false },
+    ], 'today marked complete in storage');
+    const after = doc.getElementById('focused-task-root');
+    eq(after.querySelector('.btn-study-done'), null, 'future study day is not actionable yet');
+    includes(after.textContent, 'Study: 11/03/2026');
+  });
+
+  const futureTask = seedSubtaskTask({}, {
+    name: 'Future only', study: true,
+    deadline: '2026-03-20T00:00:00.000Z',
+    studyDays: [{ date: '2026-03-12', completed: false }],
+  });
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: futureTask } }) }, async (h) => {
+    const root = await openFocusedFor(h);
+    eq(root.querySelector('.btn-study-done'), null, 'no study-done button before the scheduled date');
+    includes(root.textContent, 'Study: 12/03/2026');
+  });
+});
+
+test('ui / subtasks', 'focused subtask names/descriptions are escaped and the deadline tooltip shows safe task details', async () => {
+  const evilName = '<img src=x onerror=alert(1)> Study';
+  const evilDesc = '<b>desc</b>';
+  const task = seedSubtaskTask({}, {
+    name: evilName, description: evilDesc, cycle: 2, deadline: '2026-03-20T00:00:00.000Z',
+  });
+  task.name = 'Parent & <Task>';
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: task } }) }, async (h) => {
+    const doc = h.document;
+    const root = await openFocusedFor(h);
+    eq(root.querySelectorAll('img').length, 0, 'no element injected from subtask name');
+    eq(root.querySelectorAll('.subtask-description b').length, 0, 'no element injected from description');
+    includes(root.textContent, evilName);
+    includes(root.textContent, evilDesc);
+    const tag = root.querySelector('.subtask-deadline-tag');
+    ok(tag, 'deadline tag rendered');
+    includes(tag.textContent, '⟳', 'repeat marker included');
+    includes(tag.textContent, '20/03/2026');
+    includes(tag.style.backgroundColor, 'hsl(', 'deadline hue applied');
+    fireEvent(tag, 'mouseenter', { clientX: 200, clientY: 200 });
+    const tooltip = doc.getElementById('shared-tooltip');
+    ok(tooltip, 'tooltip rendered');
+    eq(tooltip.style.opacity, '1');
+    eq(tooltip.querySelectorAll('img').length, 0, 'no element injected in tooltip');
+    includes(tooltip.textContent, evilName);
+    includes(tooltip.textContent, 'Task: Parent & <Task>');
+    includes(tooltip.textContent, 'Due: 20/03/2026');
+    includes(tooltip.textContent, 'Repeats: Every 2 days');
+    fireEvent(tag, 'mouseleave');
+    eq(tooltip.style.opacity, '0');
+  });
+});
+
+__section('ui / focused view');
+
+test('ui / focused view', 'opening a task activates the dialog, makes page regions inert, hides the source card, focuses Back, and expands progress', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Deep work', 900, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    const sourceCard = cardOf(h, 't1');
+    const root = await openFocusedFor(h);
+    eq(root.classList.contains('active'), true);
+    ok(doc.body.classList.contains('focused-task-open'), 'body class set');
+    eq(doc.querySelector('header').inert, true, 'header inert');
+    eq(doc.querySelector('main').inert, true, 'main inert');
+    eq(cardOf(h, 't1').style.visibility, 'hidden', 'source card hidden');
+    eq(doc.activeElement?.classList.contains('focused-task-back'), true, 'Back button focused');
+    const rows = qa(root, '.task-progress-row');
+    ok(rows.length > 0, 'progress rows present');
+    ok(rows.every((row) => row.classList.contains('expanded')), 'focused progress rows expanded');
+    eq(rows.every((row) => row.getAttribute('aria-expanded') === 'true'), true);
+    eq(root.querySelector('.focused-task-name').textContent, 'Deep work');
+    ok(sourceCard, 'source card still tracked');
+  });
+});
+
+test('ui / focused view', 'closing via Back and via backdrop restores page state, source visibility, and focus', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Task') } }) }, async (h) => {
+    const doc = h.document;
+    let root = await openFocusedFor(h);
+    click(root.querySelector('.focused-task-back'));
+    await h.settle();
+    eq(root.classList.contains('active'), false, 'Back closes');
+    eq(doc.body.classList.contains('focused-task-open'), false, 'body class cleared');
+    eq(doc.querySelector('header').inert, false, 'header unlocked');
+    eq(doc.querySelector('main').inert, false, 'main unlocked');
+    ok(!cardOf(h, 't1').style.visibility, 'source card visible');
+    ok(doc.activeElement?.classList.contains('open-task-button'), 'focus restored to open button');
+    root = await openFocusedFor(h);
+    click(root.querySelector('.focused-backdrop'));
+    await h.settle();
+    eq(root.classList.contains('active'), false, 'backdrop closes');
+    eq(doc.querySelector('main').inert, false, 'main unlocked after backdrop');
+    ok(!cardOf(h, 't1').style.visibility, 'source visible after backdrop');
+  });
+});
+
+test('ui / focused view', 'Escape ignores an open modal, then closes the focused view once the modal is closed', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Task') } }) }, async (h) => {
+    const doc = h.document;
+    const root = await openFocusedFor(h);
+    click(root.querySelector('.focused-subtask-gear') || root.querySelector('.focused-task-gear'));
+    await h.settle(2);
+    ok(doc.getElementById('modal').classList.contains('active'), 'edit modal opened');
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await h.settle();
+    eq(root.classList.contains('active'), true, 'focused view stays open while modal is active');
+    click(doc.getElementById('modal-cancel'));
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closed');
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await h.settle();
+    eq(root.classList.contains('active'), false, 'Escape now closes focused view');
+    eq(doc.querySelector('main').inert, false, 'page restored');
+    ok(doc.activeElement?.classList.contains('open-task-button'), 'focus restored');
+  });
+});
+
+test('ui / focused view', '+1 updates habit sessions, + New subtask/gear open their modals, and timer button toggles from the dialog', async () => {
+  const habit = mkTask('t1', 'Pushups', 0, 3600, {
+    isHabit: true, sessionDuration: 1800,
+  });
+  habit.times.s1 = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 2 };
+  habit.subtasks = { sub1: { id: 'sub1', name: 'Set A', done: false, deadline: null, cycle: null } };
+  await withApp({ storage: seedLocal({ tasks: { t1: habit } }) }, async (h) => {
+    const doc = h.document;
+    const root = await openFocusedFor(h);
+    click(root.querySelector('.btn-snap'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.times.s1.sessions, 1, '+1 persists session');
+    const afterSnap = doc.getElementById('focused-task-root');
+    includes(afterSnap.textContent, '1 / 2');
+
+    click(afterSnap.querySelector('[data-task-action="new-subtask"]'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Create Subtask');
+    click(doc.getElementById('modal-cancel'));
+
+    click(doc.getElementById('focused-task-root').querySelector('.focused-subtask-gear'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Edit Subtask');
+    eq(doc.getElementById('modal-subtaskName').value, 'Set A');
+    click(doc.getElementById('modal-cancel'));
+
+    click(doc.getElementById('focused-task-root').querySelector('[data-task-action="timer"]'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'timer started from focused view');
+    eq(doc.getElementById('focused-task-root').querySelector('[data-task-action="timer"]').textContent, 'Stop timer');
+    click(doc.getElementById('focused-task-root').querySelector('[data-task-action="timer"]'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, false, 'timer stopped from focused view');
+    eq(doc.getElementById('focused-task-root').querySelector('[data-task-action="timer"]').textContent, 'Start timer');
+  });
+});
+
+test('ui / focused view', 'deleting the focused task from its edit modal closes the focused view cleanly', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Delete while open'), t2: mkTask('t2', 'Keep') } }) }, async (h) => {
+    const doc = h.document;
+    h.controls.confirm = () => true;
+    const root = await openFocusedFor(h);
+    click(root.querySelector('.focused-task-gear'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Edit Task');
+    click(doc.getElementById('delete-button'));
+    await h.settle();
+    eq(readV2Tasks(h).t1, undefined, 'task deleted');
+    eq(root.classList.contains('active'), false, 'focused view closed');
+    eq(doc.body.classList.contains('focused-task-open'), false, 'body class cleared');
+    eq(doc.querySelector('header').inert, false, 'header unlocked');
+    eq(doc.querySelector('main').inert, false, 'main unlocked');
+    eq(doc.querySelector('#focused-task-root .focused-task-card.active'), null, 'dialog inactive');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'edit modal closed');
+  });
+});
+
+__section('ui / time scales');
+
+test('ui / time scales', 'Show/Hide Details toggles the detail blocks and a progress block expands and collapses the scale group', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'T', 1800, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    await h.settle(3);
+    const blocks = () => qa(doc, '.time-scale[data-scale-id="s1"] .time-scale-progress-block');
+    const details = () => blocks().filter((b) => b.classList.contains('detail'));
+    eq(blocks().length, 5, 'five progress blocks');
+    eq(details().length, 2, 'two detail blocks');
+    ok(details().every((b) => b.style.display === 'none'), 'detail blocks hidden initially');
+    const toggle = doc.getElementById('toggle-details-button');
+    eq(toggle.textContent, 'Show Details');
+    click(toggle);
+    eq(toggle.textContent, 'Hide Details');
+    ok(details().every((b) => b.style.display === 'grid'), 'detail blocks shown');
+    eq(blocks().every((b) => b.classList.contains('expanded')), true, 'groups expanded with details');
+    eq(blocks().every((b) => b.getAttribute('aria-expanded') === 'true'), true);
+    click(toggle);
+    await h.advance(1000);
+    await h.settle(4);
+    eq(toggle.textContent, 'Show Details');
+    ok(details().every((b) => b.style.display === 'none'), 'detail blocks hidden again');
+    eq(blocks().every((b) => b.classList.contains('expanded')), false, 'groups collapsed with details');
+
+    const tasksBlock = blocks().find((b) => b.dataset.progressLabel === 'Tasks');
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    const morph = await import(h.moduleUrl('src/progress-morph.js'));
+    eq(tasksBlock.classList.contains('expanded'), false);
+    click(tasksBlock);
+    ok(tasksBlock.classList.contains('expanded'), 'clicked block expanded');
+    eq(tasksBlock.getAttribute('aria-expanded'), 'true');
+    ok(morph.expandedProgressGroups.has('time-scale:s1'), 'group key recorded as expanded');
+    eq(blocks().every((b) => b.classList.contains('expanded')), true, 'all blocks in the group expanded');
+    click(tasksBlock);
+    eq(tasksBlock.classList.contains('expanded'), false, 'second click collapses the group');
+    eq(tasksBlock.getAttribute('aria-expanded'), 'false');
+    eq(morph.expandedProgressGroups.has('time-scale:s1'), false, 'group key removed');
+    void ctx;
+  });
+});
+
+test('ui / time scales', 'adding a scale while a task runs resets its baseline so only post-reset time is committed', async () => {
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Focus', 600, 3600) } }),
+  }, async (h) => {
+    const doc = h.document;
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'task started');
+    const initialStartedAt = readV2Tasks(h).t1.startedAt;
+    await h.advance(2000);
+    await h.settle();
+    const addCard = qa(doc, '#time-scale-list-container > .time-scale')
+      .find((el) => el.textContent.includes('+ New Time Scale'));
+    click(addCard);
+    await h.settle();
+    const afterAdd = readV2Tasks(h).t1;
+    const newScaleId = Object.keys(afterAdd.times).find((id) => id !== 's1');
+    ok(newScaleId, 'new scale added to task times');
+    deepEq(afterAdd.times[newScaleId], { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 });
+    ok(afterAdd.startedAt >= initialStartedAt + 2000 && afterAdd.startedAt <= initialStartedAt + 2100,
+      `running session start reset when the scale was added (was ${initialStartedAt}, now ${afterAdd.startedAt})`);
+    const baselineElapsed = afterAdd.timerBaseline.s1.elapsed;
+    ok(baselineElapsed >= 601 && baselineElapsed <= 603, `baseline keeps live elapsed at reset, got ${baselineElapsed}`);
+    eq(baselineElapsed, afterAdd.times.s1.elapsed, 'baseline matches the task elapsed at reset');
+    ok(afterAdd.timerBaseline[newScaleId], 'new scale present in timerBaseline');
+    eq(afterAdd.timerBaseline[newScaleId].elapsed, 0, 'new scale baseline starts at zero');
+
+    await h.advance(1500);
+    await h.settle();
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle();
+    const stopped = readV2Tasks(h).t1;
+    eq(stopped.running, false, 'stopped');
+    ok(stopped.times.s1.elapsed >= baselineElapsed + 1 && stopped.times.s1.elapsed <= baselineElapsed + 2,
+      `only the 1.5s after adding the scale is added to the reset baseline ${baselineElapsed}, got ${stopped.times.s1.elapsed}`);
+    ok(stopped.times[newScaleId].elapsed >= 1 && stopped.times[newScaleId].elapsed <= 2,
+      `new scale gets only post-reset time, got ${stopped.times[newScaleId].elapsed}`);
+  });
+});
+
+test('ui / time scales', 'invalid edits alert and keep the modal; declined deletes keep the scale; the statistics icon opens scale statistics', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Task', 600, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    const card = qa(doc, '.time-scale[data-scale-id="s1"]')[0];
+    click(card.querySelector('[data-action="edit"]'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Edit Time Scale');
+    doc.getElementById('modal-timeScaleName').value = '';
+    click(doc.getElementById('btn-submit'));
+    await h.settle();
+    ok(h.alertMessages.includes('Invalid input.'), h.alertMessages.join('|'));
+    ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open after invalid input');
+    const storedScales = () => h.storage.json('time-manager:v2:timeScales') || h.storage.json('timeScales');
+    eq(storedScales().s1.name, 'Daily', 'scale unchanged');
+    click(doc.getElementById('modal-cancel'));
+
+    h.controls.confirm = () => false;
+    click(qa(doc, '.time-scale[data-scale-id="s1"] [data-action="edit"]')[0]);
+    await h.settle(2);
+    click(doc.getElementById('delete-button'));
+    await h.settle();
+    eq(h.confirmMessages.at(-1), 'Are you sure you want to delete "Daily"', 'delete confirm names the scale');
+    eq(storedScales().s1.name, 'Daily', 'declined delete keeps the scale');
+    ok(qa(doc, '.time-scale[data-scale-id="s1"]')[0], 'scale card still rendered');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal always closes after delete attempt');
+
+    click(qa(doc, '.time-scale[data-scale-id="s1"] .stats-icon')[0]);
+    await h.settle(3);
+    ok(doc.getElementById('modal').classList.contains('active'), 'statistics modal opened');
+    eq(doc.getElementById('modal-title').textContent, 'Statistics for Daily');
+    includes(doc.getElementById('modal-body').textContent, 'Work by task');
+    includes(doc.getElementById('modal-body').textContent, 'Task');
+  });
+});
+
+test('ui / time scales', 'a low-free-time boot opens the time alert, Got it closes it, and the next tick does not reopen it', async () => {
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Huge', 0, 72000) } }),
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(4);
+    await h.advance(40);
+    await h.settle(4);
+    const modal = doc.getElementById('modal');
+    ok(modal.classList.contains('active'), 'time alert modal opened');
+    ok(modal.classList.contains('time-alert'), 'time-alert class applied');
+    includes(doc.getElementById('modal-title').textContent, 'short today');
+    ok(doc.querySelector('#modal-body .ta-chart'), 'alert chart rendered');
+    eq(doc.getElementById('btn-submit').innerText, 'Got it');
+    click(doc.getElementById('btn-submit'));
+    eq(modal.classList.contains('active'), false, 'Got it closes the alert');
+    eq(modal.classList.contains('time-alert'), false, 'time-alert class removed');
+    await h.advance(1200);
+    await h.settle(4);
+    eq(modal.classList.contains('active'), false, 'alert does not reopen on the next tick');
+    ok(!modal.classList.contains('time-alert'));
+  });
+});
+
+test('ui / time scales', 'streak badges reflect inactive, active, and completed states and finished tasks add one to the streak', async () => {
+  const badgeOf = (h) => qa(h.document, '.time-scale[data-scale-id="s1"] .streak-badge')[0];
+  const settleScales = async (h) => {
+    await h.settle(3);
+    await h.advance(40);
+    await h.settle(4);
+  };
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Half', 1800, 3600) } }) }, async (h) => {
+    await settleScales(h);
+    const badge = badgeOf(h);
+    ok(badge.classList.contains('inactive'), 'no stats and incomplete -> inactive');
+    eq(badge.classList.contains('active'), false);
+    eq(badge.classList.contains('completed'), false);
+    eq(badge.querySelector('.streak-number').textContent, '0');
+  });
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Done', 3600, 3600) } }) }, async (h) => {
+    await settleScales(h);
+    const badge = badgeOf(h);
+    ok(badge.classList.contains('active'), 'finished task -> active');
+    ok(badge.classList.contains('completed'), 'finished task -> completed');
+    eq(badge.classList.contains('inactive'), false);
+    eq(badge.querySelector('.streak-number').textContent, '1', 'finished task adds 1 to the streak');
+  });
+  const statistics = {
+    a: { id: 'a', name: 'Daily', scaleId: 's1', start: new Date(NOW - 2 * 86400000).toISOString(), duration: 1, goal: 100, timeWorked: 100, tasks: [{ id: 't1', elapsed: 100, goal: 100 }] },
+    b: { id: 'b', name: 'Daily', scaleId: 's1', start: new Date(NOW - 1 * 86400000).toISOString(), duration: 1, goal: 100, timeWorked: 100, tasks: [{ id: 't1', elapsed: 100, goal: 100 }] },
+  };
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Fresh', 0, 3600) }, statistics }) }, async (h) => {
+    await settleScales(h);
+    const badge = badgeOf(h);
+    ok(badge.classList.contains('active'), 'recorded stats -> active');
+    eq(badge.classList.contains('inactive'), false);
+    eq(badge.classList.contains('completed'), false, 'incomplete current scale is not completed');
+    eq(badge.querySelector('.streak-number').textContent, '2', 'two completed past cycles');
+  });
+});
+
+__section('ui / agenda');
+
+function fireAgendaTable(h, type, target) {
+  const table = h.document.getElementById('agenda-table');
+  ok(table, 'agenda table present');
+  table.dispatchEvent({
+    type, target, currentTarget: table, bubbles: true,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this._stopped = true; },
+  });
+}
+
+function finishAgendaDrag(h) {
+  h.document.dispatchEvent({
+    type: 'mouseup', target: h.document.body, currentTarget: h.document, bubbles: true,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this._stopped = true; },
+  });
+}
+
+function agendaCellByIso(h, iso) {
+  return qa(h.document, '.agenda-cell').find((c) => c.dataset.iso === iso);
+}
+
+test('ui / agenda', 'busy dragging previews slots live with no storage write until mouseup, then persists the day node', async () => {
+  await withApp({ now: NOW, storage: seedLocal({}) }, async (h) => {
+    const doc = h.document;
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    const from = agendaCellByIso(h, localIso(h, 10, 0));
+    const to = agendaCellByIso(h, localIso(h, 10, 15));
+    ok(from && to, 'cells found');
+    const snapshot = () => JSON.stringify({
+      nested: h.storage.json('time-manager:v2:agenda') || {},
+      legacy: h.storage.getItem('agenda'),
+    });
+    const before = snapshot();
+    fireAgendaTable(h, 'mousedown', from);
+    eq(ctx.app.isEditingAgenda, true, 'editing flag set on mousedown');
+    fireAgendaTable(h, 'mouseover', to);
+    ok(ctx.app.previewAgenda, 'preview map created');
+    eq(ctx.app.previewAgenda[from.dataset.iso].busy, true, 'preview marks first slot busy');
+    eq(ctx.app.previewAgenda[to.dataset.iso].busy, true, 'preview marks hovered slot busy');
+    ok(from.style.backgroundColor === 'lightcoral' && to.style.backgroundColor === 'lightcoral',
+      `preview painted on cells (${from.style.backgroundColor}/${to.style.backgroundColor})`);
+    eq(snapshot(), before, 'no agenda persist during the drag');
+
+    finishAgendaDrag(h);
+    await h.settle(4);
+    eq(ctx.app.isEditingAgenda, false, 'editing flag cleared');
+    eq(ctx.app.previewAgenda, null, 'preview cleared');
+    const nested = h.storage.json('time-manager:v2:agenda') || {};
+    eq(nested?.['2026']?.['03']?.['10']?.['10:00']?.busy, true, 'first slot persisted');
+    eq(nested?.['2026']?.['03']?.['10']?.['10:15']?.busy, true, 'second slot persisted');
+    const fromAfter = agendaCellByIso(h, localIso(h, 10, 0));
+    eq(fromAfter.style.backgroundColor, 'lightcoral', 'painted after re-render');
+  });
+});
+
+test('ui / agenda', 'clicking a busy slot toggles it off and prunes the now-empty day node', async () => {
+  await withApp({ now: NOW, storage: seedLocal({}) }, async (h) => {
+    const iso = localIso(h, 10, 0);
+    dragAgenda(h, agendaCellByIso(h, iso), agendaCellByIso(h, iso));
+    await h.settle(4);
+    eq(h.storage.json('time-manager:v2:agenda')?.['2026']?.['03']?.['10']?.['10:00']?.busy, true, 'slot busy');
+    eq(agendaCellByIso(h, iso).style.backgroundColor, 'lightcoral');
+    dragAgenda(h, agendaCellByIso(h, iso), agendaCellByIso(h, iso));
+    await h.settle(4);
+    const nested = h.storage.json('time-manager:v2:agenda') || {};
+    eq(nested?.['2026']?.['03']?.['10'], undefined, 'empty day node pruned');
+    eq(agendaCellByIso(h, iso).style.backgroundColor, 'transparent', 'cell painted as free');
+    eq(qa(h.document, '.agenda-cell').find((c) => c.dataset.iso === iso)?.dataset.time, '40');
+  });
+});
+
+test('ui / agenda', 'mode buttons swap primary/secondary styles, Work drag paints selection, and work on an empty task list alerts', async () => {
+  await withApp({ now: NOW, storage: seedLocal({}) }, async (h) => {
+    const doc = h.document;
+    await h.settle(3);
+    const busyBtn = () => doc.getElementById('btn-mode-busy');
+    const workBtn = () => doc.getElementById('btn-mode-work');
+    ok(busyBtn().classList.contains('btn-primary'), 'Busy is primary by default');
+    eq(busyBtn().classList.contains('btn-secondary'), false);
+    eq(workBtn().classList.contains('btn-secondary'), true, 'Work is secondary by default');
+    click(workBtn());
+    await h.settle(3);
+    ok(workBtn().classList.contains('btn-primary'), 'Work becomes primary');
+    eq(workBtn().classList.contains('btn-secondary'), false);
+    eq(busyBtn().classList.contains('btn-primary'), false);
+    ok(busyBtn().classList.contains('btn-secondary'), 'Busy becomes secondary');
+    const from = agendaCellByIso(h, localIso(h, 9, 0));
+    const to = agendaCellByIso(h, localIso(h, 9, 15));
+    const snapshot = JSON.stringify(h.storage.json('time-manager:v2:agenda') || {});
+    fireAgendaTable(h, 'mousedown', from);
+    fireAgendaTable(h, 'mouseover', to);
+    eq(from.style.boxShadow, 'inset 0 0 0 2px #1976d2', 'selection outline painted');
+    eq(to.style.boxShadow, 'inset 0 0 0 2px #1976d2');
+    eq(from.style.backgroundColor, 'transparent', 'work drag does not paint busy preview');
+    finishAgendaDrag(h);
+    await h.settle(3);
+    ok(h.alertMessages.includes('Create a task first.'), h.alertMessages.join('|'));
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'no work modal without tasks');
+    eq(JSON.stringify(h.storage.json('time-manager:v2:agenda') || {}), snapshot, 'no agenda write');
+    eq(from.style.boxShadow, '', 'selection outline cleared');
+  });
+});
+
+test('ui / agenda', 'the work modal shows title/controls/available time and refuses a running task', async () => {
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Running', 600, 7200) } }) }, async (h) => {
+    const doc = h.document;
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'task running');
+    click(doc.getElementById('btn-mode-work'));
+    await h.settle(3);
+    const from = agendaCellByIso(h, localIso(h, 9, 0));
+    dragAgenda(h, from, from);
+    await h.settle(4);
+    eq(doc.getElementById('modal-title').textContent, 'Edit work (1 slot)');
+    includes(doc.getElementById('work-edit-task').textContent, '(running)');
+    ok(doc.getElementById('work-edit-task'), 'task select present');
+    ok(doc.getElementById('work-edit-duration'), 'duration input present');
+    ok(doc.getElementById('work-edit-agenda-only'), 'agenda-only checkbox present');
+    eq(qa(doc, 'input[name="work-edit-action"]').length, 2, 'add/remove radios present');
+    eq(doc.getElementById('work-edit-task').value, 't1');
+    includes(doc.getElementById('work-edit-available').textContent,
+      'Maximum available to add for this task: 00:15:00');
+    eq(doc.getElementById('work-edit-duration').value, '15min');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(3);
+    ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open');
+    eq(doc.getElementById('warning-modal').innerText, 'Please stop this task before editing its work.');
+    eq(doc.getElementById('warning-field-modal').style.display, 'block');
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 600, 'running task elapsed unchanged');
+    const nested = h.storage.json('time-manager:v2:agenda') || {};
+    eq(nested?.['2026']?.['03']?.['10'], undefined, 'no agenda work written');
+  });
+});
+
+test('ui / agenda', 'work edits reject zero/over-capacity adds, then accepted add and remove update elapsed and agenda', async () => {
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Worked', 600, 7200) } }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-mode-work'));
+    await h.settle(3);
+    let from = agendaCellByIso(h, localIso(h, 9, 0));
+    let to = agendaCellByIso(h, localIso(h, 9, 15));
+    dragAgenda(h, from, to);
+    await h.settle(4);
+    eq(doc.getElementById('modal-title').textContent, 'Edit work (2 slots)');
+    includes(doc.getElementById('work-edit-available').textContent,
+      'Maximum available to add for this task: 00:30:00');
+    const duration = () => doc.getElementById('work-edit-duration');
+    duration().value = '0';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('warning-modal').innerText, 'Please enter an amount greater than zero.');
+    ok(doc.getElementById('modal').classList.contains('active'));
+    duration().value = '31min';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('warning-modal').innerText,
+      'You can only add up to 00:30:00 for this task in the selected slots.');
+    ok(doc.getElementById('modal').classList.contains('active'));
+    eq(agendaWorkTotal(h), 0, 'rejected edits write nothing');
+    duration().value = '15min';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(4);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'accepted edit closes modal');
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 1500, 'add credits 15min');
+    eq(agendaWorkTotal(h), 900, 'agenda records 15min');
+
+    from = agendaCellByIso(h, localIso(h, 9, 0));
+    to = agendaCellByIso(h, localIso(h, 9, 15));
+    dragAgenda(h, from, to);
+    await h.settle(4);
+    eq(doc.getElementById('modal-title').textContent, 'Edit work (2 slots)');
+    const radios = qa(doc, 'input[name="work-edit-action"]');
+    const addRadio = radios.find((r) => r.value === 'add');
+    const removeRadio = radios.find((r) => r.value === 'remove');
+    addRadio.checked = false;
+    removeRadio.checked = true;
+    fireEvent(removeRadio, 'change');
+    includes(doc.getElementById('work-edit-available').textContent,
+      'Maximum work to remove for this task: 00:15:00');
+    duration().value = '20min';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('warning-modal').innerText,
+      'You can only remove up to 00:15:00 for this task in the selected slots.');
+    ok(doc.getElementById('modal').classList.contains('active'), 'over-removal rejected');
+    duration().value = '15min';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(4);
+    eq(doc.getElementById('modal').classList.contains('active'), false);
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 600, 'remove debits 15min');
+    eq(agendaWorkTotal(h), 0, 'agenda work removed');
+    eq(h.storage.json('time-manager:v2:agenda')?.['2026']?.['03']?.['10'], undefined, 'empty day pruned');
+  });
+});
+
+test('ui / agenda', 'agenda-only work edits record agenda work without changing task time or statistics', async () => {
+  const midnight = new Date(NOW); midnight.setHours(0, 0, 0, 0);
+  const statistics = {
+    stat1: {
+      id: 'stat1', name: 'Daily', scaleId: 's1', start: midnight.toISOString(), duration: 1,
+      goal: 3600, timeWorked: 600,
+      tasks: [{ id: 't1', name: 'Agenda only', elapsed: 600, rawElapsed: 600, goal: 7200 }],
+    },
+  };
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Agenda only', 600, 7200) }, statistics }),
+  }, async (h) => {
+    const doc = h.document;
+    const statsBefore = JSON.stringify(readStatistics(h));
+    const taskBefore = JSON.stringify(readV2Tasks(h).t1);
+    click(doc.getElementById('btn-mode-work'));
+    await h.settle(3);
+    const cell = agendaCellByIso(h, localIso(h, 9, 0));
+    dragAgenda(h, cell, cell);
+    await h.settle(4);
+    toggleCheckbox(doc.getElementById('work-edit-agenda-only'), true);
+    eq(doc.getElementById('work-edit-duration').value, '15min');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(4);
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closed');
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 600, 'task elapsed unchanged');
+    eq(JSON.stringify(readV2Tasks(h).t1), taskBefore, 'task record unchanged');
+    eq(agendaWorkTotal(h), 900, 'agenda work recorded');
+    eq(h.storage.json('time-manager:v2:agenda')?.['2026']?.['03']?.['10']?.['09:00']?.tasksWorked?.t1, 900);
+    eq(JSON.stringify(readStatistics(h)), statsBefore, 'statistics unchanged');
+  });
+});
+
+test('ui / agenda', 'agenda slot tooltips list Work done and per-task durations/percentages ordered by work, and hide on leave', async () => {
+  const iso = localIso(null, 10, 0);
+  const tasks = {
+    t1: mkTask('t1', 'Alpha', 0, 3600),
+    t2: mkTask('t2', 'Beta', 0, 3600),
+  };
+  const storage = {
+    timeScales: dailyScale(),
+    tasks,
+    statistics: {},
+    agenda: { [iso]: { iso, busy: false, tasksWorked: { t1: 600, t2: 300 } } },
+  };
+  await withApp({ now: NOW, storage }, async (h) => {
+    const doc = h.document;
+    await h.settle(4);
+    const cell = agendaCellByIso(h, iso);
+    ok(cell, 'worked slot cell found');
+    fireEvent(cell, 'mouseenter', { clientX: 300, clientY: 300 });
+    const tip = doc.getElementById('shared-tooltip');
+    ok(tip, 'tooltip created');
+    eq(tip.style.opacity, '1');
+    includes(tip.textContent, 'Work done');
+    includes(tip.textContent, 'Alpha');
+    includes(tip.textContent, 'Beta');
+    const rows = qa(tip, '.tt-task-row');
+    eq(rows.length, 3, 'summary row plus one row per task');
+    includes(rows[0].textContent, 'Work done');
+    includes(rows[0].textContent, '00:15:00');
+    includes(rows[0].textContent, '100.0%');
+    includes(rows[1].textContent, 'Alpha');
+    includes(rows[1].textContent, '00:10:00');
+    includes(rows[1].textContent, '66.7%');
+    includes(rows[2].textContent, 'Beta');
+    includes(rows[2].textContent, '00:05:00');
+    includes(rows[2].textContent, '33.3%');
+    ok(tip.querySelectorAll('.tt-progress-fill').length === 3, 'progress fills rendered');
+    fireEvent(cell, 'mouseleave');
+    eq(tip.style.opacity, '0', 'tooltip hidden on leave');
+  });
+});
+
+test('ui / agenda', 'the current-time line follows clock ticks, hides on other days, and shift controls move/reset the visible window', async () => {
+  await withApp({ now: NOW, storage: seedLocal({}) }, async (h) => {
+    const doc = h.document;
+    await h.settle(3);
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    const line = doc.getElementById('current-time-line');
+    ok(line, 'current-time line created');
+    eq(line.title, 'Current time');
+    eq(line.style.backgroundColor, '#ff4d4d');
+    eq(line.style.display, 'block', 'visible on today');
+    const table = doc.getElementById('agenda-table');
+    const row = table.rows[41];
+    const todayCell = row.cells[1];
+    eq(todayCell.dataset.iso, localIso(h, 10, 0), 'row 41 column 1 is today at 10:00');
+    table.offsetTop = 100;
+    table.offsetLeft = 50;
+    row.offsetTop = 200;
+    row.offsetHeight = 60;
+    todayCell.offsetLeft = 40;
+    todayCell.offsetWidth = 120;
+    await h.advance(1000);
+    await h.settle(3);
+    eq(line.style.display, 'block');
+    eq(line.style.top, '300px', 'top follows table+row offsets at minute zero');
+    eq(line.style.left, '90px', 'left follows table+cell offsets');
+    eq(line.style.width, '120px', 'width matches current day cell');
+
+    const headers = () => qa(doc, '.agenda-date-header').map((el) => el.textContent);
+    const initialHeaders = headers();
+    click(doc.querySelector('[data-action="shift-next"]'));
+    await h.settle(3);
+    eq(ctx.app.agendaOffsetDays, 1);
+    assert.notDeepEqual(headers(), initialHeaders, 'next day headers shown');
+    eq(line.style.display, 'none', 'line hidden when today is off-screen');
+    click(doc.querySelector('[data-action="shift-reset"]'));
+    await h.settle(3);
+    eq(ctx.app.agendaOffsetDays, 0);
+    deepEq(headers(), initialHeaders, 'reset restores today');
+    eq(line.style.display, 'block', 'line visible again on today');
+    click(doc.querySelector('[data-action="shift-prev"]'));
+    await h.settle(3);
+    eq(ctx.app.agendaOffsetDays, -1);
+    assert.notDeepEqual(headers(), initialHeaders, 'previous day headers shown');
+    eq(line.style.display, 'none', 'line hidden on previous day');
+    click(doc.querySelector('[data-action="shift-reset"]'));
+    await h.settle(3);
+    deepEq(headers(), initialHeaders);
+    eq(line.style.display, 'block');
+  });
+});
+
+__section('e2e / timer edge flows');
+
+test('e2e / timer edge flows', 'starting another task stops the running one first, commits its totals, then starts the new task', async () => {
+  await withApp({
+    now: NOW,
+    storage: seedLocal({
+      tasks: {
+        t1: mkTask('t1', 'First', 100, 3600, { order: 0 }),
+        t2: mkTask('t2', 'Second', 200, 3600, { order: 1 }),
+      },
+    }),
+  }, async (h) => {
+    const doc = h.document;
+    const firstCard = cardOf(h, 't1');
+    click(firstCard, firstCard.querySelector('.task-title'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'first task running');
+    await h.advance(2000);
+    await h.settle();
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 100, 'first task elapsed not written while running');
+    eq(agendaWorkTotal(h), 0, 'first task agenda not written while running');
+
+    const secondCard = cardOf(h, 't2');
+    click(secondCard, secondCard.querySelector('.task-title'));
+    await h.settle();
+    const afterSwitch = readV2Tasks(h);
+    eq(afterSwitch.t1.running, false, 'first task stopped before the second starts');
+    eq(afterSwitch.t1.timerBaseline, undefined, 'first task baseline cleared on stop');
+    ok(afterSwitch.t1.times.s1.elapsed >= 101 && afterSwitch.t1.times.s1.elapsed <= 103,
+      `first task committed its ~2s session, got ${afterSwitch.t1.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 1 && agendaWorkTotal(h) <= 3,
+      `first task agenda work committed on switch, got ${agendaWorkTotal(h)}`);
+    eq(afterSwitch.t2.running, true, 'second task running');
+    eq(afterSwitch.t2.times.s1.elapsed, 200, 'second task start leaves elapsed at baseline');
+    eq(afterSwitch.t2.timerBaseline.s1.elapsed, 200, 'second task baseline captured');
+    ok(afterSwitch.t2.startedAt >= NOW + 2000 && afterSwitch.t2.startedAt <= NOW + 2200,
+      `second task started at switch time, got ${afterSwitch.t2.startedAt}`);
+    ok(doc.body.classList.contains('active'), 'body stays active');
+    ok(cardOf(h, 't2').classList.contains('active'), 'second card active');
+    eq(cardOf(h, 't1').classList.contains('active'), false, 'first card inactive');
+
+    await h.advance(1500);
+    await h.settle();
+    click(cardOf(h, 't2'), cardOf(h, 't2').querySelector('.task-title'));
+    await h.settle();
+    const finalTasks = readV2Tasks(h);
+    eq(finalTasks.t2.running, false, 'second task stopped');
+    ok(finalTasks.t2.times.s1.elapsed >= 201 && finalTasks.t2.times.s1.elapsed <= 203,
+      `second task committed only its own ~1.5s, got ${finalTasks.t2.times.s1.elapsed}`);
+    eq(finalTasks.t1.times.s1.elapsed, afterSwitch.t1.times.s1.elapsed, 'first task totals untouched by the second session');
+    ok(agendaWorkTotal(h) >= 3 && agendaWorkTotal(h) <= 5,
+      `agenda contains both sessions (~3.5s), got ${agendaWorkTotal(h)}`);
+  });
+});
+
+test('e2e / timer edge flows', 'cycle rollover snapshots the expired cycle, carries the running session, and persists once with a refreshed baseline', async () => {
+  const todayMidnight = new Date(NOW);
+  todayMidnight.setHours(0, 0, 0, 0);
+  const yesterdayMidnight = new Date(todayMidnight);
+  yesterdayMidnight.setDate(yesterdayMidnight.getDate() - 1);
+
+  const makeData = () => ({
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: {
+          t1: mkTask('t1', 'Running', 60, 50, { order: 0 }),
+          t2: mkTask('t2', 'Other', 100, 50, { order: 1 }),
+        },
+        statistics: {},
+        agenda: {},
+      },
+    },
+  });
+
+  await withApp({
+    now: NOW,
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data: makeData() },
+  }, async (h) => {
+    await h.settle(6);
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle(8);
+    eq(h.sdk.data.users.u9.tasks.t1.running, true, 'task started');
+    await h.advance(2000);
+    await h.settle(6);
+
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    const updatesBefore = h.sdk.calls.update.length;
+    const setsBefore = h.sdk.calls.set.length;
+    ctx.app.store.getState().timeScales.s1.start = yesterdayMidnight.toISOString();
+    const checkAt = h.clock.now;
+    eq(timer.checkTimeScaleDone(), true, 'rollover detected');
+    await h.settle(10);
+
+    eq(h.sdk.calls.update.length - updatesBefore, 1, 'rollover persists in one multipath update');
+    eq(h.sdk.calls.set.length, setsBefore, 'rollover issues no set writes');
+    const updateCall = h.sdk.calls.update.at(-1);
+    eq(updateCall.path, 'users/u9', 'rollover update targets the user root');
+    deepEq(Object.keys(updateCall.updates).sort(), ['statistics', 'tasks', 'timeScales'],
+      'rollover update carries scales, tasks and the new statistic');
+
+    const user = h.sdk.data.users.u9;
+    eq(new Date(user.timeScales.s1.start).getTime(), todayMidnight.getTime(),
+      'scale advanced to the next cycle');
+    const t1 = user.tasks.t1;
+    eq(t1.running, true, 'running task stays running');
+    eq(t1.times.s1.sessions, 0, 'running task sessions reset for the new cycle');
+    const baselineElapsed = t1.times.s1.elapsed;
+    ok(baselineElapsed >= 61 && baselineElapsed <= 65,
+      `running session carried over (~62s), got ${baselineElapsed}`);
+    eq(t1.timerBaseline.s1.elapsed, baselineElapsed,
+      'persisted baseline matches the carried-over running time');
+    eq(t1.startedAt, t1.lastTimerUpdateAt, 'startedAt and lastTimerUpdateAt refreshed together');
+    ok(t1.startedAt >= checkAt && t1.startedAt <= checkAt + 50,
+      `startedAt refreshed to rollover time, got ${t1.startedAt} vs ${checkAt}`);
+    eq(user.tasks.t2.running, false, 'non-running task still stopped');
+    eq(user.tasks.t2.times.s1.elapsed, 0, 'non-running task elapsed reset');
+    eq(user.tasks.t2.times.s1.sessions, 0, 'non-running task sessions reset');
+
+    const stats = Object.values(user.statistics || {});
+    eq(stats.length, 1, 'one statistic snapshot written for the expired cycle');
+    const snapshot = stats[0];
+    eq(snapshot.scaleId, 's1', 'snapshot belongs to the scale');
+    eq(snapshot.name, 'Daily', 'snapshot keeps the scale name');
+    eq(snapshot.duration, 1, 'snapshot keeps the scale duration');
+    eq(snapshot.start, yesterdayMidnight.toISOString(), 'snapshot starts at the expired cycle start');
+    eq(snapshot.timeWorked, 100, 'snapshot holds the expired cycle work');
+    eq(snapshot.goal, 100, 'snapshot holds the expired cycle goal');
+    const snapT1 = snapshot.tasks.find((task) => task.id === 't1');
+    const snapT2 = snapshot.tasks.find((task) => task.id === 't2');
+    eq(snapT1?.elapsed, 0, 'session started after the expired cycle contributes zero to it');
+    eq(snapT2?.elapsed, 100, 'non-running task work is captured in the snapshot');
+
+    eq(ctx.app.startCounters.s1.elapsed, baselineElapsed, 'live counters continue from the refreshed baseline');
+    eq(ctx.app.startTime, t1.startedAt, 'live session start follows the rollover time');
+
+    const updatesAfterCheck = h.sdk.calls.update.length;
+    await h.advance(1500);
+    await h.settle(6);
+    eq(h.sdk.calls.update.length, updatesAfterCheck, 'post-rollover ticks write nothing');
+    eq(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed, baselineElapsed,
+      'stored elapsed stays at the refreshed baseline during ticks');
+
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle(8);
+    const stopped = h.sdk.data.users.u9.tasks.t1;
+    eq(stopped.running, false, 'stopped after rollover');
+    eq(stopped.timerBaseline, undefined, 'baseline cleared on final stop');
+    ok(stopped.times.s1.elapsed >= baselineElapsed + 1 && stopped.times.s1.elapsed <= baselineElapsed + 3,
+      `stop adds only post-rollover time to ${baselineElapsed}, got ${stopped.times.s1.elapsed}`);
+  });
+});
+
+test('e2e / timer edge flows', 'Reset while running zeroes task totals, keeps the timer running from a fresh baseline, and later ticks/stop write only new elapsed', async () => {
+  const oldStart = new Date(NOW);
+  oldStart.setDate(oldStart.getDate() - 2);
+  oldStart.setHours(0, 0, 0, 0);
+  const todayMidnight = new Date(NOW);
+  todayMidnight.setHours(0, 0, 0, 0);
+  const scales = { s1: { id: 's1', name: 'Daily', duration: 1, start: oldStart.toISOString() } };
+  const runningTask = mkTask('t1', 'Running', 600, 3600, { order: 0 });
+  runningTask.times.s1.sessions = 3;
+  const idleTask = mkTask('t2', 'Idle', 720, 3600, { order: 1 });
+  idleTask.times.s1.sessions = 2;
+
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ scales, tasks: { t1: runningTask, t2: idleTask } }),
+  }, async (h) => {
+    const doc = h.document;
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+    await h.advance(2000);
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'task running before reset');
+    ok(agendaWorkTotal(h) === 0, 'pre-reset work not persisted while running');
+
+    click(doc.getElementById('btn-reset'));
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Reset all work time?');
+    eq(doc.getElementById('btn-submit').innerText, 'Reset');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(8);
+
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'reset modal closed');
+    const stored = readV2Tasks(h);
+    eq(stored.t1.running, true, 'running task keeps running after reset');
+    ok(doc.body.classList.contains('active'), 'body stays active after reset');
+    eq(stored.t1.times.s1.elapsed, 0, 'running task elapsed zeroed');
+    eq(stored.t1.times.s1.sessions, 0, 'running task sessions zeroed');
+    eq(stored.t1.timerBaseline.s1.elapsed, 0, 'running task baseline refreshed to zero');
+    eq(stored.t1.startedAt, stored.t1.lastTimerUpdateAt, 'start anchors refreshed together');
+    ok(stored.t1.startedAt >= NOW + 2000 && stored.t1.startedAt <= NOW + 2300,
+      `running session restart time set at reset, got ${stored.t1.startedAt}`);
+    eq(stored.t2.running, false, 'idle task still stopped');
+    eq(stored.t2.times.s1.elapsed, 0, 'idle task elapsed zeroed');
+    eq(stored.t2.times.s1.sessions, 0, 'idle task sessions zeroed');
+    const storedScales = h.storage.json('time-manager:v2:timeScales') || h.storage.json('timeScales');
+    eq(new Date(storedScales.s1.start).getTime(), todayMidnight.getTime(), 'scale restarted today');
+
+    await h.advance(1500);
+    await h.settle();
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 0, 'ticks after reset still write nothing');
+
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle();
+    const stopped = readV2Tasks(h).t1;
+    eq(stopped.running, false, 'task stopped');
+    ok(stopped.times.s1.elapsed >= 1 && stopped.times.s1.elapsed <= 2,
+      `stop commits only the ~1.5s since reset, got ${stopped.times.s1.elapsed}`);
+    // resetAgendaAnchor keeps work already staged in the agenda cache before the
+    // reset and adds the new session on top of it (2s pre-reset + 1.5s post-reset).
+    ok(agendaWorkTotal(h) >= 3 && agendaWorkTotal(h) <= 4,
+      `agenda keeps the staged pre-reset work and adds post-reset work, got ${agendaWorkTotal(h)}`);
+  });
+});
+
+__section('e2e / remote sync');
+
+test('e2e / remote sync', 'elapsed-only remote updates patch task and scale nodes in place; structural remote changes rebuild only the affected view', async () => {
+  const makeData = ({ t1Name = 'Original', t1Elapsed = 0, scaleName = 'Daily', scaleDuration = 1 } = {}) => {
+    const scales = dailyScale();
+    scales.s1.name = scaleName;
+    scales.s1.duration = scaleDuration;
+    return {
+      users: {
+        u9: {
+          timeScales: scales,
+          tasks: {
+            t1: mkTask('t1', t1Name, t1Elapsed, 3600, { order: 0 }),
+            t2: mkTask('t2', 'Other', 0, 3600, { order: 1 }),
+          },
+          statistics: {},
+          agenda: {},
+        },
+      },
+    };
+  };
+
+  await withApp({
+    now: NOW,
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data: makeData() },
+  }, async (h) => {
+    await h.settle(6);
+    const doc = h.document;
+    const oldCard = cardOf(h, 't1');
+    const oldTitle = oldCard.querySelector('.task-title');
+    const oldBar = oldCard.querySelector('.task-progress-bar');
+    const oldScale = qa(doc, '.time-scale[data-scale-id="s1"]')[0];
+    const oldScaleProgress = oldScale.querySelector('.time-scale-progress-block');
+    ok(oldCard && oldBar && oldScale && oldScaleProgress, 'initial nodes captured');
+
+    h.sdk.replaceData(makeData({ t1Elapsed: 1800 }));
+    await h.settle(8);
+    const patchedCard = cardOf(h, 't1');
+    ok(patchedCard === oldCard, 'task card element patched in place (no rebuild)');
+    ok(patchedCard.querySelector('.task-title') === oldTitle, 'title node preserved');
+    ok(patchedCard.querySelector('.task-progress-bar') === oldBar, 'progress bar node preserved');
+    includes(oldBar.querySelector('.task-progress-percent').textContent, '50.0%',
+      'patched progress shows the remote elapsed');
+    const patchedScale = qa(doc, '.time-scale[data-scale-id="s1"]')[0];
+    ok(patchedScale === oldScale, 'scale card patched in place (no rebuild)');
+    ok(patchedScale.querySelector('.time-scale-progress-block') === oldScaleProgress,
+      'scale progress node preserved');
+
+    h.sdk.replaceData(makeData({ t1Name: 'Renamed remotely', t1Elapsed: 1800 }));
+    await h.settle(8);
+    const renamedCard = cardOf(h, 't1');
+    ok(renamedCard && renamedCard !== oldCard, 'structural task change rebuilds the task list');
+    eq(renamedCard.querySelector('.task-title').textContent, 'Renamed remotely', 'new title rendered');
+    includes(renamedCard.querySelector('.task-progress-percent').textContent, '50.0%',
+      'rebuilt card keeps the latest progress');
+    ok(qa(doc, '.time-scale[data-scale-id="s1"]')[0] === oldScale,
+      'task-only structural change leaves the scale card untouched');
+
+    h.sdk.replaceData(makeData({
+      t1Name: 'Renamed remotely', t1Elapsed: 1800, scaleName: 'Weekly', scaleDuration: 7,
+    }));
+    await h.settle(8);
+    const newScale = qa(doc, '.time-scale[data-scale-id="s1"]')[0];
+    ok(newScale && newScale !== oldScale, 'structural scale change rebuilds the scale card');
+    includes(newScale.textContent, 'Weekly', 'new scale name rendered');
+    ok(cardOf(h, 't1') === renamedCard, 'scale-only structural change leaves task cards untouched');
+  });
+});
+
+test('e2e / remote sync', 'a task started on another device resumes in memory and stopping it locally commits the away gap and agenda in one update', async () => {
+  const startedAt = NOW - 10 * MINUTE;
+  const baseTask = mkTask('t1', 'Remotely started', 0, 3600);
+  const runningTask = {
+    ...baseTask,
+    running: true,
+    startedAt,
+    lastTimerUpdateAt: startedAt,
+    agendaRecordedAt: startedAt,
+    timerBaseline: JSON.parse(JSON.stringify(baseTask.times)),
+  };
+  const data = {
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: { t1: runningTask },
+        statistics: {},
+        agenda: {},
+      },
+    },
+  };
+
+  await withApp({
+    now: NOW,
+    firebase: { user: { uid: 'u9', email: 'r@example.com' }, data },
+  }, async (h) => {
+    await h.settle(6);
+    ok(h.document.body.classList.contains('active'), 'boot resumes the remote running task');
+    ok(cardOf(h, 't1')?.classList.contains('active'), 'task card active');
+    const setsBefore = h.sdk.calls.set.length;
+    const updatesBefore = h.sdk.calls.update.length;
+    await h.advance(2000);
+    await h.settle(6);
+    eq(h.sdk.calls.set.length, setsBefore, 'resume and ticks issue no set writes');
+    eq(h.sdk.calls.update.length, updatesBefore, 'resume and ticks issue no update writes');
+    eq(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed, 0, 'stored elapsed still at baseline during the run');
+    const liveProgress = cardOf(h, 't1').querySelector('.task-progress-bar')?.dataset.progress;
+    ok(Number(liveProgress) > 0, `live progress includes the away gap (${liveProgress})`);
+
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle(8);
+    eq(h.sdk.calls.set.length, setsBefore, 'local stop issues no set writes');
+    eq(h.sdk.calls.update.length - updatesBefore, 1, 'local stop issues one multipath update');
+    const stopCall = h.sdk.calls.update.at(-1);
+    eq(stopCall.path, 'users/u9', 'stop update is rooted at the user');
+    const today = new Date(NOW);
+    const y = String(today.getFullYear());
+    const m = String(today.getMonth() + 1).padStart(2, '0');
+    const d = String(today.getDate()).padStart(2, '0');
+    deepEq(Object.keys(stopCall.updates).sort(), [`agenda/${y}/${m}/${d}`, 'tasks/t1'],
+      'stop update commits the task and the touched day node together');
+
+    const saved = h.sdk.data.users.u9.tasks.t1;
+    eq(saved.running, false, 'stopped remotely started task persisted');
+    eq(saved.timerBaseline, undefined, 'baseline removed on stop');
+    ok(saved.times.s1.elapsed >= 600 && saved.times.s1.elapsed <= 605,
+      `stop commits the 10min away gap plus ~2s, got ${saved.times.s1.elapsed}`);
+    const dayNode = h.sdk.data.users.u9.agenda?.[y]?.[m]?.[d] || {};
+    const work = Object.values(dayNode)
+      .reduce((sum, slot) => sum + Object.values(slot?.tasksWorked || {}).reduce((a, b) => a + b, 0), 0);
+    ok(work >= 600 && work <= 605, `agenda commits the away gap plus ~2s, got ${work}`);
+    eq(h.document.body.classList.contains('active'), false, 'body inactive after stop');
   });
 });
 
