@@ -30,7 +30,7 @@ Only code under `io/` deals with external persistence or Firebase auth.
 
 - `ui/` renders the interface and handles user input.
 - `core/` contains pure functions: durations, dates, statistics, agenda simulation, task calculations, and timer math.
-- `timer.js` manages the worker, ticking, resume, and catch-up by reading and writing through the store.
+- `timer.js` manages the worker, ticking, resume, and catch-up by reading and writing through the store. Running work is staged in memory on ticks; the backend is only written when a task starts and when it stops.
 - `io/store.js` is the state hub. Other modules ask it for data and submit changes through it.
 - `io/local-backend.js` and `io/firebase-backend.js` implement storage operations for their respective backends.
 - `io/auth.js` handles sign-up, login, logout, and session changes.
@@ -72,7 +72,17 @@ For example:
 agenda/2026/03/10/08:15
 ```
 
-Only slots containing busy blocks or recorded work need to be stored. Timer ticks and agenda edits can read or write individual days or slots.
+Only slots containing busy blocks or recorded work need to be stored. Agenda edits can read or write individual days or slots; the running timer writes the days it touched only when the task stops.
+
+## Timer persistence
+
+A running task causes exactly one backend write when it starts and one when it stops:
+
+1. **Start** persists the task once (`running: true`, `startedAt`, `lastTimerUpdateAt`, `agendaRecordedAt`, and a `timerBaseline` copy of the pre-session `times`). No agenda work is written at start.
+2. **Ticks** never write to the backend. Each tick recomputes the task's elapsed in memory from the baseline and stages the new agenda work in the store cache only (`stageAgendaDays`) so the UI stays live in place.
+3. **Stop** commits everything in one backend call (`saveTaskAndAgendaDays`): the final task (elapsed recomputed from the session start, `timerBaseline` removed) and every agenda day touched by the session. The final day nodes are rebuilt from the cache minus the temporary tick staging plus the full allocation from the session anchor to the stop time. On Firebase this is a single multi-path `update` under `users/{uid}` carrying the task and pruned day nodes.
+
+Resuming a task after a reload (or a remote start) also writes nothing. The away gap is staged in memory and only committed on stop. Legacy running tasks without a stored baseline derive it from the task's current `times` and use `agendaRecordedAt` (or `lastTimerUpdateAt`) as the agenda anchor, so previously persisted partial sessions are not counted twice.
 
 ## Authentication flow
 

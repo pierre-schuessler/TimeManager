@@ -463,6 +463,52 @@ export function createStore({ storage = null, sdk = null } = {}) {
     notify();
   }
 
+  /**
+   * Update the in-memory agenda cache without persisting anything. Used by
+   * the running timer to keep the UI live; the real write happens once when
+   * the task is stopped.
+   */
+  function stageAgendaDays(dayMap) {
+    if (!dayMap || Object.keys(dayMap).length === 0) return;
+    if (!cache.agendaDays) cache.agendaDays = {};
+    for (const [key, dayNode] of Object.entries(dayMap)) {
+      cache.agendaDays[slashKey(key)] = dayNode;
+    }
+    notify();
+  }
+
+  /** Persist a task together with its touched agenda days in one backend call. */
+  async function saveTaskAndAgendaDays(task, dayMap) {
+    const hasTask = Boolean(task?.id);
+    const hasDays = Boolean(dayMap && Object.keys(dayMap).length);
+    if (!hasTask && !hasDays) return;
+    if (hasTask) {
+      if (!cache.tasks) cache.tasks = {};
+      cache.tasks[task.id] = task;
+    }
+    if (hasDays) {
+      if (!cache.agendaDays) cache.agendaDays = {};
+      for (const [key, dayNode] of Object.entries(dayMap)) {
+        cache.agendaDays[slashKey(key)] = dayNode;
+      }
+    }
+    const cleaned = hasTask ? cleanTask(task) : null;
+    const days = hasDays ? dayMap : null;
+    await enqueue(async () => {
+      if (!cache.timeScalesPersisted && cache.timeScales) {
+        await backend.saveSection("timeScales", cache.timeScales);
+        cache.timeScalesPersisted = true;
+      }
+      if (typeof backend.saveTaskAndAgendaDays === "function") {
+        await backend.saveTaskAndAgendaDays(cleaned, days);
+      } else {
+        if (cleaned) await backend.saveTask(cleaned);
+        if (days) await backend.saveAgendaDays(days);
+      }
+    });
+    notify();
+  }
+
   const treeForDays = (days) => {
     const tree = {};
     for (const [dayKey, dayNode] of Object.entries(days || {})) {
@@ -535,6 +581,8 @@ export function createStore({ storage = null, sdk = null } = {}) {
     saveTask,
     saveSubtask,
     saveAgendaDays,
+    stageAgendaDays,
+    saveTaskAndAgendaDays,
     watchAgendaDays,
     activate,
     onChange,

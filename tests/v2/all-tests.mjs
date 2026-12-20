@@ -746,7 +746,8 @@ check('store exposes the hub API (cache reads, lazy ensures, saves, subscribers)
   const { store } = await makeStore();
   for (const name of ['getState', 'getTask', 'getSection', 'ensureSection',
     'ensureAgendaDay', 'ensureAgendaRange', 'saveAll', 'saveTask', 'saveSubtask',
-    'saveAgendaDays', 'activate', 'onChange', 'migrateAndWipe', 'syncStatus']) {
+    'saveAgendaDays', 'stageAgendaDays', 'saveTaskAndAgendaDays', 'activate',
+    'onChange', 'migrateAndWipe', 'syncStatus']) {
     eq(typeof store[name], 'function', `store.${name}`);
   }
 });
@@ -816,6 +817,25 @@ check('store.saveAgendaDays writes only the touched day nodes', async () => {
   await store.saveAgendaDays({ '2026/03/10': { '08:15': { busy: false, tasksWorked: { t1: 480 } } } });
   const agenda = storage.json('time-manager:v2:agenda');
   eq(agenda?.['2026']?.['03']?.['10']?.['08:15']?.tasksWorked?.t1, 480, 'day node written');
+});
+
+check('store.stageAgendaDays updates the cache only; saveTaskAndAgendaDays writes task + days together', async () => {
+  const { store, storage } = await makeStore();
+  await store.activate(null);
+  let notified = 0;
+  store.onChange(() => { notified += 1; });
+  const dayMap = { '2026/03/10': { '08:15': { busy: false, tasksWorked: { t1: 45 } } } };
+  store.stageAgendaDays(dayMap);
+  eq(store.getState().agendaDays?.['2026/03/10']?.['08:15']?.tasksWorked?.t1, 45, 'cache updated');
+  ok(notified >= 1, 'subscribers notified for the live UI');
+  deepEq(storage.toObject(), {}, 'staging writes nothing to localStorage');
+  await store.saveTaskAndAgendaDays(mkTask('t1', 'Combined', 90), dayMap);
+  eq(storage.json('time-manager:v2:tasks')?.t1?.name, 'Combined', 'task written');
+  eq(
+    storage.json('time-manager:v2:agenda')?.['2026']?.['03']?.['10']?.['08:15']?.tasksWorked?.t1,
+    45,
+    'touched agenda day written with the task',
+  );
 });
 
 check('signed-in store activation immediately rewrites legacy Firebase data to the new structure', async () => {
@@ -1167,6 +1187,34 @@ check('firebase backend saveAgendaDays prunes empty slots and removes empty day 
     'empty day deleted with null');
 });
 
+check('firebase backend saveTaskAndAgendaDays writes task + days in one multi-path update', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: { agenda: { '2026': { '03': { '09': { '08:00': { busy: true } } } } } } } },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const setsBefore = sdk.calls.set.length;
+  const updatesBefore = sdk.calls.update.length;
+  await backend.saveTaskAndAgendaDays(mkTask('t1', 'Combined', 120), {
+    '2026/03/10': { '08:15': { busy: false, tasksWorked: { t1: 30 } }, '08:30': { busy: false, tasksWorked: {} } },
+    '2026/03/09': { '08:00': { busy: false, tasksWorked: {} } },
+  });
+  eq(sdk.calls.update.length - updatesBefore, 1, 'exactly one update call');
+  eq(sdk.calls.set.length - setsBefore, 0, 'no separate set calls');
+  const call = sdk.calls.update.at(-1);
+  eq(call.path, 'users/u9', 'update rooted at the user node');
+  deepEq(Object.keys(call.updates).sort(), ['agenda/2026/03/09', 'agenda/2026/03/10', 'tasks/t1'],
+    'one update carries the task and both touched days');
+  eq(call.updates['agenda/2026/03/09'], null, 'empty day node removed with null');
+  deepEq(call.updates['agenda/2026/03/10'], { '08:15': { busy: false, tasksWorked: { t1: 30 } } },
+    'slots pruned before writing');
+  eq(sdk.data.users.u9.tasks.t1.name, 'Combined', 'task stored');
+  eq(sdk.data.users.u9.agenda?.['2026']?.['03']?.['09'], undefined, 'empty day removed');
+  eq(sdk.data.users.u9.agenda?.['2026']?.['03']?.['10']?.['08:15']?.tasksWorked?.t1, 30, 'day work stored');
+});
+
 check('firebase backend without query helpers never falls back to reading the whole agenda', async () => {
   const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
   const sdk = createFakeFirebaseSdk({
@@ -1192,7 +1240,8 @@ check('both backends expose the same store-facing operations', async () => {
     uid: 'u',
   });
   const ops = ['loadSection', 'saveSection', 'saveAll', 'saveTask', 'saveSubtask',
-    'loadAgendaDay', 'saveAgendaDays', 'watchSection', 'watchAgendaDay', 'snapshot', 'wipe'];
+    'loadAgendaDay', 'saveAgendaDays', 'saveTaskAndAgendaDays', 'watchSection',
+    'watchAgendaDay', 'snapshot', 'wipe'];
   for (const op of ops) {
     eq(typeof localBackend[op], 'function', `local.${op}`);
     eq(typeof remoteBackend[op], 'function', `firebase.${op}`);
@@ -1683,24 +1732,34 @@ test('ui / rendering', 'free time stays constant while a task is running between
   });
 });
 
-test('ui / rendering', 'Firebase tick echo snapshots patch progress in place without rebuilding task DOM', async () => {
+test('ui / rendering', 'Firebase timer ticks patch progress in place and issue no backend writes', async () => {
   const task = mkTask('t1', 'Cloud steady', 0, 3600);
   await withApp({
+    now: NOW,
     firebase: {
       user: { uid: 'u9', email: 'r@example.com' },
       data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: task } } } },
     },
   }, async (h) => {
+    await h.settle(4);
+    const setsBeforeStart = h.sdk.calls.set.length;
+    const updatesBeforeStart = h.sdk.calls.update.length;
     const initialCard = cardOf(h, 't1');
     click(initialCard, initialCard.querySelector('.task-title'));
     await h.settle();
+    eq(h.sdk.calls.set.length - setsBeforeStart, 1, 'start performs the single task write');
+    const setsAfterStart = h.sdk.calls.set.length;
+    const updatesAfterStart = h.sdk.calls.update.length;
     const card = cardOf(h, 't1');
     const bar = card.querySelector('.task-progress-bar');
     await h.advance(2200);
     await h.settle();
-    ok(cardOf(h, 't1') === card, 'Firebase tick snapshots keep the task card element');
-    ok(card.querySelector('.task-progress-bar') === bar, 'Firebase tick snapshots keep the progress indicator element');
-    ok(Number(bar.dataset.progress) > 0, 'Firebase tick progress applied in place');
+    eq(h.sdk.calls.set.length, setsAfterStart, 'ticks issue no set writes');
+    eq(h.sdk.calls.update.length, updatesAfterStart, 'ticks issue no update writes');
+    ok(cardOf(h, 't1') === card, 'timer ticks keep the task card element');
+    ok(card.querySelector('.task-progress-bar') === bar, 'timer ticks keep the progress indicator element');
+    ok(Number(bar.dataset.progress) > 0, 'tick progress applied in place');
+    eq(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed, 0, 'stored elapsed stays at baseline during the run');
   });
 });
 
@@ -2018,7 +2077,7 @@ test('e2e / boot', 'a remote update to the visible agenda day repaints the grid'
   });
 });
 
-test('e2e / boot', 'a remote task start turns the page background green and a remote stop clears it', async () => {
+test('e2e / boot', 'a remote task start activates the local timer and background without writes; remote stop clears both', async () => {
   const cloudTask = mkTask('t1', 'Cloud task');
   const baseData = (running) => ({
     users: {
@@ -2031,6 +2090,7 @@ test('e2e / boot', 'a remote task start turns the page background green and a re
             startedAt: NOW,
             lastTimerUpdateAt: NOW,
             agendaRecordedAt: NOW,
+            ...(running ? { timerBaseline: JSON.parse(JSON.stringify(cloudTask.times)) } : {}),
           },
         },
         statistics: {},
@@ -2043,14 +2103,27 @@ test('e2e / boot', 'a remote task start turns the page background green and a re
   }, async (h) => {
     await h.settle(4);
     eq(h.document.body.classList.contains('active'), false, 'page background idle initially');
+    const setsBefore = h.sdk.calls.set.length;
+    const updatesBefore = h.sdk.calls.update.length;
     h.sdk.replaceData(baseData(true));
     await h.settle(4);
     ok(h.document.body.classList.contains('active'), 'page background turns green on remote start');
     ok(cardOf(h, 't1')?.classList.contains('active'), 'task card turns green too');
+    eq(h.worker.messagesFromApp.at(-1), 'start', 'local timer starts for the remote running task');
+    await h.advance(2000);
+    await h.settle();
+    eq(h.sdk.calls.set.length, setsBefore, 'remote start/resume performs no set writes');
+    eq(h.sdk.calls.update.length, updatesBefore, 'remote start/resume performs no update writes');
+    ok(Number(cardOf(h, 't1')?.querySelector('.task-progress-bar')?.dataset.progress) > 0,
+      'resumed timer progress is live in memory');
     h.sdk.replaceData(baseData(false));
     await h.settle(4);
     eq(h.document.body.classList.contains('active'), false, 'page background clears on remote stop');
     eq(cardOf(h, 't1')?.classList.contains('active'), false, 'task card clears too');
+    eq(h.worker.messagesFromApp.at(-1), 'stop', 'local timer stops when the remote task stops');
+    eq(h.sdk.calls.set.length, setsBefore, 'remote stop reset performs no set writes');
+    eq(h.sdk.calls.update.length, updatesBefore, 'remote stop reset performs no update writes');
+    eq(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed, 0, 'remote stop did not persist local elapsed');
   });
 });
 
@@ -2241,29 +2314,111 @@ test('e2e / time scales', 'deleting a scale removes it and strips its times from
 
 __section('e2e / timer');
 
-test('e2e / timer', 'clicking a task card starts the worker; elapsed + day agenda grow; clicking again stops', async () => {
-  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Focus') } }) }, async (h) => {
+test('e2e / timer', 'clicking a task card persists one start write, keeps ticks in memory, and commits totals on stop', async () => {
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Focus') } }) }, async (h) => {
     const card = cardOf(h, 't1');
     click(card, card.querySelector('.task-title') || card);
     await h.settle();
     ok(h.document.body.classList.contains('active'), 'body active');
     ok(h.worker.messagesFromApp.includes('start'), 'worker started');
+    const startedTask = readV2Tasks(h).t1;
+    eq(startedTask.running, true, 'running persisted at start');
+    ok(Number.isFinite(startedTask.startedAt), 'start time persisted at start');
+    ok(startedTask.timerBaseline, 'pre-session baseline persisted at start');
+    eq(startedTask.times.s1.elapsed, 0, 'start write leaves elapsed at baseline');
+    eq(agendaWorkTotal(h), 0, 'start write records no agenda work');
+    const startSnapshot = JSON.stringify(readV2Tasks(h));
+    const agendaSnapshot = JSON.stringify(h.storage.json('time-manager:v2:agenda') || {});
     await h.advance(1200);
-    eq(readV2Tasks(h).t1.running, true, 'running persisted on first tick');
+    await h.settle();
+    ok(Number(cardOf(h, 't1').querySelector('.task-progress-bar')?.dataset.progress) > 0,
+      'live progress updates while running');
     await h.advance(3000);
-    const elapsed = readV2Tasks(h).t1.times.s1.elapsed;
-    ok(elapsed >= 2 && elapsed <= 4, `elapsed ~3s, got ${elapsed}`);
-    ok(agendaWorkTotal(h) >= 2, `agenda recorded work, got ${agendaWorkTotal(h)}`);
+    await h.settle();
+    eq(JSON.stringify(readV2Tasks(h)), startSnapshot, 'ticks do not rewrite the task');
+    eq(JSON.stringify(h.storage.json('time-manager:v2:agenda') || {}), agendaSnapshot,
+      'ticks do not write the agenda');
+    ok(readV2Tasks(h).t1.times.s1.elapsed === 0, 'stored elapsed stays at baseline until stop');
+    eq(agendaWorkTotal(h), 0, 'stored agenda stays empty until stop');
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title') || cardOf(h, 't1'));
+    await h.settle();
+    ok(h.worker.messagesFromApp.includes('stop'), 'worker stopped');
+    const stopped = readV2Tasks(h).t1;
+    eq(stopped.running, false, 'stopped persisted');
+    eq(stopped.timerBaseline, undefined, 'baseline cleared on stop');
+    ok(stopped.times.s1.elapsed >= 3 && stopped.times.s1.elapsed <= 5,
+      `elapsed ~4s committed at stop, got ${stopped.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 3 && agendaWorkTotal(h) <= 5,
+      `agenda committed at stop, got ${agendaWorkTotal(h)}`);
     // Work landed in today's day node, not a flat map.
     const nested = h.storage.json('time-manager:v2:agenda') || {};
     const today = new Date(NOW);
     const y = String(today.getFullYear()), m = String(today.getMonth() + 1).padStart(2, '0'),
       d = String(today.getDate()).padStart(2, '0');
     ok(nested[y]?.[m]?.[d], `work written to agenda/${y}/${m}/${d} day node`);
-    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title') || cardOf(h, 't1'));
+  });
+});
+
+test('e2e / timer', 'signed-in timer performs exactly one start write, zero tick writes, and one combined stop write', async () => {
+  const task = mkTask('t1', 'Cloud focus', 0, 3600);
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: { timeScales: dailyScale(), tasks: { t1: task }, statistics: {}, agenda: {} },
+        },
+      },
+    },
+  }, async (h) => {
+    await h.settle(4);
+    const startSets = h.sdk.calls.set.length;
+    const startUpdates = h.sdk.calls.update.length;
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
     await h.settle();
-    ok(h.worker.messagesFromApp.includes('stop'), 'worker stopped');
-    eq(readV2Tasks(h).t1.running, false);
+    eq(h.sdk.calls.set.length - startSets, 1, 'one set write at start');
+    eq(h.sdk.calls.update.length - startUpdates, 0, 'no update at start');
+    const startCall = h.sdk.calls.set.at(-1);
+    eq(startCall.path, 'users/u9/tasks/t1', 'start write targets the task');
+    eq(startCall.value.running, true, 'start persists running');
+    ok(Number.isFinite(startCall.value.startedAt), 'start persists the start time');
+    ok(startCall.value.timerBaseline, 'start persists the baseline');
+    eq(startCall.value.times.s1.elapsed, 0, 'start does not change elapsed');
+    const setsAfterStart = h.sdk.calls.set.length;
+    const updatesAfterStart = h.sdk.calls.update.length;
+    await h.advance(1200);
+    await h.settle();
+    await h.advance(2800);
+    await h.settle();
+    eq(h.sdk.calls.set.length, setsAfterStart, 'ticks issue no set writes');
+    eq(h.sdk.calls.update.length, updatesAfterStart, 'ticks issue no update writes');
+    eq(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed, 0, 'stored elapsed untouched during the run');
+    deepEq(h.sdk.data.users.u9.agenda || {}, {}, 'no agenda work stored during the run');
+    ok(Number(cardOf(h, 't1').querySelector('.task-progress-bar')?.dataset.progress) > 0,
+      'live progress shown while running');
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle();
+    eq(h.sdk.calls.set.length, setsAfterStart, 'stop issues no set write');
+    eq(h.sdk.calls.update.length - updatesAfterStart, 1, 'exactly one update write at stop');
+    const stopCall = h.sdk.calls.update.at(-1);
+    eq(stopCall.path, 'users/u9', 'stop write is one multi-path update under the user');
+    const today = new Date(NOW);
+    const y = String(today.getFullYear());
+    const m = String(today.getMonth() + 1).padStart(2, '0');
+    const d = String(today.getDate()).padStart(2, '0');
+    deepEq(Object.keys(stopCall.updates).sort(), [`agenda/${y}/${m}/${d}`, 'tasks/t1'],
+      'stop update carries the task and the touched day node');
+    const saved = h.sdk.data.users.u9.tasks.t1;
+    eq(saved.running, false, 'stop persisted running=false');
+    eq(saved.timerBaseline, undefined, 'baseline removed on stop');
+    ok(saved.times.s1.elapsed >= 3 && saved.times.s1.elapsed <= 5,
+      `full elapsed ~4s written at stop, got ${saved.times.s1.elapsed}`);
+    const dayNode = h.sdk.data.users.u9.agenda?.[y]?.[m]?.[d] || {};
+    const work = Object.values(dayNode)
+      .reduce((sum, slot) => sum + Object.values(slot?.tasksWorked || {}).reduce((a, b) => a + b, 0), 0);
+    ok(work >= 3 && work <= 5, `full agenda work ~4s written at stop, got ${work}`);
   });
 });
 
@@ -2655,24 +2810,79 @@ test('e2e / persistence', 'data saved locally in one session reloads identically
   });
 });
 
-test('e2e / persistence', 'a task left running resumes its timer on next boot and credits the away gap to today\'s day node', async () => {
+test('e2e / persistence', 'a task left running resumes in memory on next boot and commits the away gap only on stop', async () => {
   let savedObject;
-  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Leave running') } }) }, async (h) => {
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Leave running') } }) }, async (h) => {
     const card = cardOf(h, 't1');
     click(card, card.querySelector('.task-title') || card);
     await h.settle();
     await h.advance(2000);
     savedObject = h.storage.toObject();
-    eq(readV2Tasks(h).t1.running, true, 'running persisted before close');
+    eq(readV2Tasks(h).t1.running, true, 'running persisted at start');
+    ok(Number.isFinite(readV2Tasks(h).t1.startedAt), 'start time persisted before close');
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 0, 'elapsed not persisted while running');
+    eq(agendaWorkTotal(h), 0, 'agenda not persisted while running');
   });
 
   const later = NOW + 10 * MINUTE;
   await withApp({ now: later, storage: savedObject }, async (h) => {
     ok(h.document.body.classList.contains('active'), 'resumed as active');
     ok(h.worker.messagesFromApp.includes('start'), 'worker restarted');
+    const bootStorage = JSON.stringify(h.storage.toObject());
     await h.advance(2000);
-    const elapsed = readV2Tasks(h).t1.times.s1.elapsed;
-    ok(elapsed >= 600, `catch-up credited the away gap, elapsed=${elapsed}`);
+    await h.settle();
+    eq(JSON.stringify(h.storage.toObject()), bootStorage, 'resuming and ticking write nothing to storage');
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 0, 'stored elapsed still baseline before stop');
+    eq(agendaWorkTotal(h), 0, 'stored agenda still empty before stop');
+    ok(Number(cardOf(h, 't1').querySelector('.task-progress-bar')?.dataset.progress) > 0,
+      'away gap included in live progress while resumed');
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle();
+    const stopped = readV2Tasks(h).t1;
+    eq(stopped.running, false, 'stopped persisted');
+    eq(stopped.timerBaseline, undefined, 'baseline removed on stop');
+    ok(stopped.times.s1.elapsed >= 600 && stopped.times.s1.elapsed <= 620,
+      `full elapsed including away gap committed on stop, got ${stopped.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 600 && agendaWorkTotal(h) <= 620,
+      `full agenda including away gap committed on stop, got ${agendaWorkTotal(h)}`);
+  });
+});
+
+test('e2e / persistence', 'stopping a legacy running task credits only the unrecorded agenda gap (no double count)', async () => {
+  const startedAt = NOW - 10 * MINUTE;
+  const recordedAt = NOW - 4 * MINUTE;
+  const legacyRunning = {
+    ...mkTask('t1', 'Legacy running', 360, 3600),
+    running: true,
+    startedAt,
+    lastTimerUpdateAt: recordedAt,
+    agendaRecordedAt: recordedAt,
+  };
+  // No timerBaseline: the pre-session baseline is reconstructed by subtracting
+  // the already-persisted 6 minutes from the stored elapsed.
+  const storage = {
+    'time-manager:v2:timeScales': JSON.stringify(dailyScale()),
+    'time-manager:v2:tasks': JSON.stringify({ t1: legacyRunning }),
+    'time-manager:v2:agenda': JSON.stringify({
+      '2026': { '03': { '10': { '09:45': { busy: false, tasksWorked: { t1: 360 } } } } },
+    }),
+    'time-manager:v2:statistics': JSON.stringify({}),
+  };
+  await withApp({ now: NOW, storage }, async (h) => {
+    ok(h.document.body.classList.contains('active'), 'legacy running task resumed as active');
+    const bootStorage = JSON.stringify(h.storage.toObject());
+    await h.advance(1000);
+    await h.settle();
+    eq(JSON.stringify(h.storage.toObject()), bootStorage, 'legacy resume/tick writes nothing');
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle();
+    const stopped = readV2Tasks(h).t1;
+    eq(stopped.running, false, 'legacy task stopped');
+    eq(stopped.timerBaseline, undefined, 'no baseline left behind');
+    ok(stopped.times.s1.elapsed >= 600 && stopped.times.s1.elapsed <= 603,
+      `legacy elapsed includes full session, got ${stopped.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 600 && agendaWorkTotal(h) <= 603,
+      `legacy agenda keeps prior 360s and adds only the 4min gap, got ${agendaWorkTotal(h)}`);
   });
 });
 

@@ -22,7 +22,7 @@ import {
   setAllProgressItemsExpanded,
   toggleProgressGroup,
 } from "../progress-morph.js";
-import { checkTimeScaleDone } from "../timer.js";
+import { checkTimeScaleDone, resetRunningTimerBaseline } from "../timer.js";
 import { ring } from "../audio.js";
 import { showModal, closeModal, openModal } from "./modal.js";
 import { openTimeScaleStatistics } from "./statistics.js";
@@ -379,8 +379,7 @@ export async function addTimeScale() {
     if (task.running) runningTask = task;
   }
   if (runningTask) {
-    app.startTime = Date.now();
-    app.startCounters = JSON.parse(JSON.stringify(runningTask.times));
+    resetRunningTimerBaseline(runningTask);
   }
   await app.store.saveAll({ timeScales: scales, tasks });
   renderTimeScales();

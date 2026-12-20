@@ -20,6 +20,23 @@ import { ding } from "./audio.js";
 
 let worker = null;
 
+// Running-session bookkeeping. Work is only persisted when a task starts and
+// when it stops; ticks and resume update these in-memory values and the agenda
+// cache so the UI stays live without any backend writes.
+let sessionTaskId = null;
+let sessionAnchor = null;
+let sessionStaged = {};
+let sessionDirtyDays = new Set();
+
+const DEFAULT_TIME = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 };
+
+function clearSessionState() {
+  sessionTaskId = null;
+  sessionAnchor = null;
+  sessionStaged = {};
+  sessionDirtyDays = new Set();
+}
+
 export function initTimer() {
   worker = new window.Worker(new URL("../timerWorker.js", import.meta.url));
   worker.onmessage = (e) => {
@@ -36,10 +53,19 @@ function runningTask() {
   return Object.values(tasksMap()).find((t) => t.running === true) || null;
 }
 
-/** Spread `deltaMs` of work for `taskId` backwards into the day-partitioned agenda. */
-async function creditAgendaWork(taskId, fromMs, toMs) {
-  if (!taskId || !(toMs > fromMs)) return;
-  const days = {};
+/** True when a local timer session is active (optionally for a specific task). */
+export function isTimerSessionActive(task = null) {
+  if (sessionTaskId == null || app.startTime == null) return false;
+  return task ? task.id === sessionTaskId : true;
+}
+
+/**
+ * Walk backwards from `toMs` to `fromMs` and return the work as
+ * `{ dayKey: { slot: seconds } }` without touching storage.
+ */
+function allocateWork(taskId, fromMs, toMs) {
+  const out = {};
+  if (!taskId || !(toMs > fromMs)) return out;
   let timeMarker = toMs;
   let remaining = toMs - fromMs;
   while (remaining > 0) {
@@ -54,27 +80,71 @@ async function creditAgendaWork(taskId, fromMs, toMs) {
     const inSlot = Math.min(remaining, timeMarker - slotStartTime);
     const dayKey = dayKeyForDate(slotStart);
     const slot = slotKeyForIso(slotStart.toISOString());
-    days[dayKey] = days[dayKey] || {};
-    const existing = (await app.store.ensureAgendaDay(dayKey)) || {};
-    const slotValue = { ...(existing[slot] || {}), tasksWorked: { ...((existing[slot] || {}).tasksWorked || {}) } };
-    slotValue.tasksWorked[taskId] = (slotValue.tasksWorked[taskId] || 0) + inSlot / 1000;
-    days[dayKey][slot] = slotValue;
+    out[dayKey] = out[dayKey] || {};
+    out[dayKey][slot] = (out[dayKey][slot] || 0) + inSlot / 1000;
     timeMarker -= inSlot;
     remaining -= inSlot;
   }
-  await app.store.saveAgendaDays(days);
+  return out;
 }
 
+function addWorkToNode(node, slot, taskId, seconds) {
+  if (!(seconds > 0)) return;
+  const existing = node[slot] || {};
+  const tasksWorked = { ...(existing.tasksWorked || {}) };
+  tasksWorked[taskId] = (Number(tasksWorked[taskId]) || 0) + seconds;
+  node[slot] = { ...existing, tasksWorked };
+}
+
+function subtractWorkFromNode(node, slot, taskId, seconds) {
+  const existing = node[slot];
+  if (!existing) return;
+  const tasksWorked = { ...(existing.tasksWorked || {}) };
+  const remaining = (Number(tasksWorked[taskId]) || 0) - seconds;
+  if (remaining > 1e-6) tasksWorked[taskId] = remaining;
+  else delete tasksWorked[taskId];
+  const next = { ...existing };
+  if (Object.keys(tasksWorked).length) next.tasksWorked = tasksWorked;
+  else delete next.tasksWorked;
+  if (!next.busy && Object.keys(tasksWorked).length === 0) delete node[slot];
+  else node[slot] = next;
+}
+
+/** Add an interval's work to the in-memory agenda cache only (no writes). */
+async function stageWork(taskId, fromMs, toMs) {
+  if (!taskId || !(toMs > fromMs)) return;
+  const increments = allocateWork(taskId, fromMs, toMs);
+  const dayMap = {};
+  for (const [dayKey, slots] of Object.entries(increments)) {
+    await app.store.ensureAgendaDay(dayKey);
+    // Read the latest cache entry after awaiting so overlapping ticks add to
+    // each other's staged work instead of overwriting it with a stale clone.
+    const existing = app.store.getState().agendaDays?.[dayKey] || {};
+    const node = JSON.parse(JSON.stringify(existing));
+    for (const [slot, seconds] of Object.entries(slots)) {
+      addWorkToNode(node, slot, taskId, seconds);
+      if (!sessionStaged[dayKey]) sessionStaged[dayKey] = {};
+      sessionStaged[dayKey][slot] = (sessionStaged[dayKey][slot] || 0) + seconds;
+      sessionDirtyDays.add(dayKey);
+    }
+    dayMap[dayKey] = node;
+  }
+  if (Object.keys(dayMap).length) app.store.stageAgendaDays(dayMap);
+}
+
+/**
+ * In-memory catch-up for a running task: stages the gap since the last tick
+ * without persisting. The real write happens once, on stop.
+ */
 export async function catchUpAgenda() {
   const task = runningTask();
-  if (!task || !app.startTime) return;
+  if (!task || !isTimerSessionActive(task)) return;
   const now = Date.now();
   let lastRecorded = Number(app.lastTime);
-  if (!Number.isFinite(lastRecorded)) lastRecorded = app.startTime;
-  lastRecorded = Math.max(app.startTime, Math.min(now, lastRecorded));
-  await creditAgendaWork(task.id, lastRecorded, now);
+  if (!Number.isFinite(lastRecorded)) lastRecorded = Number(app.startTime) || now;
+  lastRecorded = Math.max(Number(app.startTime) || now, Math.min(now, lastRecorded));
+  await stageWork(task.id, lastRecorded, now);
   app.lastTime = now;
-  task.agendaRecordedAt = now;
 }
 
 function scaleTotals(scaleId, tasks) {
@@ -232,51 +302,30 @@ function streakLostAnimation(scaleId, lostStreak) {
   }, 5000);
 }
 
-async function handleTick() {
-  const task = runningTask();
-  if (!task) {
-    worker?.postMessage("stop");
-    return;
-  }
-
-  const now = Date.now();
-  const elapsedTime = app.startTime ? (now - app.startTime) / 1000 : 0;
-  task.lastTimerUpdateAt = now;
-  task.agendaRecordedAt = now;
-
-  const recordedAt = Number(app.lastTime);
-  const safeLast = Number.isFinite(recordedAt) && app.startTime
-    ? Math.max(app.startTime, Math.min(now, recordedAt))
-    : app.startTime || now;
-  app.deltaTime = now - safeLast;
-  app.lastTime = now;
-
-  await creditAgendaWork(task.id, safeLast, now);
-
-  // Repaint changed agenda cells (best effort; full render is cheap enough
-  // but keep the tick light by only re-rendering tasks + the timeline).
-  app.render.updateTasks?.();
-
-  const wasAllCompleted = Object.values(scalesMap()).every(
+/**
+ * Recompute a running task's elapsed from its session baseline and the time
+ * since `startTime`, mutating only in-memory state. Returns completion flags
+ * used for sounds/animations.
+ */
+function applySessionElapsed(task, baseline, elapsedTime) {
+  const scales = Object.values(scalesMap());
+  const wasAllCompleted = scales.every(
     (scale) => getProgressElapsed(task, scale.id) >= (task.times?.[scale.id]?.goal || 0),
   );
 
   const prevScaleCompletion = {};
-  Object.values(scalesMap()).forEach((scale) => {
+  scales.forEach((scale) => {
     const totals = scaleTotals(scale.id, tasksMap());
     prevScaleCompletion[scale.id] = totals.goal > 0 && totals.elapsed >= totals.goal;
   });
 
   let anyCrossed = false;
-  Object.values(scalesMap()).forEach((scale) => {
-    if (!app.startCounters) app.startCounters = JSON.parse(JSON.stringify(task.times || {}));
-    if (!app.startCounters[scale.id]) {
-      app.startCounters[scale.id] = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 };
-    }
-    if (!task.times[scale.id]) {
-      task.times[scale.id] = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 };
-    }
-    const newElapsed = Math.round((Number(app.startCounters[scale.id].elapsed) || 0) + elapsedTime);
+  task.times = task.times || {};
+  const base = baseline || {};
+  scales.forEach((scale) => {
+    if (!base[scale.id]) base[scale.id] = { ...DEFAULT_TIME };
+    if (!task.times[scale.id]) task.times[scale.id] = { ...DEFAULT_TIME };
+    const newElapsed = Math.round((Number(base[scale.id].elapsed) || 0) + elapsedTime);
     const projectedElapsed = task.isHabit
       ? Math.max(
           (Number(task.times[scale.id].sessions) || 0) * (Number(task.sessionDuration) || 0),
@@ -295,16 +344,47 @@ async function handleTick() {
     task.times[scale.id].elapsed = newElapsed;
   });
 
-  const isAllCompleted = Object.values(scalesMap()).every(
+  const isAllCompleted = scales.every(
     (scale) => getProgressElapsed(task, scale.id) >= (task.times?.[scale.id]?.goal || 0),
   );
 
   let scaleFinished = null;
-  Object.values(scalesMap()).forEach((scale) => {
+  scales.forEach((scale) => {
     const totals = scaleTotals(scale.id, tasksMap());
     const isCompleted = totals.goal > 0 && totals.elapsed >= totals.goal;
     if (isCompleted && !prevScaleCompletion[scale.id]) scaleFinished = scale.id;
   });
+
+  return { wasAllCompleted, anyCrossed, isAllCompleted, scaleFinished };
+}
+
+async function handleTick() {
+  const task = runningTask();
+  if (!task) {
+    worker?.postMessage("stop");
+    return;
+  }
+  if (!isTimerSessionActive(task)) {
+    worker?.postMessage("stop");
+    return;
+  }
+
+  const now = Date.now();
+  const elapsedTime = app.startTime ? Math.max(0, now - app.startTime) / 1000 : 0;
+
+  const recordedAt = Number(app.lastTime);
+  const safeLast = Number.isFinite(recordedAt) && app.startTime
+    ? Math.max(app.startTime, Math.min(now, recordedAt))
+    : app.startTime || now;
+  app.deltaTime = now - safeLast;
+  app.lastTime = now;
+
+  // Ticks only update the in-memory agenda cache and task progress; nothing
+  // is written to localStorage/Firebase until the task stops.
+  await stageWork(task.id, safeLast, now);
+
+  const { wasAllCompleted, anyCrossed, isAllCompleted, scaleFinished } =
+    applySessionElapsed(task, app.startCounters, elapsedTime);
 
   if (anyCrossed) ding(1);
   if (isAllCompleted && !wasAllCompleted) ding(2);
@@ -313,57 +393,128 @@ async function handleTick() {
     streakIncreaseAnimation(scaleFinished);
   }
 
-  await app.store.saveTask(task);
   app.render.updateTasks?.();
   app.render.updateTimeScales?.();
+  app.render.updateAgenda?.();
+}
+
+async function buildFinalAgendaDays(taskId, anchor, now, staged, dirtyDays) {
+  const full = allocateWork(taskId, anchor, now);
+  const dayKeys = new Set([...(dirtyDays || []), ...Object.keys(full)]);
+  const dayMap = {};
+  for (const dayKey of dayKeys) {
+    await app.store.ensureAgendaDay(dayKey);
+    const cached = app.store.getState().agendaDays?.[dayKey] || {};
+    const node = JSON.parse(JSON.stringify(cached));
+    const stagedSlots = staged?.[dayKey] || {};
+    for (const [slot, seconds] of Object.entries(stagedSlots)) {
+      subtractWorkFromNode(node, slot, taskId, seconds);
+    }
+    for (const [slot, seconds] of Object.entries(full[dayKey] || {})) {
+      addWorkToNode(node, slot, taskId, seconds);
+    }
+    dayMap[dayKey] = node;
+  }
+  return dayMap;
 }
 
 export async function startTask(task, { creditCatchUpFrom = null } = {}) {
-  // Stop any other running task first.
+  if (!task) return;
+  // Stop any other running task first so its session is committed.
   for (const other of Object.values(tasksMap())) {
     if (other.running && other.id !== task.id) {
-      other.running = false;
-      await app.store.saveTask(other);
+      await stopTask(other);
     }
   }
 
-  task.running = true;
   const now = Date.now();
-  const signedIn = !!app.auth?.currentUser?.();
-  if (!signedIn) task.timerBaseline = JSON.parse(JSON.stringify(task.times || {}));
-  if (signedIn && app.store.syncStatus) {
-    try {
-      task.startedAt = now;
-    } catch {}
-  }
-  task.startedAt = task.startedAt || now;
-  if (signedIn) {
-    task.startedAt = now;
-    task.lastTimerUpdateAt = now;
-    task.agendaRecordedAt = now;
-  } else {
-    task.startedAt = now;
-    task.lastTimerUpdateAt = now;
-    task.agendaRecordedAt = now;
-  }
+  task.running = true;
+  task.startedAt = now;
+  task.lastTimerUpdateAt = now;
+  task.agendaRecordedAt = now;
+  // Persist the pre-session baseline so elapsed and agenda can be recomputed
+  // exactly when the task stops (or after a reload resumes it).
+  const baseline = JSON.parse(JSON.stringify(task.times || {}));
+  task.timerBaseline = JSON.parse(JSON.stringify(baseline));
+  const anchor = creditCatchUpFrom != null && Number.isFinite(Number(creditCatchUpFrom))
+    ? Number(creditCatchUpFrom)
+    : now;
 
+  sessionTaskId = task.id;
+  sessionAnchor = anchor;
+  sessionStaged = {};
+  sessionDirtyDays = new Set();
   app.startTime = now;
-  app.lastTime = creditCatchUpFrom ?? now;
-  app.startCounters = getTimerBaseline(task);
+  app.lastTime = anchor;
+  app.startCounters = JSON.parse(JSON.stringify(baseline));
   document.body.classList.add("active");
   worker?.postMessage("start");
+  // Single start write: the task only (no agenda work yet).
   await app.store.saveTask(task);
 }
 
 export async function stopTask(task) {
   if (!task) return;
+  const active = isTimerSessionActive(task);
+  if (!task.running && !active) return;
   worker?.postMessage("stop");
-  task.running = false;
+
   const now = Date.now();
-  task.lastTimerUpdateAt = task.lastTimerUpdateAt || now;
-  task.agendaRecordedAt = task.agendaRecordedAt || task.lastTimerUpdateAt || now;
-  document.body.classList.remove("active");
-  await app.store.saveTask(task);
+  let baseline;
+  let sessionStart;
+  let anchor;
+  let staged;
+  let dirtyDays;
+
+  if (active) {
+    baseline = app.startCounters || getTimerBaseline(task);
+    sessionStart = Number(app.startTime) || now;
+    anchor = sessionAnchor != null ? sessionAnchor : getAgendaRecordedAt(task, sessionStart);
+    let lastRecorded = Number(app.lastTime);
+    if (!Number.isFinite(lastRecorded)) lastRecorded = sessionStart;
+    lastRecorded = Math.max(sessionStart, Math.min(now, lastRecorded));
+    await stageWork(task.id, lastRecorded, now);
+    app.lastTime = now;
+    staged = sessionStaged;
+    dirtyDays = sessionDirtyDays;
+  } else {
+    sessionStart = Number(task.startedAt) || now;
+    baseline = getTimerBaseline(task);
+    anchor = getAgendaRecordedAt(task, sessionStart);
+    staged = {};
+    dirtyDays = new Set();
+  }
+
+  // Compute the full session elapsed from the baseline and session start.
+  const elapsedTime = Math.max(0, now - sessionStart) / 1000;
+  applySessionElapsed(task, baseline, elapsedTime);
+  task.running = false;
+  task.lastTimerUpdateAt = now;
+  task.agendaRecordedAt = now;
+  delete task.timerBaseline;
+
+  // Rebuild the touched agenda day nodes from the cache (base + full session
+  // allocation, without the temporarily staged tick credits).
+  const dayMap = await buildFinalAgendaDays(
+    task.id,
+    anchor,
+    now,
+    staged,
+    dirtyDays,
+  );
+
+  if (active) {
+    clearSessionState();
+    app.startTime = undefined;
+    app.startCounters = null;
+    app.lastTime = undefined;
+    app.deltaTime = 0;
+  }
+  const stillRunning = Object.values(tasksMap()).some((t) => t !== task && t.running);
+  if (!stillRunning) document.body.classList.remove("active");
+
+  // Single stop write: final task totals + final agenda day nodes together.
+  await app.store.saveTaskAndAgendaDays(task, dayMap);
 }
 
 /** Card/focused-button timer toggle: start this task, or stop it if running. */
@@ -563,10 +714,10 @@ export function checkTimeScaleDone() {
     app.startTime = Date.now();
     runningTaskAfterCheck.startedAt = app.startTime;
     runningTaskAfterCheck.lastTimerUpdateAt = app.startTime;
-    if (!app.auth?.currentUser?.()) {
-      runningTaskAfterCheck.timerBaseline = JSON.parse(JSON.stringify(runningTaskAfterCheck.times));
-    }
-    app.startCounters = getTimerBaseline(runningTaskAfterCheck);
+    // Always refresh the persisted baseline after a rollover, for every
+    // account type; the agenda session anchor stays at the original start.
+    runningTaskAfterCheck.timerBaseline = JSON.parse(JSON.stringify(runningTaskAfterCheck.times || {}));
+    app.startCounters = JSON.parse(JSON.stringify(runningTaskAfterCheck.timerBaseline));
   }
 
   if (somethingChanged) {
@@ -585,26 +736,68 @@ export function checkTimeScaleDone() {
   return somethingChanged;
 }
 
-/** Resume a running task found at boot (credits the away gap). */
+/**
+ * Resume a running task found at boot or via a remote start. Everything is
+ * staged in memory (including the away gap) — nothing is persisted here; the
+ * full elapsed and agenda commitment happen on stop.
+ */
 export async function resumeRunningTask(task) {
   if (!task) return;
+  // Boot/session handling can announce the same session more than once.
+  // Never re-derive the baseline from task.times after this session already
+  // updated them in memory.
+  if (isTimerSessionActive(task)) return;
   const sessionStart = Number(task.startedAt) || Date.now();
+  const anchor = getAgendaRecordedAt(task, sessionStart);
+  const baseline = getTimerBaseline(task);
+  sessionTaskId = task.id;
+  sessionAnchor = anchor;
+  sessionStaged = {};
+  sessionDirtyDays = new Set();
   app.startTime = sessionStart;
-  app.startCounters = getTimerBaseline(task);
-  const recordedAt = getAgendaRecordedAt(task, sessionStart);
-  app.lastTime = recordedAt;
+  app.startCounters = baseline;
+  app.lastTime = anchor;
   document.body.classList.add("active");
+
+  const now = Date.now();
+  const elapsedTime = Math.max(0, now - sessionStart) / 1000;
+  applySessionElapsed(task, baseline, elapsedTime);
   worker?.postMessage("start");
   await catchUpAgenda();
-  await app.store.saveTask(task);
 }
 
 export function resetTimerSession() {
+  clearSessionState();
   app.startTime = undefined;
   app.startCounters = null;
   app.lastTime = undefined;
+  app.deltaTime = 0;
   document.body.classList.remove("active");
   worker?.postMessage("stop");
+}
+
+/**
+ * Reset a running task's session baseline after its recorded times were
+ * changed externally (scale added, reset all work time). With
+ * `resetAgendaAnchor`, future agenda staging starts from now while any work
+ * already staged in the cache is kept as base work and still written on stop.
+ */
+export function resetRunningTimerBaseline(task, { resetAgendaAnchor = false } = {}) {
+  if (!task) return;
+  const now = Date.now();
+  task.startedAt = now;
+  task.lastTimerUpdateAt = now;
+  task.timerBaseline = JSON.parse(JSON.stringify(task.times || {}));
+  app.startTime = now;
+  app.startCounters = JSON.parse(JSON.stringify(task.times || {}));
+  if (resetAgendaAnchor) {
+    task.agendaRecordedAt = now;
+    app.lastTime = now;
+    if (sessionTaskId === task.id) {
+      sessionAnchor = now;
+      sessionStaged = {};
+    }
+  }
 }
 
 export { flattenAgendaDay, isoForSlot };

@@ -162,6 +162,28 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     }
   }
 
+  /**
+   * Persist a task and every agenda day it touched in a single multi-path
+   * write under `users/{uid}` (one update call).
+   */
+  async function saveTaskAndAgendaDays(task, dayMap) {
+    const updates = {};
+    if (task?.id) updates[`tasks/${task.id}`] = cleanTask(task);
+    for (const [dayKey, dayNode] of Object.entries(dayMap || {})) {
+      const pruned = pruneDayNode(dayNode);
+      updates[`agenda/${dayKey}`] = Object.keys(pruned).length ? pruned : null;
+    }
+    const keys = Object.keys(updates);
+    if (keys.length === 0) return;
+    if (typeof sdk.update === "function") {
+      await sdk.update(refFor(base), updates);
+      return;
+    }
+    for (const key of keys) {
+      await sdk.set(refFor(`${base}/${key}`), updates[key]);
+    }
+  }
+
   function watchSection(section, callback) {
     if (typeof sdk.onValue !== "function") return () => {};
     const unsubscribe = sdk.onValue(
@@ -209,6 +231,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     saveSubtask,
     loadAgendaDay,
     saveAgendaDays,
+    saveTaskAndAgendaDays,
     watchSection,
     watchAgendaDay,
     snapshot,

@@ -20,7 +20,14 @@ import { renderFocusedTask, openFocusedTask, closeFocusedTask, initFocusedView }
 import { openSignup, openLogin } from "./ui/auth-modals.js";
 import { openHelp } from "./ui/help.js";
 import { showModal, closeModal, initModalChrome, hideLoading } from "./ui/modal.js";
-import { initTimer, resumeRunningTask, toggleTask } from "./timer.js";
+import {
+  initTimer,
+  resumeRunningTask,
+  resetTimerSession,
+  resetRunningTimerBaseline,
+  isTimerSessionActive,
+  toggleTask,
+} from "./timer.js";
 import { ring } from "./audio.js";
 import { getGiveUpEvents } from "./core/stats.js";
 
@@ -48,10 +55,9 @@ async function resetTimes() {
   }
 
   if (runningTask) {
-    app.startTime = Date.now();
-    app.startCounters = JSON.parse(JSON.stringify(runningTask.times));
+    resetRunningTimerBaseline(runningTask, { resetAgendaAnchor: true });
   } else {
-    app.startCounters = null;
+    resetTimerSession();
   }
 
   await app.store.saveAll({ timeScales: scales, tasks: tasksMap() });
@@ -131,11 +137,18 @@ let bootstrapped = false;
 
 async function handleSession(user) {
   syncDebugView(user);
+  // Drop any session tied to the previous user/local data before switching.
+  resetTimerSession();
   await app.store.activate(user);
   await app.store.ensureSection("statistics");
   renderAll();
   const running = Object.values(tasksMap()).find((t) => t.running);
-  if (running) await resumeRunningTask(running);
+  if (running) {
+    await resumeRunningTask(running);
+    app.render.updateTasks?.();
+    app.render.updateTimeScales?.();
+    app.render.updateAgenda?.();
+  }
   showGiveUpReminder();
   if (!bootstrapped) {
     bootstrapped = true;
@@ -200,13 +213,26 @@ async function boot() {
     }
     if (meta?.source === "remote") {
       const structural = meta.structural || {};
-      // A task started or stopped on another device must also toggle the
-      // page-wide working background, not just the task card.
-      const anyRunning = Object.values(tasksMap()).some((task) => task?.running);
+      const remoteRunning = Object.values(tasksMap()).find((task) => task?.running) || null;
+      // A task started or stopped on another device must also start/stop the
+      // local timer session (in memory only; no writes happen until stop).
+      if (remoteRunning) {
+        if (!isTimerSessionActive(remoteRunning)) {
+          resumeRunningTask(remoteRunning)
+            .then(() => {
+              app.render.updateTasks?.();
+              app.render.updateTimeScales?.();
+              app.render.updateAgenda?.();
+            })
+            .catch((error) => console.error("remote timer resume failed:", error));
+        }
+      } else if (isTimerSessionActive()) {
+        resetTimerSession();
+      }
+      const anyRunning = Boolean(remoteRunning);
       document.body.classList.toggle("active", anyRunning);
-      // Firebase echoes our own tick writes. Only rebuild a view when its
-      // structure actually changed (new/removed/renamed/edited tasks or
-      // scales); otherwise patch progress values in place.
+      // Only rebuild a view when its structure actually changed
+      // (new/removed/renamed/edited tasks or scales); otherwise patch values.
       if (structural.tasks) renderTasks();
       else updateTasksRender();
       if (structural.timeScales) renderTimeScales();

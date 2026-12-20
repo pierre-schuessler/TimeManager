@@ -240,7 +240,7 @@ export function createLocalBackend({ storage } = {}) {
     return treeDay(tree, dayKey) || {};
   }
 
-  async function saveAgendaDays(dayMap) {
+  function writeAgendaDays(dayMap) {
     const tree = agendaTree();
     for (const [dayKey, dayNode] of Object.entries(dayMap || {})) {
       const [y, mo, da] = String(dayKey).split("/");
@@ -263,6 +263,19 @@ export function createLocalBackend({ storage } = {}) {
       if (Object.keys(remaining).length) store.setItem("agenda", JSON.stringify(remaining));
       else store.removeItem("agenda");
     }
+  }
+
+  async function saveAgendaDays(dayMap) {
+    writeAgendaDays(dayMap);
+  }
+
+  async function saveTaskAndAgendaDays(task, dayMap) {
+    if (task?.id) {
+      const tasks = (await loadSection("tasks")) || {};
+      tasks[task.id] = cleanTask(task);
+      writeSection("tasks", tasks);
+    }
+    if (dayMap && Object.keys(dayMap).length) writeAgendaDays(dayMap);
   }
 
   function watchSection() {
@@ -299,6 +312,7 @@ export function createLocalBackend({ storage } = {}) {
     saveSubtask,
     loadAgendaDay,
     saveAgendaDays,
+    saveTaskAndAgendaDays,
     watchSection,
     watchAgendaDay,
     snapshot,
