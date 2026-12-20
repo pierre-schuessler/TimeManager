@@ -1295,7 +1295,7 @@ function seedLocal({ tasks = {}, statistics = {}, scales } = {}) {
 
 __section('ui / boot rendering');
 
-test('ui / boot rendering', 'signed-out boot shows "Sign up to save your progress" + "Log in", Daily scale, hidden loader', async () => {
+test('ui / boot rendering', 'signed-out boot shows "Save progress" + "Log in", Daily scale, hidden loader', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     eq(doc.getElementById('loading-overlay').classList.contains('hidden'), true, 'loader hidden');

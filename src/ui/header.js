@@ -1,5 +1,5 @@
 // Header auth state + give-up lockout overlay (ported from v1).
-// Signed out: "Sign up to save your progress" + "Log in" (login hidden only
+// Signed out: "Save progress" + "Log in" (login hidden only
 // while signed in — it stays in the DOM). Signed in: a profile icon button
 // that opens a small menu with the account email and "Log out".
 
@@ -112,7 +112,7 @@ export function renderHeader() {
     signupButton.className = "btn btn-primary";
     signupButton.id = "btn-signup";
     signupButton.title = "Create an account to save your progress.";
-    signupButton.textContent = "Sign up to save your progress";
+    signupButton.textContent = "Save progress";
     signupButton.addEventListener("click", () => app.actions.openSignup?.());
     headerActions.appendChild(signupButton);
   }
