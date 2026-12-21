@@ -6,11 +6,19 @@
 import { dayKeyForDate, slotKeyForIso } from "../core/agenda.js";
 import { normalizeScales, normalizeTasks } from "../core/tasks.js";
 import { pruneLeadingZeroStats } from "../core/stats.js";
+import { normalizeTheme } from "../core/theme.js";
+import {
+  THEME_STORAGE_KEY,
+  LEGACY_THEME_STORAGE_KEY,
+  decodeStoredTheme,
+  saveTheme,
+} from "./theme.js";
 
 export const V2_PREFIX = "time-manager:v2:";
-export const SECTIONS = ["timeScales", "tasks", "agenda", "statistics"];
+export const SECTIONS = ["timeScales", "tasks", "agenda", "statistics", "theme"];
 
-const keyFor = (section) => `${V2_PREFIX}${section}`;
+const keyFor = (section) =>
+  section === "theme" ? THEME_STORAGE_KEY : `${V2_PREFIX}${section}`;
 
 function parseJson(text) {
   if (text === null || text === undefined) return null;
@@ -180,8 +188,31 @@ export function createLocalBackend({ storage } = {}) {
     return migratedTree && typeof migratedTree === "object" ? migratedTree : {};
   }
 
+  // Theme lives under `time-manager:settings:theme` rather than a v2 section
+  // key. Older builds used `time-manager:theme`; valid values found there move
+  // across on first load. Legacy formats are rewritten once; unknown or
+  // invalid raw values are returned as {} and left untouched.
+  function readThemeSection() {
+    let currentRaw = null;
+    let legacyRaw = null;
+    try {
+      currentRaw = store.getItem(THEME_STORAGE_KEY);
+      if (currentRaw === null || currentRaw === undefined) {
+        legacyRaw = store.getItem(LEGACY_THEME_STORAGE_KEY);
+      }
+    } catch {
+      return {};
+    }
+    const fromLegacyKey = currentRaw === null || currentRaw === undefined;
+    const decoded = decodeStoredTheme(fromLegacyKey ? legacyRaw : currentRaw);
+    if (!decoded.valid) return {};
+    if (decoded.legacy || fromLegacyKey) saveTheme(decoded.theme, store);
+    return { ...decoded.theme };
+  }
+
   async function loadSection(section) {
     if (section === "agenda") return agendaTree();
+    if (section === "theme") return readThemeSection();
     const data = readSectionRaw(section);
     if (section === "tasks" && data) return cleanTasksPreserveIds(data);
     return data ?? {};
@@ -200,6 +231,10 @@ export function createLocalBackend({ storage } = {}) {
     }
     if (section === "tasks") {
       writeSection("tasks", cleanTasks(data || {}));
+      return;
+    }
+    if (section === "theme") {
+      saveTheme(normalizeTheme(data), store);
       return;
     }
     writeSection(section, data ?? {});
@@ -294,6 +329,7 @@ export function createLocalBackend({ storage } = {}) {
       tasks: (await loadSection("tasks")) || {},
       statistics: (await loadSection("statistics")) || {},
       agenda: agendaTree(),
+      theme: readThemeSection(),
     };
   }
 
@@ -302,6 +338,7 @@ export function createLocalBackend({ storage } = {}) {
       store.removeItem(keyFor(section));
       store.removeItem(section); // legacy bare keys go too
     }
+    store.removeItem(LEGACY_THEME_STORAGE_KEY);
   }
 
   return {

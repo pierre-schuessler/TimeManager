@@ -1,10 +1,10 @@
-// Pure friends helpers: friend codes, QR payloads, public progress snapshot
-// building, remote-shape sanitizing and activity formatting.
+// Pure friends helpers: friend codes, QR payloads, friend-view derivation
+// from a friend's own tasks/scales/statistics, remote-shape sanitizing and
+// activity formatting.
 // No DOM, no storage, no Firebase - safe for core/ui/io consumers.
 
 import { getProgressElapsed, getProgressGoal, escapeHtml } from "./tasks.js";
 import { getStatTotalWork, isRealProgressStat, getTimeScaleStreak } from "./stats.js";
-import { getSafeIsoString } from "./dates.js";
 
 export const FRIEND_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 export const FRIEND_CODE_LENGTH = 8;
@@ -149,56 +149,92 @@ function toSeconds(value) {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
-function finiteOrNull(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
 function safeKey(value) {
   return String(value ?? "").replace(/[.#$/[\]]/g, "_").slice(0, 64);
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function collectScaleEntries(scales) {
+  const entries = [];
+  if (!isRecord(scales)) return entries;
+  for (const [key, raw] of Object.entries(scales)) {
+    if (!isRecord(raw)) continue;
+    const sourceId = String(raw.id || key || "");
+    const id = safeKey(sourceId);
+    if (!id) continue;
+    entries.push({ raw, sourceId, id });
+  }
+  return entries;
+}
+
+function collectTaskEntries(tasks) {
+  const entries = [];
+  if (!isRecord(tasks)) return entries;
+  for (const [key, raw] of Object.entries(tasks)) {
+    if (!isRecord(raw)) continue;
+    const id = safeKey(raw.id || key);
+    if (!id) continue;
+    entries.push({ raw, id });
+  }
+  return entries;
+}
+
+function latestIso(candidates) {
+  let best = "";
+  let bestTime = -Infinity;
+  for (const value of candidates) {
+    if (typeof value !== "string" || !value) continue;
+    const time = Date.parse(value);
+    if (Number.isFinite(time) && time > bestTime) {
+      bestTime = time;
+      best = value.slice(0, 40);
+    }
+  }
+  return best;
+}
+
 /**
- * Build the public snapshot other users see under `users/{uid}/public`.
- * Contains the display name, current working status, per-scale progress,
- * per-task-per-scale breakdown and a compact statistics summary.
+ * Derive the read-only view of a friend directly from their own data:
+ * `settings/displayName`, `tasks`, `timeScales` and `statistics`.
+ * Works on untrusted remote values: unknown fields are dropped, strings are
+ * bounded, and malformed entries are ignored.
  */
-export function buildFriendPublicSnapshot({
-  profile = {},
+export function buildFriendView({
+  displayName = "Friend",
   tasks = {},
   scales = {},
   statistics = {},
-  now = Date.now(),
+  updatedAt = "",
 } = {}) {
-  const updatedAt = typeof now === "number" ? getSafeIsoString(new Date(now)) : String(now);
-  const scaleList = Object.values(scales || {}).filter((scale) => scale && scale.id);
-  const taskList = Object.values(tasks || {}).filter((task) => task && task.id);
-  const runningTask = taskList.find((task) => task.running) || null;
+  const scaleEntries = collectScaleEntries(scales);
+  const taskEntries = collectTaskEntries(tasks);
+  const runningTask = taskEntries.find((task) => Boolean(task.raw.running))?.raw || null;
 
-  const publicScales = {};
-  for (const scale of scaleList) {
-    const sid = safeKey(scale.id);
-    if (!sid) continue;
+  const viewScales = {};
+  for (const scale of scaleEntries) {
     let elapsed = 0;
     let goal = 0;
-    for (const task of taskList) {
-      const time = task.times?.[scale.id];
+    for (const task of taskEntries) {
+      const time = task.raw.times?.[scale.sourceId];
       if (!time) continue;
-      const taskGoal = Math.max(0, Number(getProgressGoal(task, scale.id)) || 0);
-      const taskElapsed = Math.max(0, Number(getProgressElapsed(task, scale.id)) || 0);
+      const taskGoal = Math.max(0, Number(getProgressGoal(task.raw, scale.sourceId)) || 0);
+      const taskElapsed = Math.max(0, Number(getProgressElapsed(task.raw, scale.sourceId)) || 0);
       goal += taskGoal;
       elapsed += Math.min(taskElapsed, taskGoal);
     }
     let streak = 0;
     try {
-      streak = Number(getTimeScaleStreak(scale.id, statistics)) || 0;
+      streak = Number(getTimeScaleStreak(scale.sourceId, statistics)) || 0;
     } catch {
       streak = 0;
     }
-    publicScales[sid] = {
-      id: sid,
-      name: sanitizeDisplayName(scale.name, "Scale"),
-      duration: Math.max(0, Number(scale.duration) || 0),
+    viewScales[scale.id] = {
+      id: scale.id,
+      name: sanitizeDisplayName(scale.raw.name, "Scale"),
+      duration: Math.max(0, Number(scale.raw.duration) || 0),
       elapsed: toSeconds(elapsed),
       goal: toSeconds(goal),
       percent: goal > 0 ? clampPercent((elapsed / goal) * 100) : 100,
@@ -206,19 +242,15 @@ export function buildFriendPublicSnapshot({
     };
   }
 
-  const publicTasks = {};
-  for (const task of taskList) {
-    const tid = safeKey(task.id);
-    if (!tid) continue;
+  const viewTasks = {};
+  for (const { raw: task, id: tid } of taskEntries) {
     const taskScales = {};
-    for (const scale of scaleList) {
-      const time = task.times?.[scale.id];
+    for (const scale of scaleEntries) {
+      const time = task.times?.[scale.sourceId];
       if (!time) continue;
-      const sid = safeKey(scale.id);
-      if (!sid) continue;
-      const taskGoal = Math.max(0, Number(getProgressGoal(task, scale.id)) || 0);
-      const taskElapsed = Math.max(0, Number(getProgressElapsed(task, scale.id)) || 0);
-      taskScales[sid] = {
+      const taskGoal = Math.max(0, Number(getProgressGoal(task, scale.sourceId)) || 0);
+      const taskElapsed = Math.max(0, Number(getProgressElapsed(task, scale.sourceId)) || 0);
+      taskScales[scale.id] = {
         elapsed: toSeconds(taskElapsed),
         goal: toSeconds(taskGoal),
         sessions: toSeconds(time.sessions),
@@ -227,7 +259,7 @@ export function buildFriendPublicSnapshot({
         done: taskGoal > 0 && taskElapsed >= taskGoal,
       };
     }
-    publicTasks[tid] = {
+    viewTasks[tid] = {
       id: tid,
       name: sanitizeDisplayName(task.name, "Task"),
       isHabit: Boolean(task.isHabit),
@@ -236,24 +268,23 @@ export function buildFriendPublicSnapshot({
     };
   }
 
-  const statsList = Object.values(statistics || {}).filter(isRealProgressStat);
+  const statsList = (isRecord(statistics) ? Object.values(statistics) : []).filter(isRealProgressStat);
   const totalWork = toSeconds(statsList.reduce((sum, stat) => sum + getStatTotalWork(stat), 0));
-  const bestStreak = scaleList.reduce((best, scale) => {
-    const streak = publicScales[safeKey(scale.id)]?.streak || 0;
-    return Math.max(best, streak);
+  const bestStreak = scaleEntries.reduce((best, scale) => {
+    return Math.max(best, viewScales[scale.id]?.streak || 0);
   }, 0);
-  const finishedTasks = taskList.filter((task) => {
-    return scaleList.some((scale) => {
-      const time = task.times?.[scale.id];
+  const finishedTasks = taskEntries.filter(({ raw: task }) => {
+    return scaleEntries.some((scale) => {
+      const time = task.times?.[scale.sourceId];
       if (!time) return false;
-      const goal = Math.max(0, Number(getProgressGoal(task, scale.id)) || 0);
-      return goal > 0 && getProgressElapsed(task, scale.id) >= goal;
+      const goal = Math.max(0, Number(getProgressGoal(task, scale.sourceId)) || 0);
+      return goal > 0 && getProgressElapsed(task, scale.sourceId) >= goal;
     });
   }).length;
 
   let currentTask = null;
   if (runningTask) {
-    const primaryScale = scaleList[0] ? scaleList[0].id : null;
+    const primaryScale = scaleEntries[0] ? scaleEntries[0].sourceId : null;
     currentTask = {
       name: sanitizeDisplayName(runningTask.name, "Task"),
       elapsed: primaryScale ? toSeconds(getProgressElapsed(runningTask, primaryScale)) : 0,
@@ -261,13 +292,24 @@ export function buildFriendPublicSnapshot({
     };
   }
 
+  const dateCandidates = [];
+  if (isRecord(tasks)) {
+    for (const task of Object.values(tasks)) {
+      if (!isRecord(task)) continue;
+      dateCandidates.push(task.lastTimerUpdateAt, task.startedAt);
+    }
+  }
+  for (const stat of statsList) dateCandidates.push(stat.end);
+
   return {
-    displayName: sanitizeDisplayName(profile?.displayName, "Friend"),
-    updatedAt,
+    displayName: sanitizeDisplayName(displayName, "Friend"),
+    updatedAt: typeof updatedAt === "string" && updatedAt
+      ? updatedAt.slice(0, 40)
+      : latestIso(dateCandidates),
     working: Boolean(runningTask),
     currentTask,
-    scales: publicScales,
-    tasks: publicTasks,
+    scales: viewScales,
+    tasks: viewTasks,
     statistics: {
       totalWork,
       finishedTasks,
@@ -277,101 +319,19 @@ export function buildFriendPublicSnapshot({
   };
 }
 
-function sanitizeScale(raw, key) {
-  if (!raw || typeof raw !== "object") return null;
-  const id = safeKey(raw.id || key);
-  if (!id) return null;
-  const elapsed = toSeconds(raw.elapsed);
-  const goal = toSeconds(raw.goal);
-  return {
-    id,
-    name: sanitizeDisplayName(raw.name, "Scale"),
-    duration: Math.max(0, Number(raw.duration) || 0),
-    elapsed,
-    goal,
-    percent: raw.percent !== undefined ? clampPercent(raw.percent) : goal > 0 ? clampPercent((elapsed / goal) * 100) : 100,
-    streak: toSeconds(raw.streak),
-  };
-}
-
-function sanitizeTask(raw, key) {
-  if (!raw || typeof raw !== "object") return null;
-  const id = safeKey(raw.id || key);
-  if (!id) return null;
-  const scales = {};
-  for (const [scaleKey, scaleRaw] of Object.entries(raw.scales || {})) {
-    const sid = safeKey(scaleKey);
-    if (!sid || !scaleRaw || typeof scaleRaw !== "object") continue;
-    const elapsed = toSeconds(scaleRaw.elapsed);
-    const goal = toSeconds(scaleRaw.goal);
-    scales[sid] = {
-      elapsed,
-      goal,
-      sessions: toSeconds(scaleRaw.sessions),
-      targetSessions: toSeconds(scaleRaw.targetSessions ?? 1),
-      percent: scaleRaw.percent !== undefined ? clampPercent(scaleRaw.percent) : goal > 0 ? clampPercent((elapsed / goal) * 100) : 100,
-      done: Boolean(scaleRaw.done),
-    };
-  }
-  return {
-    id,
-    name: sanitizeDisplayName(raw.name, "Task"),
-    isHabit: Boolean(raw.isHabit),
-    running: Boolean(raw.running),
-    scales,
-  };
-}
-
 /**
- * Defensive sanitizer for remote `users/{friendUid}/public` data. Unknown
- * fields are dropped and every string is bounded so a friend's data can
- * never inject markup or giant values into the panel.
+ * Sanitize own profile read from `users/{uid}/profile`. The display name is
+ * stored separately under `settings/displayName`; a legacy profile name is
+ * still accepted here so activation can migrate it.
  */
-export function normalizeFriendPublic(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const scales = {};
-  for (const [key, scaleRaw] of Object.entries(raw.scales || {})) {
-    const scale = sanitizeScale(scaleRaw, key);
-    if (scale) scales[scale.id] = scale;
-  }
-  const tasks = {};
-  for (const [key, taskRaw] of Object.entries(raw.tasks || {})) {
-    const task = sanitizeTask(taskRaw, key);
-    if (task) tasks[task.id] = task;
-  }
-  const rawCurrent = raw.currentTask && typeof raw.currentTask === "object" ? raw.currentTask : null;
-  const currentTask = rawCurrent
-    ? {
-        name: sanitizeDisplayName(rawCurrent.name, "Task"),
-        elapsed: toSeconds(rawCurrent.elapsed),
-        goal: toSeconds(rawCurrent.goal),
-      }
-    : null;
-  const statsRaw = raw.statistics && typeof raw.statistics === "object" ? raw.statistics : {};
-  return {
-    displayName: sanitizeDisplayName(raw.displayName, "Friend"),
-    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : "",
-    working: Boolean(raw.working),
-    currentTask,
-    scales,
-    tasks,
-    statistics: {
-      totalWork: toSeconds(statsRaw.totalWork),
-      finishedTasks: toSeconds(statsRaw.finishedTasks),
-      finishedCycles: toSeconds(statsRaw.finishedCycles),
-      bestStreak: toSeconds(statsRaw.bestStreak),
-    },
-  };
-}
-
-/** Sanitize own profile read from `users/{uid}/profile`. */
-export function normalizeFriendProfile(raw) {
+export function normalizeFriendProfile(raw, displayNameOverride) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const code = normalizeFriendCode(raw.friendCode);
   if (!code) return null;
+  const displayNameSource = displayNameOverride !== undefined ? displayNameOverride : raw.displayName;
   return {
     friendCode: code,
-    displayName: sanitizeDisplayName(raw.displayName, "Friend"),
+    displayName: sanitizeDisplayName(displayNameSource, "Friend"),
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt.slice(0, 40) : "",
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 40) : "",
   };
@@ -385,9 +345,11 @@ export function normalizeFriendList(raw) {
     const id = safeKey(uid);
     if (!id) continue;
     const since = entry && typeof entry === "object" ? entry.since : "";
+    const code = normalizeFriendCode(entry && typeof entry === "object" ? entry.code : "");
     out[id] = {
       uid: id,
       since: typeof since === "string" ? since.slice(0, 40) : "",
+      ...(code ? { code } : {}),
     };
   }
   return out;
@@ -408,27 +370,27 @@ export function formatRelativeTime(timestamp, now = Date.now()) {
 }
 
 /**
- * Summarize what a friend is doing right now. Works on both sanitized and
- * raw public snapshots and never throws on missing data.
+ * Summarize what a friend is doing right now. Works on a derived friend view
+ * and never throws on missing data.
  */
-export function describeFriendStatus(publicData, now = Date.now()) {
-  if (!publicData || typeof publicData !== "object") {
-    return { working: false, label: "No progress shared yet", updatedLabel: "" };
+export function describeFriendStatus(friendData, now = Date.now()) {
+  if (!friendData || typeof friendData !== "object") {
+    return { working: false, label: "No progress available yet", updatedLabel: "" };
   }
-  const working = Boolean(publicData.working);
-  const taskName = publicData.currentTask?.name
-    ? sanitizeDisplayName(publicData.currentTask.name, "a task")
+  const working = Boolean(friendData.working);
+  const taskName = friendData.currentTask?.name
+    ? sanitizeDisplayName(friendData.currentTask.name, "a task")
     : "";
   let label;
   if (working) label = taskName ? `Working on ${taskName}` : "Working now";
   else label = "Not working right now";
-  const updatedLabel = publicData.updatedAt ? `Updated ${formatRelativeTime(publicData.updatedAt, now)}` : "";
+  const updatedLabel = friendData.updatedAt ? `Updated ${formatRelativeTime(friendData.updatedAt, now)}` : "";
   return { working, label, updatedLabel };
 }
 
 /** Best (highest) streak among a friend's scales, or 0. */
-export function getFriendBestStreak(publicData) {
-  const scales = publicData?.scales || {};
+export function getFriendBestStreak(friendData) {
+  const scales = friendData?.scales || {};
   return Object.values(scales).reduce((best, scale) => Math.max(best, Number(scale?.streak) || 0), 0);
 }
 

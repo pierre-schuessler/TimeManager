@@ -1,9 +1,11 @@
 // Firebase RTDB backend: sections under `users/{uid}/...`, agenda by day
-// node at `users/{uid}/agenda/{YYYY}/{MM}/{DD}/{HH:MM}`. Legacy flat
-// agenda maps found in the database are migrated (and immediately rewritten
-// day-partitioned) when the first day is read.
+// node at `users/{uid}/agenda/{YYYY}/{MM}/{DD}/{HH:MM}`, theme at
+// `users/{uid}/settings/theme`. Legacy flat agenda maps found in the
+// database are migrated (and immediately rewritten day-partitioned) when the
+// first day is read.
 
 import { cleanTask, cleanTasks, pruneDayNode, migrateAgendaValue, isLegacyAgendaKey } from "./local-backend.js";
+import { normalizeTheme } from "../core/theme.js";
 
 /**
  * Accept either the real SDK bag from io/firebase.js ({auth, db, ...}) or a
@@ -39,6 +41,11 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
   if (!uid) throw new Error("createFirebaseBackend requires a uid");
   const base = `users/${uid}`;
   const refFor = (path) => sdk.ref(sdk.db, path);
+  // Appearance preferences live under the user's settings node.
+  const sectionPath = (section) =>
+    section === "theme" ? `${base}/settings/theme` : `${base}/${section}`;
+  const sectionUpdateKey = (section) =>
+    section === "theme" ? "settings/theme" : section;
 
   // Whether the database may still hold a legacy flat agenda is checked once
   // with a one-child key peek (no full agenda download) before any day is
@@ -102,7 +109,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
   }
 
   async function loadSection(section) {
-    const snap = await sdk.get(refFor(`${base}/${section}`));
+    const snap = await sdk.get(refFor(sectionPath(section)));
     const value = typeof snap?.val === "function" ? snap.val() : null;
     if (section === "agenda") {
       const { tree, migrated } = migrateAgendaValue(value);
@@ -122,17 +129,19 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       payload = agendaToTree(payload);
       legacyAgendaCheck = Promise.resolve(false);
     }
-    await sdk.set(refFor(`${base}/${section}`), payload);
+    if (section === "theme") payload = normalizeTheme(payload);
+    await sdk.set(refFor(sectionPath(section)), payload);
   }
 
   async function saveAll(data = {}) {
     const updates = {};
-    for (const section of ["timeScales", "tasks", "statistics", "agenda"]) {
+    for (const section of ["timeScales", "tasks", "statistics", "agenda", "theme"]) {
       if (section in data && data[section] !== undefined) {
         let payload = data[section] ?? {};
         if (section === "tasks") payload = cleanTasks(payload);
         if (section === "agenda") payload = agendaToTree(payload);
-        updates[section] = payload;
+        if (section === "theme") payload = normalizeTheme(payload);
+        updates[sectionUpdateKey(section)] = payload;
       }
     }
     const keys = Object.keys(updates);
@@ -218,7 +227,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
   function watchSection(section, callback) {
     if (typeof sdk.onValue !== "function") return () => {};
     const unsubscribe = sdk.onValue(
-      refFor(`${base}/${section}`),
+      refFor(sectionPath(section)),
       (snap) => {
         const value = typeof snap?.val === "function" ? snap.val() : null;
         callback(value);
@@ -247,6 +256,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       tasks: (await loadSection("tasks")) || {},
       statistics: (await loadSection("statistics")) || {},
       agenda: await loadSection("agenda"),
+      theme: (await loadSection("theme")) || {},
     };
   }
 

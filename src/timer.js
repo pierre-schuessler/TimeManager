@@ -27,14 +27,23 @@ let sessionTaskId = null;
 let sessionAnchor = null;
 let sessionStaged = {};
 let sessionDirtyDays = new Set();
+let sessionGeneration = 0;
 
 const DEFAULT_TIME = { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 };
 
 function clearSessionState() {
+  sessionGeneration += 1;
   sessionTaskId = null;
   sessionAnchor = null;
   sessionStaged = {};
   sessionDirtyDays = new Set();
+}
+
+function renderTimerViews() {
+  app.render.updateTasks?.();
+  app.render.updateTimeScales?.();
+  app.render.tasks?.();
+  app.render.focused?.();
 }
 
 export function initTimer() {
@@ -111,7 +120,7 @@ function subtractWorkFromNode(node, slot, taskId, seconds) {
 }
 
 /** Add an interval's work to the in-memory agenda cache only (no writes). */
-async function stageWork(taskId, fromMs, toMs) {
+async function stageWorkInto(taskId, fromMs, toMs, staged, dirtyDays) {
   if (!taskId || !(toMs > fromMs)) return;
   const increments = allocateWork(taskId, fromMs, toMs);
   const dayMap = {};
@@ -123,13 +132,17 @@ async function stageWork(taskId, fromMs, toMs) {
     const node = JSON.parse(JSON.stringify(existing));
     for (const [slot, seconds] of Object.entries(slots)) {
       addWorkToNode(node, slot, taskId, seconds);
-      if (!sessionStaged[dayKey]) sessionStaged[dayKey] = {};
-      sessionStaged[dayKey][slot] = (sessionStaged[dayKey][slot] || 0) + seconds;
-      sessionDirtyDays.add(dayKey);
+      if (!staged[dayKey]) staged[dayKey] = {};
+      staged[dayKey][slot] = (staged[dayKey][slot] || 0) + seconds;
+      dirtyDays.add(dayKey);
     }
     dayMap[dayKey] = node;
   }
   if (Object.keys(dayMap).length) app.store.stageAgendaDays(dayMap);
+}
+
+async function stageWork(taskId, fromMs, toMs) {
+  return stageWorkInto(taskId, fromMs, toMs, sessionStaged, sessionDirtyDays);
 }
 
 /**
@@ -418,15 +431,45 @@ async function buildFinalAgendaDays(taskId, anchor, now, staged, dirtyDays) {
   return dayMap;
 }
 
+function snapshotTaskTimerFields(task) {
+  return {
+    running: Boolean(task.running),
+    hasStartedAt: Object.prototype.hasOwnProperty.call(task, "startedAt"),
+    startedAt: task.startedAt,
+    hasLastTimerUpdateAt: Object.prototype.hasOwnProperty.call(task, "lastTimerUpdateAt"),
+    lastTimerUpdateAt: task.lastTimerUpdateAt,
+    hasAgendaRecordedAt: Object.prototype.hasOwnProperty.call(task, "agendaRecordedAt"),
+    agendaRecordedAt: task.agendaRecordedAt,
+    hasTimerBaseline: Object.prototype.hasOwnProperty.call(task, "timerBaseline"),
+    timerBaseline: task.timerBaseline,
+  };
+}
+
+function restoreTaskTimerFields(task, previous) {
+  task.running = previous.running;
+  if (previous.hasStartedAt) task.startedAt = previous.startedAt;
+  else delete task.startedAt;
+  if (previous.hasLastTimerUpdateAt) task.lastTimerUpdateAt = previous.lastTimerUpdateAt;
+  else delete task.lastTimerUpdateAt;
+  if (previous.hasAgendaRecordedAt) task.agendaRecordedAt = previous.agendaRecordedAt;
+  else delete task.agendaRecordedAt;
+  if (previous.hasTimerBaseline) task.timerBaseline = previous.timerBaseline;
+  else delete task.timerBaseline;
+}
+
 export async function startTask(task, { creditCatchUpFrom = null } = {}) {
   if (!task) return;
-  // Stop any other running task first so its session is committed.
+  // Stop any other running task first so its session is committed. stopTask
+  // updates state and rendering synchronously, so the new task can activate
+  // immediately while the previous stop write persists in the background.
+  const stopping = [];
   for (const other of Object.values(tasksMap())) {
     if (other.running && other.id !== task.id) {
-      await stopTask(other);
+      stopping.push(stopTask(other));
     }
   }
 
+  const previous = snapshotTaskTimerFields(task);
   const now = Date.now();
   task.running = true;
   task.startedAt = now;
@@ -440,6 +483,7 @@ export async function startTask(task, { creditCatchUpFrom = null } = {}) {
     ? Number(creditCatchUpFrom)
     : now;
 
+  const generation = ++sessionGeneration;
   sessionTaskId = task.id;
   sessionAnchor = anchor;
   sessionStaged = {};
@@ -449,8 +493,30 @@ export async function startTask(task, { creditCatchUpFrom = null } = {}) {
   app.startCounters = JSON.parse(JSON.stringify(baseline));
   document.body.classList.add("active");
   worker?.postMessage("start");
-  // Single start write: the task only (no agenda work yet).
-  await app.store.saveTask(task);
+  // Show the running timer immediately instead of waiting for the server
+  // acknowledgement; the write below still persists the exact same state.
+  renderTimerViews();
+
+  try {
+    if (stopping.length) await Promise.all(stopping);
+    // Single start write: the task only (no agenda work yet).
+    await app.store.saveTask(task);
+  } catch (error) {
+    console.error("start task failed:", error);
+    // Only roll back if this start is still the active session; a later stop
+    // or another task start may already have replaced it.
+    if (sessionGeneration === generation && sessionTaskId === task.id) {
+      restoreTaskTimerFields(task, previous);
+      clearSessionState();
+      app.startTime = undefined;
+      app.startCounters = null;
+      app.lastTime = undefined;
+      app.deltaTime = 0;
+      worker?.postMessage("stop");
+      document.body.classList.toggle("active", Boolean(runningTask()));
+      renderTimerViews();
+    }
+  }
 }
 
 export async function stopTask(task) {
@@ -465,15 +531,15 @@ export async function stopTask(task) {
   let anchor;
   let staged;
   let dirtyDays;
+  let lastRecorded;
 
   if (active) {
     baseline = app.startCounters || getTimerBaseline(task);
     sessionStart = Number(app.startTime) || now;
     anchor = sessionAnchor != null ? sessionAnchor : getAgendaRecordedAt(task, sessionStart);
-    let lastRecorded = Number(app.lastTime);
+    lastRecorded = Number(app.lastTime);
     if (!Number.isFinite(lastRecorded)) lastRecorded = sessionStart;
     lastRecorded = Math.max(sessionStart, Math.min(now, lastRecorded));
-    await stageWork(task.id, lastRecorded, now);
     app.lastTime = now;
     staged = sessionStaged;
     dirtyDays = sessionDirtyDays;
@@ -493,17 +559,9 @@ export async function stopTask(task) {
   task.agendaRecordedAt = now;
   delete task.timerBaseline;
 
-  // Rebuild the touched agenda day nodes from the cache (base + full session
-  // allocation, without the temporarily staged tick credits).
-  const dayMap = await buildFinalAgendaDays(
-    task.id,
-    anchor,
-    now,
-    staged,
-    dirtyDays,
-  );
-
   if (active) {
+    // Detach the finished session synchronously so a task started immediately
+    // afterwards gets fresh session state while this stop persists.
     clearSessionState();
     app.startTime = undefined;
     app.startCounters = null;
@@ -512,9 +570,27 @@ export async function stopTask(task) {
   }
   const stillRunning = Object.values(tasksMap()).some((t) => t !== task && t.running);
   if (!stillRunning) document.body.classList.remove("active");
+  // Reflect the stopped state immediately; persistence continues below.
+  renderTimerViews();
 
-  // Single stop write: final task totals + final agenda day nodes together.
-  await app.store.saveTaskAndAgendaDays(task, dayMap);
+  try {
+    if (active) {
+      await stageWorkInto(task.id, lastRecorded, now, staged, dirtyDays);
+    }
+    // Rebuild the touched agenda day nodes from the cache (base + full session
+    // allocation, without the temporarily staged tick credits).
+    const dayMap = await buildFinalAgendaDays(
+      task.id,
+      anchor,
+      now,
+      staged,
+      dirtyDays,
+    );
+    // Single stop write: final task totals + final agenda day nodes together.
+    await app.store.saveTaskAndAgendaDays(task, dayMap);
+  } catch (error) {
+    console.error("stop task failed:", error);
+  }
 }
 
 /** Card/focused-button timer toggle: start this task, or stop it if running. */
@@ -528,10 +604,7 @@ export async function toggleTask(id) {
   } else {
     await startTask(task);
   }
-  app.render.updateTasks?.();
-  app.render.updateTimeScales?.();
-  app.render.tasks?.();
-  app.render.focused?.();
+  renderTimerViews();
 }
 
 export async function snapSession(taskId) {

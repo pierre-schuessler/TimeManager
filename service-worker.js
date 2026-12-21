@@ -1,9 +1,10 @@
-const CACHE_NAME = "time-manager-shell-v4";
+const CACHE_NAME = "time-manager-shell-v6";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./offline.html",
   "./style.css",
+  "./themes.css",
   "./timerWorker.js",
   "./ding.mp3",
   "./ring.mp3",
@@ -24,6 +25,7 @@ const APP_SHELL = [
   "./src/core/tasks.js",
   "./src/core/timer-math.js",
   "./src/core/sha256.js",
+  "./src/core/theme.js",
   "./src/debug-config.js",
   "./src/io/auth.js",
   "./src/io/firebase.js",
@@ -31,6 +33,7 @@ const APP_SHELL = [
   "./src/io/friends.js",
   "./src/io/local-backend.js",
   "./src/io/store.js",
+  "./src/io/theme.js",
   "./src/ui/agenda.js",
   "./src/ui/auth-modals.js",
   "./src/ui/context.js",
@@ -42,7 +45,8 @@ const APP_SHELL = [
   "./src/ui/modal.js",
   "./src/ui/scales.js",
   "./src/ui/statistics.js",
-  "./src/ui/tasks.js"
+  "./src/ui/tasks.js",
+  "./src/ui/theme.js"
 ];
 const OFFLINE_URL = new URL("./offline.html", self.registration.scope).href;
 

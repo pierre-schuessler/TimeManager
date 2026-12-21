@@ -119,19 +119,19 @@ __layer('__LAYER__ LAYER 1 - COMPLETENESS (files & functions)');
 
 // --- every planned file exists ---
 const V2_FILES = [
-  'index.html', 'style.css', 'timerWorker.js', 'service-worker.js',
+  'index.html', 'style.css', 'themes.css', 'timerWorker.js', 'service-worker.js',
   'manifest.webmanifest', 'offline.html', 'ding.mp3', 'ring.mp3', 'README.md',
   'icons/time-manager-192.png', 'icons/time-manager-512.png', 'icons/apple-touch-icon.png',
   'icons/time-manager-logo.svg',
   'src/main.js', 'src/timer.js', 'src/audio.js', 'src/progress-morph.js',
   'src/core/duration.js', 'src/core/dates.js', 'src/core/tasks.js',
   'src/core/stats.js', 'src/core/agenda.js', 'src/core/timer-math.js',
-  'src/core/sha256.js', 'src/core/friends.js', 'src/core/qr.js', 'src/debug-config.js',
+  'src/core/sha256.js', 'src/core/friends.js', 'src/core/qr.js', 'src/core/theme.js', 'src/debug-config.js',
   'src/ui/modal.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
   'src/ui/tasks.js', 'src/ui/focused.js', 'src/ui/scales.js',
   'src/ui/agenda.js', 'src/ui/statistics.js', 'src/ui/help.js',
-  'src/ui/debug.js', 'src/ui/friends.js',
-  'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js',
+  'src/ui/debug.js', 'src/ui/friends.js', 'src/ui/theme.js',
+  'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js', 'src/io/theme.js',
   'src/io/local-backend.js', 'src/io/firebase-backend.js', 'src/io/friends.js',
   'ARCHITECTURE.md',
 ];
@@ -1350,7 +1350,7 @@ __section('store hub');
 check('store exposes the hub API (cache reads, lazy ensures, saves, subscribers)', async () => {
   const { store } = await makeStore();
   for (const name of ['getState', 'getTask', 'getSection', 'ensureSection',
-    'ensureAgendaDay', 'ensureAgendaRange', 'saveAll', 'saveTask', 'saveSubtask',
+    'ensureAgendaDay', 'ensureAgendaRange', 'saveAll', 'saveTheme', 'saveTask', 'saveSubtask',
     'saveAgendaDays', 'stageAgendaDays', 'saveTaskAndAgendaDays', 'activate',
     'onChange', 'migrateAndWipe', 'syncStatus']) {
     eq(typeof store[name], 'function', `store.${name}`);
@@ -1516,7 +1516,7 @@ check('signed-in store watches only sections, and day listeners only for watched
   }
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'only section listeners at activation',
   );
   ok(!sdk.calls.onValue.some((c) => c.path === 'users/u9' || c.path === 'users/u9/agenda'),
@@ -1528,19 +1528,19 @@ check('signed-in store watches only sections, and day listeners only for watched
   store.watchAgendaDays(['2026/03/10']);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/agenda/2026/03/10', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/agenda/2026/03/10', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'visible day watched',
   );
   store.watchAgendaDays(['2026/03/11']);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/agenda/2026/03/11', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/agenda/2026/03/11', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'old day unsubscribed, new day watched',
   );
   store.watchAgendaDays([]);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'no day listeners for an empty window',
   );
   await store.activate(null);
@@ -1585,7 +1585,7 @@ check('re-activating a session resets watchers without leaking old agenda day li
   await flush();
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     're-login watches sections only, with no stale day listener',
   );
 });
@@ -1616,6 +1616,7 @@ check('store.migrateAndWipe moves the local snapshot to Firebase, then wipes loc
     'time-manager:v2:tasks': JSON.stringify({ t1: mkTask('t1', 'Local gem', 720) }),
     'time-manager:v2:agenda': JSON.stringify({ '2026': { '03': { '10': { '08:00': { busy: true } } } } }),
     'time-manager:v2:statistics': JSON.stringify({}),
+    'time-manager:settings:theme': JSON_PAIR('ocean-blue', 'square', 115),
   };
   const { store, sdk, storage } = await makeStore({ storage: local });
   await store.activate(null);
@@ -1624,15 +1625,19 @@ check('store.migrateAndWipe moves the local snapshot to Firebase, then wipes loc
   eq(user?.tasks?.t1?.name, 'Local gem', 'task migrated');
   eq(user?.tasks?.t1?.times?.s1?.elapsed, 720, 'elapsed migrated');
   ok(user?.agenda?.['2026']?.['03']?.['10']?.['08:00']?.busy, 'agenda migrated day-partitioned');
+  deepEq(user?.settings?.theme, { color: 'ocean-blue', style: 'square', padding: 115 }, 'theme migrated to Firebase');
   eq(storage.getItem('time-manager:v2:tasks'), null, 'local tasks wiped after migration');
   eq(storage.getItem('time-manager:v2:timeScales'), null, 'local scales wiped after migration');
+  eq(storage.getItem('time-manager:settings:theme'), null, 'local theme wiped after migration');
   eq(store.getTask('t1')?.name, 'Local gem', 'cache still holds migrated state');
+  deepEq(store.getSection('theme'), { color: 'ocean-blue', style: 'square', padding: 115 }, 'cache keeps migrated theme');
 });
 
 check('store.migrateAndWipe keeps local data when the Firebase write fails', async () => {
   const local = {
     'time-manager:v2:timeScales': JSON.stringify(dailyScale()),
     'time-manager:v2:tasks': JSON.stringify({ t1: mkTask('t1', 'Stay', 10) }),
+    'time-manager:settings:theme': JSON_PAIR('dark-blue', 'square', 120),
   };
   const { store, sdk, storage } = await makeStore({ storage: local });
   await store.activate(null);
@@ -1641,9 +1646,144 @@ check('store.migrateAndWipe keeps local data when the Firebase write fails', asy
   try { await store.migrateAndWipe({ uid: 'um' }); } catch { threw = true; }
   eq(threw, true, 'migration failure surfaces to the caller');
   ok(storage.json('time-manager:v2:tasks')?.t1, 'local data preserved on failure');
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 120), 'local theme preserved on failure');
   // A failed migration leaves the store signed-out/local:
   await store.saveTask(mkTask('t2', 'Still local'));
   ok(storage.json('time-manager:v2:tasks')?.t2, 'writes still go to local after failed migration');
+});
+
+check('signed-out store loads and saves the theme through localStorage time-manager:settings:theme', async () => {
+  const seeded = JSON_PAIR('ocean-blue', 'square', 115);
+  const { store, storage } = await makeStore({ storage: { 'time-manager:settings:theme': seeded } });
+  await store.activate(null);
+  deepEq(store.getSection('theme'), { color: 'ocean-blue', style: 'square', padding: 115 }, 'theme loaded into state');
+  deepEq(store.getState().theme, { color: 'ocean-blue', style: 'square', padding: 115 }, 'theme exposed in getState');
+  eq(storage.getItem('time-manager:settings:theme'), seeded, 'canonical stored value untouched');
+  let notified = 0;
+  store.onChange(() => { notified += 1; });
+  await store.saveTheme({ color: 'dark-blue', style: 'paper', padding: 128 });
+  deepEq(store.getSection('theme'), { color: 'dark-blue', style: 'square', padding: 130 }, 'state updated and normalized');
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 130), 'written synchronously as canonical triple');
+  ok(notified >= 1, 'subscribers notified');
+  deepEq(await store.ensureSection('theme'), { color: 'dark-blue', style: 'square', padding: 130 }, 'ensureSection serves cache');
+});
+
+check('local theme legacy values migrate once while invalid raw stays untouched', async () => {
+  const legacy = await makeStore({ storage: { 'time-manager:settings:theme': 'midnight' } });
+  await legacy.store.activate(null);
+  deepEq(legacy.store.getSection('theme'), { color: 'dark-blue', style: 'rounded', padding: 100 }, 'legacy id decoded');
+  eq(legacy.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded', 100), 'legacy id migrated to canonical triple');
+
+  const oldPair = await makeStore({ storage: { 'time-manager:settings:theme': JSON.stringify({ color: 'dark-blue', style: 'paper' }) } });
+  await oldPair.store.activate(null);
+  deepEq(oldPair.store.getSection('theme'), { color: 'dark-blue', style: 'square', padding: 100 }, 'old pair decoded');
+  eq(oldPair.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 100), 'old pair migrated with padding');
+
+  const fresh = await makeStore();
+  await fresh.store.activate(null);
+  deepEq(fresh.store.getSection('theme'), { color: 'grey', style: 'rounded', padding: 100 }, 'missing theme -> default');
+  eq(fresh.storage.getItem('time-manager:settings:theme'), null, 'fresh boot writes no theme key');
+
+  const invalid = await makeStore({ storage: { 'time-manager:settings:theme': 'neon' } });
+  await invalid.store.activate(null);
+  deepEq(invalid.store.getSection('theme'), { color: 'grey', style: 'rounded', padding: 100 }, 'invalid falls back to default');
+  eq(invalid.storage.getItem('time-manager:settings:theme'), 'neon', 'invalid raw value left untouched');
+});
+
+check('signed-in store loads, saves and live-syncs the theme through Firebase only', async () => {
+  const localTheme = JSON_PAIR('paper-orange', 'square', 115);
+  const { store, sdk, storage } = await makeStore({
+    storage: { 'time-manager:settings:theme': localTheme },
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: {},
+            statistics: {},
+            settings: { theme: { color: 'ocean-blue', style: 'rounded', padding: 90 } },
+          },
+        },
+      },
+    },
+  });
+  const flush = async () => {
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await store.settle();
+    }
+  };
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await flush();
+  deepEq(store.getSection('theme'), { color: 'ocean-blue', style: 'rounded', padding: 90 }, 'remote theme loaded');
+  await store.saveTheme({ color: 'dark-blue', style: 'square', padding: 125 });
+  await flush();
+  deepEq(sdk.data.users.u9.settings.theme, { color: 'dark-blue', style: 'square', padding: 125 }, 'theme written to users/u9/settings/theme');
+  eq(storage.getItem('time-manager:settings:theme'), localTheme, 'local theme untouched while signed in');
+  eq(store.getSection('theme').color, 'dark-blue');
+  sdk.replaceData({
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: {},
+        statistics: {},
+        settings: { theme: { color: 'grey', style: 'rounded', padding: 70 } },
+      },
+    },
+  });
+  await flush();
+  deepEq(store.getSection('theme'), { color: 'grey', style: 'rounded', padding: 70 }, 'live remote theme applied');
+  eq(storage.getItem('time-manager:settings:theme'), localTheme, 'local theme still untouched');
+  await store.activate(null);
+  deepEq(store.getSection('theme'), { color: 'paper-orange', style: 'square', padding: 115 }, 'logout loads local theme');
+  eq(storage.getItem('time-manager:settings:theme'), localTheme, 'local theme unchanged after logout');
+});
+
+check('signed-in store with no remote theme applies defaults without writing', async () => {
+  const localTheme = JSON_PAIR('dark-blue', 'square', 120);
+  const { store, sdk, storage } = await makeStore({
+    storage: { 'time-manager:settings:theme': localTheme },
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {}, statistics: {} } } },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await store.settle();
+  }
+  deepEq(store.getSection('theme'), { color: 'grey', style: 'rounded', padding: 100 }, 'default theme when remote missing');
+  eq(sdk.calls.set.filter((c) => c.path === 'users/u9/settings/theme').length, 0, 'no theme written for missing remote');
+  eq(storage.getItem('time-manager:settings:theme'), localTheme, 'local theme preserved');
+  eq(sdk.data.users.u9.settings?.theme, undefined, 'Firebase theme remains absent');
+});
+
+check('signed-in store rewrites legacy remote theme values to the canonical triple', async () => {
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: {},
+            statistics: {},
+            settings: { theme: { color: 'dark-blue', style: 'square' } },
+          },
+        },
+      },
+    },
+  });
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await store.settle();
+  }
+  deepEq(store.getSection('theme'), { color: 'dark-blue', style: 'square', padding: 100 }, 'legacy remote pair decoded');
+  deepEq(sdk.data.users.u9.settings.theme, { color: 'dark-blue', style: 'square', padding: 100 }, 'legacy remote pair rewritten');
+  ok(sdk.calls.set.some((c) => c.path === 'users/u9/settings/theme'), 'wrote canonical triple back to users/u9/settings/theme');
 });
 
 __section('backends');
@@ -1662,6 +1802,76 @@ check('local backend reads/writes the v2 keys and can snapshot+wipe', async () =
   await backend.wipe();
   eq(storage.getItem('time-manager:v2:tasks'), null, 'wipe removes tasks');
   eq(storage.getItem('time-manager:v2:timeScales'), null, 'wipe removes scales');
+});
+
+check('local backend maps the theme section to time-manager:settings:theme and migrates legacy values once', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const storage = createFakeStorage();
+  const backend = mod.createLocalBackend({ storage });
+  deepEq(await backend.loadSection('theme'), {}, 'missing theme -> {} without writing');
+  eq(storage.getItem('time-manager:settings:theme'), null, 'missing theme key stays absent');
+  eq(storage.getItem('time-manager:v2:theme'), null, 'no v2 theme key is created');
+  await backend.saveSection('theme', { color: 'ocean', style: 'paper', padding: 125 });
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'square', 125), 'saveSection writes normalized triple');
+  eq(storage.getItem('time-manager:v2:theme'), null, 'theme is never under the v2 prefix');
+  deepEq(await backend.loadSection('theme'), { color: 'ocean-blue', style: 'square', padding: 125 }, 'loadSection round-trips');
+  deepEq((await backend.snapshot()).theme, { color: 'ocean-blue', style: 'square', padding: 125 }, 'snapshot includes theme');
+  await backend.wipe();
+  eq(storage.getItem('time-manager:settings:theme'), null, 'wipe removes the theme key');
+
+  const legacyStorage = createFakeStorage({ 'time-manager:settings:theme': 'paper' });
+  const legacyBackend = mod.createLocalBackend({ storage: legacyStorage });
+  deepEq(await legacyBackend.loadSection('theme'), { color: 'paper-orange', style: 'square', padding: 100 }, 'legacy id decoded');
+  eq(legacyStorage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'square', 100), 'legacy id migrated');
+
+  const pairStorage = createFakeStorage({ 'time-manager:settings:theme': JSON.stringify({ color: 'dark-blue', style: 'square' }) });
+  const pairBackend = mod.createLocalBackend({ storage: pairStorage });
+  deepEq(await pairBackend.loadSection('theme'), { color: 'dark-blue', style: 'square', padding: 100 }, 'old pair decoded');
+  eq(pairStorage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 100), 'old pair migrated');
+
+  const invalidStorage = createFakeStorage({ 'time-manager:settings:theme': 'neon' });
+  const invalidBackend = mod.createLocalBackend({ storage: invalidStorage });
+  deepEq(await invalidBackend.loadSection('theme'), {}, 'invalid theme -> {}');
+  eq(invalidStorage.getItem('time-manager:settings:theme'), 'neon', 'invalid theme left untouched');
+
+  const oldKeyStorage = createFakeStorage({ 'time-manager:theme': JSON_PAIR('ocean-blue', 'square', 115) });
+  const oldKeyBackend = mod.createLocalBackend({ storage: oldKeyStorage });
+  deepEq(await oldKeyBackend.loadSection('theme'), { color: 'ocean-blue', style: 'square', padding: 115 }, 'old key theme loads');
+  eq(oldKeyStorage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'square', 115), 'old key moved to settings key');
+  eq(oldKeyStorage.getItem('time-manager:theme'), null, 'old key removed after migration');
+
+  const oldInvalidStorage = createFakeStorage({ 'time-manager:theme': 'neon' });
+  const oldInvalidBackend = mod.createLocalBackend({ storage: oldInvalidStorage });
+  deepEq(await oldInvalidBackend.loadSection('theme'), {}, 'invalid old key -> {}');
+  eq(oldInvalidStorage.getItem('time-manager:theme'), 'neon', 'old invalid key left untouched');
+  eq(oldInvalidStorage.getItem('time-manager:settings:theme'), null, 'invalid old key does not create settings key');
+
+  const wipeOldStorage = createFakeStorage({ 'time-manager:theme': JSON_PAIR('grey', 'rounded') });
+  const wipeOldBackend = mod.createLocalBackend({ storage: wipeOldStorage });
+  await wipeOldBackend.wipe();
+  eq(wipeOldStorage.getItem('time-manager:theme'), null, 'wipe removes the old theme key');
+});
+
+check('firebase backend normalizes theme writes and includes it in snapshots', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'r@example.com' },
+    data: { users: { u9: {} } },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  await backend.saveSection('theme', { color: 'ocean', style: 'paper', padding: 999 });
+  deepEq(sdk.data.users.u9.settings.theme, { color: 'ocean-blue', style: 'square', padding: 130 }, 'saveSection normalizes theme');
+  await backend.saveAll({ theme: { color: 'midnight', style: 'square', density: 115 } });
+  deepEq(sdk.data.users.u9.settings.theme, { color: 'dark-blue', style: 'square', padding: 115 }, 'saveAll normalizes theme');
+  const loaded = await backend.loadSection('theme');
+  eq(loaded.color, 'dark-blue', 'loadSection theme color');
+  eq(loaded.style, 'square', 'loadSection theme style');
+  eq(loaded.padding, 115, 'loadSection theme padding');
+  const snapTheme = (await backend.snapshot()).theme;
+  eq(snapTheme.color, 'dark-blue', 'snapshot theme color');
+  eq(snapTheme.style, 'square', 'snapshot theme style');
+  eq(snapTheme.padding, 115, 'snapshot theme padding');
 });
 
 check('firebase backend reads/writes users/{uid} sections and day nodes', async () => {
@@ -2434,7 +2644,7 @@ check('createLocalBackend requires a storage object and exports the section cont
     else delete globalThis.localStorage;
   }
   eq(mod.V2_PREFIX, 'time-manager:v2:');
-  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'statistics']);
+  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'statistics', 'theme']);
 });
 
 check('local backend migrates legacy bare keys to v2 on first load and removes the old keys', async () => {
@@ -4683,6 +4893,109 @@ test('e2e / timer', 'signed-in timer performs exactly one start write, zero tick
   });
 });
 
+test('e2e / timer', 'starting a task shows it running immediately while the start write is still pending', async () => {
+  const task = mkTask('t1', 'Cloud focus', 0, 3600);
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: task }, statistics: {}, agenda: {} } } },
+    },
+  }, async (h) => {
+    await h.settle(8);
+    let release = null;
+    let intercepted = null;
+    h.sdk.interceptors.write = (operation) => {
+      if (operation.path !== 'users/u9/tasks/t1') return undefined;
+      intercepted = operation;
+      return new Promise((resolve) => {
+        release = () => {
+          operation.commit();
+          resolve(operation.result);
+        };
+      });
+    };
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    eq(intercepted, null, 'write request has not even been issued yet');
+    ok(cardOf(h, 't1').classList.contains('active'), 'card is active synchronously');
+    ok(h.document.body.classList.contains('active'), 'body is active synchronously');
+    eq(h.worker.messagesFromApp.at(-1), 'start', 'worker starts synchronously');
+    await h.settle(4);
+    ok(intercepted, 'start write issued in background');
+    ok(cardOf(h, 't1').classList.contains('active'), 'card remains active while waiting for the server');
+    release();
+    await h.settle(8);
+    h.sdk.interceptors.write = null;
+    eq(h.sdk.data.users.u9.tasks.t1.running, true, 'start persisted after the delayed write resolves');
+    ok(cardOf(h, 't1').classList.contains('active'), 'card still active after persistence');
+  });
+});
+
+test('e2e / timer', 'a failed start write rolls the optimistic running state back to stopped', async () => {
+  const task = mkTask('t1', 'Cloud focus', 0, 3600);
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: task }, statistics: {}, agenda: {} } } },
+    },
+  }, async (h) => {
+    await h.settle(8);
+    h.sdk.interceptors.write = (operation) => {
+      if (operation.path === 'users/u9/tasks/t1') throw new Error('offline');
+      return undefined;
+    };
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    ok(cardOf(h, 't1').classList.contains('active'), 'card optimistically active');
+    eq(h.worker.messagesFromApp.at(-1), 'start', 'worker optimistically started');
+    await h.settle(10);
+    eq(cardOf(h, 't1').classList.contains('active'), false, 'card turned back off after failure');
+    eq(h.document.body.classList.contains('active'), false, 'body no longer active');
+    eq(h.worker.messagesFromApp.at(-1), 'stop', 'worker told to stop');
+    eq(h.sdk.data.users.u9.tasks.t1.running, false, 'server task remains stopped');
+    eq(h.sdk.data.users.u9.tasks.t1.timerBaseline, undefined, 'failed start leaves no baseline in cache');
+    h.sdk.interceptors.write = null;
+    click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
+    await h.settle(8);
+    ok(cardOf(h, 't1').classList.contains('active'), 'can retry starting after a failure');
+    eq(h.sdk.data.users.u9.tasks.t1.running, true, 'retry persists running');
+  });
+});
+
+test('e2e / timer', 'switching tasks shows the new task running immediately while prior stop and start writes persist', async () => {
+  const t1 = mkTask('t1', 'First', 100, 3600, { order: 0 });
+  const t2 = mkTask('t2', 'Second', 200, 3600, { order: 1 });
+  await withApp({
+    now: NOW,
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1, t2 }, statistics: {}, agenda: {} } } },
+    },
+  }, async (h) => {
+    await h.settle(8);
+    const firstCard = cardOf(h, 't1');
+    click(firstCard, firstCard.querySelector('.task-title'));
+    await h.settle(8);
+    eq(h.sdk.data.users.u9.tasks.t1.running, true, 'first task running');
+    const secondCard = cardOf(h, 't2');
+    click(secondCard, secondCard.querySelector('.task-title'));
+    ok(cardOf(h, 't2').classList.contains('active'), 'second card active synchronously');
+    eq(cardOf(h, 't1').classList.contains('active'), false, 'first card inactive synchronously');
+    eq(h.worker.messagesFromApp.slice(-2).join(','), 'stop,start', 'worker stopped then started');
+    await h.settle(16);
+    eq(h.sdk.data.users.u9.tasks.t1.running, false, 'first task stopped on server');
+    eq(h.sdk.data.users.u9.tasks.t2.running, true, 'second task started on server');
+    ok(cardOf(h, 't2').classList.contains('active'), 'second card remains active after echo');
+    eq(cardOf(h, 't1').classList.contains('active'), false, 'first card remains inactive');
+    await h.advance(1200);
+    await h.settle(6);
+    ok(Number(cardOf(h, 't2').querySelector('.task-progress-bar')?.dataset.progress) > 0,
+      'second task timer keeps ticking after switch');
+  });
+});
+
 test('e2e / timer', 'habit +1 (snapSession) increments sessions and renders progress', async () => {
   const habit = mkTask('t1', 'Pushups', 0, 1800, { isHabit: true, sessionDuration: 1800 });
   habit.times.s1 = { elapsed: 0, goal: 1800, sessions: 0, targetSessions: 2 };
@@ -4776,7 +5089,10 @@ test('e2e / focused view', 'opening a task shows name, progress and Start timer;
 __section('e2e / auth (separate login & signup)');
 
 test('e2e / auth', 'Sign up migrates local data to Firebase, wipes local, and signs in', async () => {
-  const local = seedLocal({ tasks: { t1: mkTask('t1', 'Local gem', 720) } });
+  const local = {
+    ...seedLocal({ tasks: { t1: mkTask('t1', 'Local gem', 720) } }),
+    'time-manager:settings:theme': JSON_PAIR('ocean-blue', 'square', 115),
+  };
   await withApp({
     storage: local,
   }, async (h) => {
@@ -4794,10 +5110,14 @@ test('e2e / auth', 'Sign up migrates local data to Firebase, wipes local, and si
     const user = h.sdk.data.users?.[uid];
     eq(user?.tasks?.t1?.name, 'Local gem', 'task migrated');
     eq(user?.tasks?.t1?.times?.s1?.elapsed, 720, 'elapsed migrated');
+    deepEq(user?.settings?.theme, { color: 'ocean-blue', style: 'square', padding: 115 }, 'theme migrated');
     eq(h.storage.getItem('time-manager:v2:tasks'), null, 'local wiped after signup');
     eq(h.storage.getItem('tasks'), null, 'legacy local key also gone/never used');
+    eq(h.storage.getItem('time-manager:settings:theme'), null, 'local theme wiped after signup');
     eq(h.document.getElementById('btn-signup'), null, 'signup button gone once signed in');
     ok(cardOf(h, 't1'), 'migrated task still rendered');
+    eq(h.document.documentElement.getAttribute('data-color'), 'ocean-blue', 'migrated theme still applied');
+    eq(h.document.documentElement.getAttribute('data-padding'), '115');
   });
 });
 
@@ -4898,12 +5218,23 @@ test('e2e / auth', 'Log in with correct credentials flips the header; wrong pass
 });
 
 test('e2e / auth', 'logging in does NOT migrate or delete local data', async () => {
-  const local = seedLocal({ tasks: { t1: mkTask('t1', 'Keep local', 60) } });
+  const local = {
+    ...seedLocal({ tasks: { t1: mkTask('t1', 'Keep local', 60) } }),
+    'time-manager:settings:theme': JSON_PAIR('paper-orange', 'square', 115),
+  };
   await withApp({
     storage: local,
     firebase: {
       accounts: { 'a@example.com': { password: 'secret123', uid: 'u1' } },
-      data: { users: { u1: { timeScales: dailyScale(), tasks: { rt1: mkTask('rt1', 'Remote') } } } },
+      data: {
+        users: {
+          u1: {
+            timeScales: dailyScale(),
+            tasks: { rt1: mkTask('rt1', 'Remote') },
+            settings: { theme: { color: 'ocean-blue', style: 'rounded', padding: 90 } },
+          },
+        },
+      },
     },
   }, async (h) => {
     click(h.document.getElementById('btn-open-login'));
@@ -4916,6 +5247,61 @@ test('e2e / auth', 'logging in does NOT migrate or delete local data', async () 
     eq(h.sdk.data.users.u1.tasks.t1, undefined, 'login did not push local tasks up');
     const localTasks = h.storage.json('time-manager:v2:tasks') || h.storage.json('tasks') || {};
     ok(Object.values(localTasks).some((t) => t.name === 'Keep local'), 'local data preserved after login');
+    deepEq(h.sdk.data.users.u1.settings.theme, { color: 'ocean-blue', style: 'rounded', padding: 90 }, 'login did not push local theme up');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'square', 115), 'local theme preserved after login');
+    const root = h.document.documentElement;
+    eq(root.getAttribute('data-color'), 'ocean-blue', 'remote theme applied after login');
+    eq(root.getAttribute('data-style'), 'rounded');
+    eq(root.getAttribute('data-padding'), '90');
+  });
+});
+
+test('e2e / auth', 'signed-in theme follows Firebase (including live edits) and logout restores the local theme', async () => {
+  const localTheme = JSON_PAIR('paper-orange', 'square', 115);
+  await withApp({
+    storage: { 'time-manager:settings:theme': localTheme },
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: {},
+            statistics: {},
+            settings: { theme: { color: 'ocean-blue', style: 'rounded', padding: 90 } },
+          },
+        },
+      },
+    },
+  }, async (h) => {
+    const root = h.document.documentElement;
+    await h.settle(4);
+    eq(root.getAttribute('data-color'), 'ocean-blue', 'remote theme applied on signed-in boot');
+    eq(root.getAttribute('data-style'), 'rounded');
+    eq(root.getAttribute('data-padding'), '90');
+    eq(root.style.getPropertyValue('--pad-scale'), '0.9');
+    h.sdk.replaceData({
+      users: {
+        u9: {
+          timeScales: dailyScale(),
+          tasks: {},
+          statistics: {},
+          settings: { theme: { color: 'dark-blue', style: 'square', padding: 125 } },
+        },
+      },
+    });
+    await h.settle(4);
+    eq(root.getAttribute('data-color'), 'dark-blue', 'live remote theme edit applied');
+    eq(root.getAttribute('data-style'), 'square');
+    eq(root.getAttribute('data-padding'), '125');
+    eq(h.storage.getItem('time-manager:settings:theme'), localTheme, 'local theme preserved while signed in');
+    click(h.document.getElementById('btn-profile'));
+    click(h.document.getElementById('btn-logout'));
+    await h.settle();
+    eq(root.getAttribute('data-color'), 'paper-orange', 'logout restores local theme');
+    eq(root.getAttribute('data-style'), 'square');
+    eq(root.getAttribute('data-padding'), '115');
+    eq(h.storage.getItem('time-manager:settings:theme'), localTheme, 'local theme still untouched');
   });
 });
 
@@ -6945,34 +7331,24 @@ async function settleAsync(turns = 18) {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 
-function friendProfile(code, displayName) {
+function friendProfile(code) {
   return {
     friendCode: code,
-    displayName,
     createdAt: '2026-03-01T00:00:00.000Z',
     updatedAt: '2026-03-01T00:00:00.000Z',
   };
 }
 
-function friendPublicRaw(displayName, overrides = {}) {
-  return {
-    displayName,
-    updatedAt: '2026-03-10T09:00:00.000Z',
-    working: false,
-    currentTask: null,
-    scales: {},
-    tasks: {},
-    statistics: { totalWork: 0, finishedTasks: 0, finishedCycles: 0, bestStreak: 0 },
-    ...overrides,
-  };
+function friendSettings(displayName) {
+  return { displayName };
 }
 
 function friendsBaseData() {
   return {
     users: {
       u9: {
-        profile: friendProfile('ABCD2345', 'Alex'),
-        public: friendPublicRaw('Alex'),
+        profile: friendProfile('ABCD2345'),
+        settings: friendSettings('Alex'),
         timeScales: dailyScale(),
         tasks: { t1: mkTask('t1', 'Essay', 1800) },
         statistics: {},
@@ -6985,8 +7361,8 @@ function friendsBaseData() {
 
 function addFriendUser(data, uid, code, name, extra = {}) {
   data.users[uid] = {
-    profile: friendProfile(code, name),
-    public: friendPublicRaw(name),
+    profile: friendProfile(code),
+    settings: friendSettings(name),
     ...extra,
   };
   data.friendCodes[code] = { uid };
@@ -7068,9 +7444,9 @@ test('friends / core', 'display names sanitize, truncate and fall back sensibly'
   eq(defaultDisplayName(''), 'Me', 'empty email fallback');
 });
 
-test('friends / core', 'public snapshot summarizes working state, scales, tasks and statistics', async () => {
-  const mod = await v2mod('src/core/friends.js', 'buildFriendPublicSnapshot');
-  const { buildFriendPublicSnapshot } = mod;
+test('friends / core', 'friend view derives working state, scales, tasks and statistics from own data', async () => {
+  const mod = await v2mod('src/core/friends.js', 'buildFriendView');
+  const { buildFriendView } = mod;
   const tasks = {
     t1: mkTask('t1', 'Writing', 1800, 3600),
     t2: mkTask('t2', 'Reading', 3600, 3600),
@@ -7081,30 +7457,45 @@ test('friends / core', 'public snapshot summarizes working state, scales, tasks 
     s1: {
       id: 's1', scaleId: 's1', name: 'Daily', timeWorked: 5400, goal: 6000,
       start: new Date(NOW).toISOString(),
+      end: new Date(NOW + MINUTE).toISOString(),
       tasks: [{ elapsed: 1800, goal: 3600 }, { elapsed: 3600, goal: 3600 }, { elapsed: 600, goal: 1200 }],
     },
     give: { id: 'give', name: 'User Gave Up', timeWorked: 9999 },
   };
-  const pub = buildFriendPublicSnapshot({ profile: { displayName: '  Alex  ' }, tasks, scales, statistics, now: NOW });
-  eq(pub.displayName, 'Alex');
-  eq(Date.parse(pub.updatedAt), NOW, 'updatedAt is an ISO timestamp that parses back to now');
-  eq(pub.working, true, 'running task marks the user working');
-  deepEq(pub.currentTask, { name: 'Running task', elapsed: 600, goal: 1200 }, 'current task summary');
-  const scale = pub.scales.s1;
+  const updatedAt = '2026-03-10T09:00:00.000Z';
+  const view = buildFriendView({ displayName: '  Alex  ', tasks, scales, statistics, updatedAt });
+  deepEq(Object.keys(view).sort(),
+    ['currentTask', 'displayName', 'scales', 'statistics', 'tasks', 'updatedAt', 'working'],
+    'view exposes only the friend-facing fields');
+  eq(view.displayName, 'Alex');
+  eq(view.updatedAt, updatedAt, 'explicit updatedAt is kept');
+  eq(view.working, true, 'running task marks the user working');
+  deepEq(view.currentTask, { name: 'Running task', elapsed: 600, goal: 1200 }, 'current task summary');
+  const scale = view.scales.s1;
   eq(scale.name, 'Daily');
+  eq(scale.duration, 1);
   eq(scale.elapsed, 6000, 'scale elapsed sums capped task times');
   eq(scale.goal, 8400, 'scale goal sums task goals');
   eq(scale.percent, 71.4, 'scale percent is rounded to one decimal');
   eq(scale.streak, 1, 'streak read from real statistics');
-  eq(pub.tasks.t1.scales.s1.percent, 50);
-  eq(pub.tasks.t1.scales.s1.done, false);
-  eq(pub.tasks.t2.scales.s1.done, true, 'task at goal is done');
-  eq(pub.tasks.t3.running, true);
-  deepEq(pub.statistics, { totalWork: 6000, finishedTasks: 1, finishedCycles: 1, bestStreak: 1 },
+  eq(view.tasks.t1.scales.s1.percent, 50);
+  eq(view.tasks.t1.scales.s1.done, false);
+  eq(view.tasks.t2.scales.s1.done, true, 'task at goal is done');
+  eq(view.tasks.t3.running, true);
+  deepEq(view.statistics, { totalWork: 6000, finishedTasks: 1, finishedCycles: 1, bestStreak: 1 },
     'statistics ignore give-up entries');
 
-  const idle = buildFriendPublicSnapshot({ profile: {}, tasks: {}, scales: {}, statistics: {} });
+  const derived = buildFriendView({
+    displayName: 'Alex',
+    tasks: { t1: mkTask('t1', 'X', 0, 3600, { lastTimerUpdateAt: '2026-03-10T09:05:00.000Z' }) },
+    scales: {},
+    statistics: {},
+  });
+  eq(derived.updatedAt, '2026-03-10T09:05:00.000Z', 'updatedAt derived from task timestamps');
+
+  const idle = buildFriendView({});
   eq(idle.displayName, 'Friend');
+  eq(idle.updatedAt, '');
   eq(idle.working, false);
   eq(idle.currentTask, null);
   deepEq(idle.scales, {});
@@ -7112,56 +7503,80 @@ test('friends / core', 'public snapshot summarizes working state, scales, tasks 
   deepEq(idle.statistics, { totalWork: 0, finishedTasks: 0, finishedCycles: 0, bestStreak: 0 });
 });
 
-test('friends / core', 'remote public/profile/list shapes are sanitized defensively', async () => {
-  const mod = await v2mod('src/core/friends.js', 'normalizeFriendPublic');
-  const { normalizeFriendPublic, normalizeFriendProfile, normalizeFriendList } = mod;
-  eq(normalizeFriendPublic(null), null);
-  eq(normalizeFriendPublic([]), null);
-  eq(normalizeFriendProfile({ friendCode: 'nope' }), null, 'profile without a valid code is rejected');
-  eq(normalizeFriendProfile(null), null);
+test('friends / core', 'remote view/profile/list shapes are sanitized defensively', async () => {
+  const mod = await v2mod('src/core/friends.js', 'normalizeFriendProfile');
+  const { buildFriendView, normalizeFriendProfile, normalizeFriendList } = mod;
 
-  const pub = normalizeFriendPublic({
-    displayName: '  Bob\t\n ', updatedAt: 12345, working: 1,
-    currentTask: { name: 'X', elapsed: -5, goal: 'abc' },
-    scales: {
-      s1: { id: 's1', name: 'Daily', elapsed: 30.4, goal: 100, percent: 150, streak: 2 },
-      bad: null,
-      s2: { id: 's2', name: 'Second', elapsed: 5, goal: 10 },
-    },
+  const view = buildFriendView({
+    displayName: '  Bob\t\n ',
+    updatedAt: 12345,
     tasks: {
-      t1: { id: 't1', name: 'T', running: 1, scales: { s1: { elapsed: 10, goal: 20, percent: 50, done: 1 }, bad: 'x' } },
+      t1: {
+        id: 't1', name: 'T', running: 1, isHabit: false,
+        times: { s1: { elapsed: 10, goal: 20, sessions: 'x', targetSessions: 2 }, bad: null },
+        injected: { evil: true },
+      },
       t2: null,
+      t3: { id: 't3', name: 'Done task', times: { s1: { elapsed: 25, goal: 20 } } },
+      'bad[.#]key': { id: 'bad[.#]key', name: 'Bad key', times: { s1: { elapsed: 0, goal: 10 } } },
     },
-    statistics: { totalWork: 120, finishedTasks: 2, finishedCycles: 1, bestStreak: 3 },
+    scales: {
+      s1: { id: 's1', name: 7, duration: 'x', start: 123 },
+      bad: null,
+    },
+    statistics: {
+      ok: { id: 'ok', scaleId: 's1', name: 'Daily', goal: 30, tasks: [{ elapsed: 30.4, goal: 30 }] },
+      give: { id: 'give', name: 'User Gave Up', timeWorked: 9999 },
+      junk: null,
+    },
     injected: { evil: true },
   });
-  eq(pub.displayName, 'Bob');
-  eq(pub.updatedAt, '', 'non-string timestamp dropped');
-  eq(pub.working, true);
-  deepEq(pub.currentTask, { name: 'X', elapsed: 0, goal: 0 });
-  eq(pub.scales.s1.elapsed, 30, 'rounded');
-  eq(pub.scales.s1.percent, 100, 'clamped');
-  eq(pub.scales.s1.streak, 2);
-  eq(pub.scales.bad, undefined, 'null entries dropped');
-  eq(pub.scales.s2.percent, 50, 'percent derived when missing');
-  eq(pub.tasks.t2, undefined);
-  eq(pub.tasks.t1.scales.s1.done, true);
-  eq(pub.tasks.t1.scales.bad, undefined);
-  deepEq(pub.statistics, { totalWork: 120, finishedTasks: 2, finishedCycles: 1, bestStreak: 3 });
-  eq(pub.injected, undefined, 'unknown fields dropped');
+  eq(view.displayName, 'Bob');
+  eq(view.updatedAt, '', 'non-string timestamp dropped with no fallback dates');
+  eq(view.working, true);
+  deepEq(view.currentTask, { name: 'T', elapsed: 10, goal: 20 });
+  eq(view.scales.s1.name, '7', 'scale name sanitized');
+  eq(view.scales.s1.duration, 0, 'non-numeric duration becomes 0');
+  eq(view.scales.s1.elapsed, 30, 'scale elapsed sums capped task times');
+  eq(view.scales.s1.goal, 50);
+  eq(view.scales.s1.percent, 60);
+  eq(view.scales.s1.streak, 1);
+  eq(view.scales.bad, undefined, 'null scale entries dropped');
+  eq(view.tasks.t2, undefined, 'null tasks dropped');
+  eq(view.tasks.t1.scales.s1.percent, 50);
+  eq(view.tasks.t1.scales.s1.sessions, 0, 'non-numeric sessions become 0');
+  eq(view.tasks.t1.scales.s1.targetSessions, 2);
+  eq(view.tasks.t1.scales.s1.done, false);
+  eq(view.tasks.t1.scales.bad, undefined, 'null task-scale entries dropped');
+  eq(view.tasks.t1.injected, undefined, 'unknown task fields dropped');
+  eq(view.tasks.t3.scales.s1.done, true, 'task at/over goal is done');
+  eq(view.tasks['bad____key'].name, 'Bad key', 'unsafe keys are sanitized');
+  deepEq(view.statistics, { totalWork: 30, finishedTasks: 1, finishedCycles: 1, bestStreak: 1 });
+  eq(view.injected, undefined, 'unknown view fields dropped');
 
+  eq(normalizeFriendProfile({ friendCode: 'nope' }), null, 'profile without a valid code is rejected');
+  eq(normalizeFriendProfile(null), null);
   const profile = normalizeFriendProfile({
-    friendCode: 'abcd-2345', displayName: ' A  B ', createdAt: 7, updatedAt: 'x'.repeat(60),
+    friendCode: 'abcd-2345', displayName: ' Legacy  Name ', createdAt: 7, updatedAt: 'x'.repeat(60),
   });
   eq(profile.friendCode, 'ABCD2345');
-  eq(profile.displayName, 'A B');
+  eq(profile.displayName, 'Legacy Name', 'legacy profile displayName still accepted');
   eq(profile.createdAt, '', 'non-string createdAt dropped');
   eq(profile.updatedAt.length, 40, 'timestamps truncated');
+  eq(normalizeFriendProfile({ friendCode: 'ABCD2345', displayName: 'Legacy' }, ' Settings Name ').displayName,
+    'Settings Name', 'override (settings/displayName) wins over legacy profile name');
 
   deepEq(normalizeFriendList(null), {});
   deepEq(normalizeFriendList([]), {});
-  deepEq(normalizeFriendList({ u2: { since: '2026-01-01' }, u3: 'weird' }),
-    { u2: { uid: 'u2', since: '2026-01-01' }, u3: { uid: 'u3', since: '' } }, 'list entries normalized');
+  deepEq(normalizeFriendList({
+    u2: { since: '2026-01-01', code: 'efgh-2345' },
+    u3: 'weird',
+    u4: { since: 'x', code: 'bad' },
+  }), {
+    u2: { uid: 'u2', since: '2026-01-01', code: 'EFGH2345' },
+    u3: { uid: 'u3', since: '' },
+    u4: { uid: 'u4', since: 'x' },
+  }, 'list entries normalized and valid codes preserved');
 });
 
 test('friends / core', 'relative time and friend status labels describe activity', async () => {
@@ -7174,7 +7589,7 @@ test('friends / core', 'relative time and friend status labels describe activity
   eq(formatRelativeTime(NOW - 3 * DAY, NOW), '3d ago');
   eq(formatRelativeTime('not a date', NOW), '', 'invalid timestamp');
 
-  deepEq(describeFriendStatus(null, NOW), { working: false, label: 'No progress shared yet', updatedLabel: '' });
+  deepEq(describeFriendStatus(null, NOW), { working: false, label: 'No progress available yet', updatedLabel: '' });
   const working = describeFriendStatus({
     working: true, currentTask: { name: 'Deep work' }, updatedAt: new Date(NOW - 5 * MINUTE).toISOString(),
   }, NOW);
@@ -7255,22 +7670,18 @@ test('friends / qr', 'version selection covers versions 1-10, rejects oversize p
 
 __section('friends / io');
 
-async function makeFriendsService({ data = {}, generateCode, getPublicSnapshot } = {}) {
+async function makeFriendsService({ data = {}, generateCode } = {}) {
   const sdk = createFakeFirebaseSdk({ data });
   const mod = await v2mod('src/io/friends.js', 'createFriendsService');
-  const service = mod.createFriendsService({
-    sdk,
-    generateCode,
-    getPublicSnapshot: getPublicSnapshot || (() => ({ tasks: {}, scales: {}, statistics: {} })),
-  });
+  const service = mod.createFriendsService({ sdk, generateCode });
   return { sdk, service, mod };
 }
 
-test('friends / io', 'activation creates profile, code index and public snapshot with scoped reads/listeners only', async () => {
+test('friends / io', 'activation creates a canonical profile, settings display name and code index with scoped reads only', async () => {
   const { sdk, service } = await makeFriendsService({ generateCode: () => 'WXYZ2345' });
   eq((await service.addFriend('ABCD2345')).error, 'signed-out', 'addFriend before activation');
   eq((await service.removeFriend('u2')).error, 'signed-out');
-  eq((await service.publishPublic()).error, 'signed-out');
+  eq((await service.updateDisplayName('Alex')).error, 'signed-out');
 
   await service.activate({ uid: 'u9', email: 'alex@example.com' });
   await settleAsync();
@@ -7282,18 +7693,22 @@ test('friends / io', 'activation creates profile, code index and public snapshot
   ok(state.profile.createdAt && state.profile.updatedAt, 'profile timestamps set');
   ok(Number.isFinite(Date.parse(state.profile.createdAt)), 'createdAt ISO');
 
-  eq(sdk.data.users.u9.profile.friendCode, 'WXYZ2345');
+  const profile = sdk.data.users.u9.profile;
+  eq(profile.friendCode, 'WXYZ2345');
+  eq(profile.displayName, undefined, 'profile no longer stores displayName');
+  deepEq(Object.keys(profile).sort(), ['createdAt', 'friendCode', 'updatedAt'], 'canonical profile only');
+  eq(sdk.data.users.u9.settings.displayName, 'alex', 'display name stored in settings');
+  eq(sdk.data.users.u9.public, undefined, 'no public snapshot is written');
   deepEq(sdk.data.friendCodes.WXYZ2345, { uid: 'u9' }, 'code index written');
-  eq(sdk.data.users.u9.public.displayName, 'alex', 'public snapshot written');
-  eq(sdk.data.users.u9.public.working, false);
-  ok(sdk.data.users.u9.public.updatedAt, 'public snapshot timestamp set');
 
   // Only scoped reads: no whole-user or agenda reads.
   for (const read of sdk.calls.get) {
-    ok(read === 'users/u9/profile' || read === 'users/u9/public' || read.startsWith('friendCodes/'),
+    ok(read === 'users/u9/profile' || read === 'users/u9/settings/displayName' || read.startsWith('friendCodes/'),
       `unexpected read path ${read}`);
   }
   ok(!sdk.calls.get.includes('users/u9'), 'no whole-user read');
+  ok(!sdk.calls.get.some((p) => p.includes('/public')), 'no public snapshot reads');
+  ok(!sdk.calls.set.some((call) => call.path.includes('/public')), 'no public snapshot writes');
   deepEq(sdk.listenerPaths, ['users/u9/friends'], 'only the own friends list has a listener');
 
   await service.activate(null);
@@ -7302,10 +7717,9 @@ test('friends / io', 'activation creates profile, code index and public snapshot
   eq(service.getState().status, 'signed-out');
 });
 
-test('friends / io', 'existing profile/index/public are preserved; missing index is repaired and conflicting index mints a new code', async () => {
-  const publicSnapshot = friendPublicRaw('Alex');
+test('friends / io', 'existing canonical data is preserved, legacy names migrate, and index gaps/conflicts are repaired', async () => {
   const existing = {
-    users: { u9: { profile: friendProfile('ABCD2345', 'Alex'), public: publicSnapshot } },
+    users: { u9: { profile: friendProfile('ABCD2345'), settings: friendSettings('Alex') } },
     friendCodes: { ABCD2345: { uid: 'u9' } },
   };
   const first = await makeFriendsService({ data: existing, generateCode: () => 'WXYZ2345' });
@@ -7313,18 +7727,49 @@ test('friends / io', 'existing profile/index/public are preserved; missing index
   await settleAsync();
   eq(first.service.getState().profile.friendCode, 'ABCD2345', 'existing code kept');
   eq(first.service.getState().profile.displayName, 'Alex');
+  eq(first.service.getState().profile.createdAt, '2026-03-01T00:00:00.000Z');
   eq(first.sdk.calls.set.length, 0, 'no writes when everything exists');
   eq(first.sdk.calls.update.length, 0);
   ok(first.sdk.calls.get.includes('users/u9/profile'));
-  ok(first.sdk.calls.get.includes('users/u9/public'));
-
-  const unchanged = await first.service.publishPublic();
-  eq(unchanged.ok, true);
-  eq(first.sdk.calls.set.length, 0, 'identical public content is not rewritten');
+  ok(first.sdk.calls.get.includes('users/u9/settings/displayName'));
   await first.service.activate(null);
 
+  // Legacy profile.displayName is migrated to settings/displayName and removed from the profile.
+  const legacy = {
+    users: { u9: { profile: { ...friendProfile('ABCD2345'), displayName: ' Legacy  Alex ' } } },
+    friendCodes: { ABCD2345: { uid: 'u9' } },
+  };
+  const migrated = await makeFriendsService({ data: legacy });
+  await migrated.service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(migrated.service.getState().profile.displayName, 'Legacy Alex');
+  eq(migrated.sdk.data.users.u9.settings.displayName, 'Legacy Alex', 'legacy name moved to settings');
+  eq(migrated.sdk.data.users.u9.profile.displayName, undefined, 'legacy name removed from profile');
+  deepEq(migrated.sdk.calls.set.map((call) => call.path),
+    ['users/u9/profile', 'users/u9/settings/displayName'], 'profile canonicalized then name written');
+  await migrated.service.activate(null);
+
+  // Settings display name wins over a leftover legacy profile name; only the profile is cleaned.
+  const both = {
+    users: {
+      u9: {
+        profile: { ...friendProfile('ABCD2345'), displayName: 'Old Name' },
+        settings: friendSettings('Settings Name'),
+      },
+    },
+    friendCodes: { ABCD2345: { uid: 'u9' } },
+  };
+  const cleaned = await makeFriendsService({ data: both });
+  await cleaned.service.activate({ uid: 'u9', email: 'alex@example.com' });
+  await settleAsync();
+  eq(cleaned.service.getState().profile.displayName, 'Settings Name');
+  deepEq(cleaned.sdk.calls.set.map((call) => call.path), ['users/u9/profile']);
+  eq(cleaned.sdk.data.users.u9.settings.displayName, 'Settings Name');
+  eq(cleaned.sdk.data.users.u9.profile.displayName, undefined);
+  await cleaned.service.activate(null);
+
   const missingIndex = {
-    users: { u9: { profile: friendProfile('ABCD2345', 'Alex'), public: publicSnapshot } },
+    users: { u9: { profile: friendProfile('ABCD2345'), settings: friendSettings('Alex') } },
     friendCodes: {},
   };
   const second = await makeFriendsService({ data: missingIndex, generateCode: () => 'WXYZ2345' });
@@ -7333,11 +7778,11 @@ test('friends / io', 'existing profile/index/public are preserved; missing index
   deepEq(second.sdk.data.friendCodes.ABCD2345, { uid: 'u9' }, 'missing index entry repaired');
   eq(second.sdk.calls.set.length, 1, 'only the index was written');
   eq(second.sdk.calls.set[0].path, 'friendCodes/ABCD2345');
-  eq(second.sdk.data.users.u9.public.displayName, 'Alex', 'existing public kept');
+  eq(second.sdk.data.users.u9.settings.displayName, 'Alex', 'existing settings name kept');
   await second.service.activate(null);
 
   const conflict = {
-    users: { u9: { profile: friendProfile('ABCD2345', 'Alex') } },
+    users: { u9: { profile: friendProfile('ABCD2345'), settings: friendSettings('Alex') } },
     friendCodes: { ABCD2345: { uid: 'someone-else' } },
   };
   const third = await makeFriendsService({ data: conflict, generateCode: () => 'WXYZ2345' });
@@ -7345,7 +7790,10 @@ test('friends / io', 'existing profile/index/public are preserved; missing index
   await settleAsync();
   eq(third.service.getState().profile.friendCode, 'WXYZ2345', 'fresh code minted');
   eq(third.sdk.data.users.u9.profile.friendCode, 'WXYZ2345');
+  eq(third.sdk.data.users.u9.profile.displayName, undefined);
   deepEq(third.sdk.data.friendCodes.WXYZ2345, { uid: 'u9' });
+  deepEq(third.sdk.data.friendCodes.ABCD2345, { uid: 'someone-else' }, 'other owner left untouched');
+  deepEq(third.sdk.calls.set.map((call) => call.path), ['users/u9/profile', 'friendCodes/WXYZ2345']);
   await third.service.activate(null);
 });
 
@@ -7354,7 +7802,7 @@ test('friends / io', 'addFriend writes mutual entries in one root update, reject
   const { sdk, service } = await makeFriendsService({ data });
   await service.activate({ uid: 'u9', email: 'alex@example.com' });
   await settleAsync();
-  eq(sdk.calls.set.length, 0, 'seeded profile/index/public cause no writes');
+  eq(sdk.calls.set.length, 0, 'seeded canonical profile/settings/index cause no writes');
   eq(sdk.calls.update.length, 0);
 
   eq((await service.addFriend('bad')).error, 'invalid');
@@ -7368,6 +7816,7 @@ test('friends / io', 'addFriend writes mutual entries in one root update, reject
   const added = await service.addFriend('https://time-manager.test/?friend=EFGH-2345');
   eq(added.ok, true);
   eq(added.friend.uid, 'u2');
+  eq(added.friend.data, null, 'friend view is not loaded while the panel is closed');
   eq(sdk.calls.update.length, 1, 'one multi-path update');
   eq(sdk.calls.set.length, 0, 'no separate set writes');
   const updateCall = sdk.calls.update[0];
@@ -7379,6 +7828,9 @@ test('friends / io', 'addFriend writes mutual entries in one root update, reject
   eq(sdk.data.users.u9.friends.u2.since, sdk.data.users.u2.friends.u9.since, 'shared since timestamp');
   eq(service.getState().friends.length, 1);
   eq(service.getState().friends[0].uid, 'u2');
+  eq(service.getState().friends[0].data, null);
+  eq(service.getState().friends[0].error, '');
+  ok(service.getState().friends[0].since, 'since timestamp exposed');
 
   eq((await service.addFriend('EFGH2345')).error, 'already', 'duplicate code rejected');
 
@@ -7395,55 +7847,77 @@ test('friends / io', 'addFriend writes mutual entries in one root update, reject
   eq((await service.removeFriend('')).error, 'failed', 'empty uid rejected');
 });
 
-test('friends / io', 'listeners stay scoped: own friends list always, friend publics only while the panel is open, cleared on logout', async () => {
+test('friends / io', 'listeners stay scoped: own friends list always, four direct friend paths only while the panel is open, cleared on logout', async () => {
   const data = friendsBaseData();
   const date = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since: date, code: 'EFGH2345' }, u3: { since: date, code: 'MNPQ2345' } };
-  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since: date, code: 'ABCD2345' } } });
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', {
+    friends: { u9: { since: date, code: 'ABCD2345' } },
+    timeScales: dailyScale(),
+    tasks: { ft1: mkTask('ft1', 'Math', 1800, 3600) },
+    statistics: {},
+  });
   addFriendUser(data, 'u3', 'MNPQ2345', 'Carl', { friends: { u9: { since: date, code: 'ABCD2345' } } });
   addFriendUser(data, 'u4', 'RSTU2345', 'Dana', { friends: {} });
+  const friendPaths = (uid) => [
+    `users/${uid}/settings/displayName`,
+    `users/${uid}/statistics`,
+    `users/${uid}/tasks`,
+    `users/${uid}/timeScales`,
+  ];
   const { sdk, service } = await makeFriendsService({ data });
   await service.activate({ uid: 'u9', email: 'alex@example.com' });
   await settleAsync();
   deepEq(sdk.listenerPaths, ['users/u9/friends'], 'only own friend list before opening the panel');
   eq(service.getState().friends.length, 2);
-  ok(!sdk.listenerPaths.some((p) => p.endsWith('/public')), 'no friend public listeners yet');
+  ok(!sdk.listenerPaths.some((p) => p.startsWith('users/u2/') || p.startsWith('users/u3/')), 'no friend listeners yet');
   ok(!sdk.calls.get.includes('users/u9'), 'never reads the whole user node');
 
   service.setPanelOpen(true);
   await settleAsync();
-  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u3/public', 'users/u9/friends'],
-    'panel open adds listeners only for existing friends');
+  deepEq(sdk.listenerPaths, [...friendPaths('u2'), ...friendPaths('u3'), 'users/u9/friends'].sort(),
+    'panel open adds four direct listeners per existing friend only');
+  ok(!sdk.calls.get.some((p) => p.includes('/public')), 'no public snapshot reads');
   const bella = () => service.getState().friends.find((f) => f.uid === 'u2');
-  eq(bella().public.displayName, 'Bella', 'friend public loaded');
+  eq(bella().data.displayName, 'Bella', 'friend view derived from settings/displayName');
+  eq(bella().data.tasks.ft1.name, 'Math');
+  eq(bella().data.scales.s1.elapsed, 1800);
+  eq(bella().data.scales.s1.goal, 3600);
+  eq(bella().data.scales.s1.percent, 50);
+  eq(bella().data.working, false);
 
-  await sdk.set(sdk.ref(sdk.database, 'users/u2/public'), friendPublicRaw('Bella', {
-    working: true, currentTask: { name: 'Math', elapsed: 60, goal: 600 },
-    updatedAt: new Date(NOW).toISOString(),
-  }));
+  await sdk.set(sdk.ref(sdk.database, 'users/u2/tasks'), {
+    ft1: mkTask('ft1', 'Math', 600, 1200, { running: true }),
+  });
   await settleAsync();
-  eq(bella().public.working, true, 'live friend update reflected');
-  eq(bella().public.currentTask.name, 'Math');
+  eq(bella().data.working, true, 'live friend task update reflected');
+  eq(bella().data.currentTask.name, 'Math');
+  eq(bella().data.currentTask.elapsed, 600);
+  eq(bella().data.scales.s1.percent, 50, 'scale recalculated from the updated task');
 
   service.setPanelOpen(false);
   await settleAsync();
-  deepEq(sdk.listenerPaths, ['users/u9/friends'], 'closing panel drops friend public listeners');
-  eq(bella().public.working, true, 'cached snapshot kept');
+  deepEq(sdk.listenerPaths, ['users/u9/friends'], 'closing panel drops friend data listeners');
+  eq(bella().data.working, true, 'cached friend view kept');
 
   service.setPanelOpen(true);
   await settleAsync();
-  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u3/public', 'users/u9/friends']);
+  deepEq(sdk.listenerPaths, [...friendPaths('u2'), ...friendPaths('u3'), 'users/u9/friends']);
 
   const added = await service.addFriend('RSTU2345');
   eq(added.ok, true);
   await settleAsync();
-  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u3/public', 'users/u4/public', 'users/u9/friends'],
-    'friend added while the panel is open gets a listener');
+  deepEq(sdk.listenerPaths,
+    [...friendPaths('u2'), ...friendPaths('u3'), ...friendPaths('u4'), 'users/u9/friends'].sort(),
+    'friend added while the panel is open gets live listeners');
+  const dana = () => service.getState().friends.find((f) => f.uid === 'u4');
+  eq(dana().data.displayName, 'Dana');
 
   await sdk.set(sdk.ref(sdk.database, 'users/u9/friends/u3'), null);
   await settleAsync();
-  deepEq(sdk.listenerPaths, ['users/u2/public', 'users/u4/public', 'users/u9/friends'],
-    'removing a friend from the list drops their listener');
+  deepEq(sdk.listenerPaths,
+    [...friendPaths('u2'), ...friendPaths('u4'), 'users/u9/friends'].sort(),
+    'removing a friend from the list drops their listeners');
 
   await service.activate(null);
   await settleAsync();
@@ -7452,11 +7926,16 @@ test('friends / io', 'listeners stay scoped: own friends list always, friend pub
   eq(service.getState().profile, null);
 });
 
-test('friends / io', 'without onValue the friend list falls back to a one-shot read', async () => {
+test('friends / io', 'without onValue the friend list and open-panel friend data fall back to one-shot reads', async () => {
   const data = friendsBaseData();
   const date = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since: date, code: 'EFGH2345' } };
-  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since: date, code: 'ABCD2345' } } });
+  addFriendUser(data, 'u2', 'EFGH2345', 'Bella', {
+    friends: { u9: { since: date, code: 'ABCD2345' } },
+    timeScales: dailyScale(),
+    tasks: { ft1: mkTask('ft1', 'Math', 1800, 3600) },
+    statistics: {},
+  });
   const base = createFakeFirebaseSdk({ data });
   const noLive = {
     auth: base.auth,
@@ -7473,65 +7952,47 @@ test('friends / io', 'without onValue the friend list falls back to a one-shot r
   eq(service.getState().status, 'ready');
   eq(service.getState().friends.length, 1, 'friend list loaded via get');
   eq(service.getState().friends[0].uid, 'u2');
+  eq(service.getState().friends[0].data, null, 'no friend data read while the panel is closed');
   ok(base.calls.get.includes('users/u9/friends'), 'one-shot read of the friends node');
+
+  service.setPanelOpen(true);
+  await settleAsync();
+  for (const path of [
+    'users/u2/settings/displayName', 'users/u2/tasks', 'users/u2/timeScales', 'users/u2/statistics',
+  ]) {
+    ok(base.calls.get.includes(path), `one-shot read of ${path}`);
+  }
+  const bella = service.getState().friends.find((f) => f.uid === 'u2');
+  eq(bella.data.displayName, 'Bella');
+  eq(bella.data.tasks.ft1.name, 'Math');
+  eq(bella.data.scales.s1.elapsed, 1800);
+  deepEq(base.listenerPaths, [], 'nothing subscribed without onValue');
+  await service.activate(null);
 });
 
-test('friends / io', 'publishPublicIfNeeded is gated on friends/panel and skips unchanged snapshots; name updates republish', async () => {
-  let snapshot = { tasks: {}, scales: {}, statistics: {} };
+test('friends / io', 'display name updates write only settings/displayName and never touch profile or public snapshots', async () => {
   const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
-  delete data.users.u9.public; // let activation create the first public snapshot
-  const { sdk, service } = await makeFriendsService({ data, getPublicSnapshot: () => snapshot });
+  const { sdk, service } = await makeFriendsService({ data });
   await service.activate({ uid: 'u9', email: 'alex@example.com' });
   await settleAsync();
-  eq(sdk.data.users.u9.public.displayName, 'Alex', 'activation publishes the initial snapshot');
-  const setsAfterActivation = sdk.calls.set.length;
-
-  const skipped = await service.publishPublicIfNeeded();
-  eq(skipped.error, 'skipped', 'no friends and panel closed');
-  eq(sdk.calls.set.length, setsAfterActivation, 'gated publish writes nothing');
-
-  const added = await service.addFriend('EFGH2345');
-  eq(added.ok, true);
-  const unchanged = await service.publishPublicIfNeeded();
-  eq(unchanged.ok, true);
-  eq(sdk.calls.set.length, setsAfterActivation, 'identical content is deduped');
-
-  snapshot = { tasks: { t1: mkTask('t1', 'Essay', 3600) }, scales: dailyScale(), statistics: {} };
-  const published = await service.publishPublicIfNeeded();
-  eq(published.ok, true);
-  eq(sdk.calls.set.length, setsAfterActivation + 1, 'changed content publishes once');
-  eq(sdk.data.users.u9.public.tasks.t1.name, 'Essay');
-  const again = await service.publishPublicIfNeeded();
-  eq(again.ok, true);
-  eq(sdk.calls.set.length, setsAfterActivation + 1, 'second publish deduped');
+  eq(sdk.calls.set.length, 0, 'seeded canonical data causes no writes');
 
   const renamed = await service.updateDisplayName('  Alex   The Great  ');
   eq(renamed.ok, true);
-  const profileUpdate = sdk.calls.update.find((call) => call.path === 'users/u9/profile');
-  ok(profileUpdate, 'profile updated in place');
-  eq(profileUpdate.updates.displayName, 'Alex The Great');
-  eq(sdk.data.users.u9.profile.displayName, 'Alex The Great');
-  eq(sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'createdAt preserved');
-  eq(sdk.data.users.u9.public.displayName, 'Alex The Great', 'public snapshot republished after rename');
+  eq(renamed.profile.displayName, 'Alex The Great');
+  deepEq(sdk.calls.set.map((call) => call.path), ['users/u9/settings/displayName'], 'only settings/displayName written');
+  eq(sdk.calls.set[0].value, 'Alex The Great');
+  eq(sdk.calls.update.length, 0, 'no multi-path or profile updates');
+  eq(sdk.data.users.u9.settings.displayName, 'Alex The Great');
+  eq(sdk.data.users.u9.profile.displayName, undefined, 'profile stays canonical');
+  eq(sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'profile untouched');
+  eq(sdk.data.users.u9.public, undefined, 'no public snapshot created or updated');
   eq(service.getState().profile.displayName, 'Alex The Great');
-  const setsAfterRename = sdk.calls.set.length;
+
   const empty = await service.updateDisplayName('   ');
   eq(empty.error, 'display-name');
-  eq(sdk.calls.set.length, setsAfterRename, 'invalid name writes nothing');
-
-  // Removing the last friend gates publishing again until the panel is open.
-  await service.removeFriend('u2');
-  snapshot = { tasks: { t1: mkTask('t1', 'Essay', 7200) }, scales: dailyScale(), statistics: {} };
-  const gated = await service.publishPublicIfNeeded();
-  eq(gated.error, 'skipped', 'no friends, panel closed');
-  eq(sdk.calls.set.length, setsAfterRename, 'no write while gated');
-  service.setPanelOpen(true);
-  await settleAsync();
-  const openPublished = await service.publishPublicIfNeeded();
-  eq(openPublished.ok, true);
-  eq(sdk.calls.set.length, setsAfterRename + 1, 'open panel allows publishing without friends');
-  eq(sdk.data.users.u9.public.tasks.t1.scales.s1.elapsed, 7200, 'elapsed in public snapshot');
-  eq(sdk.data.users.u9.public.tasks.t1.scales.s1.percent, 100, 'percent capped at 100 in public snapshot');
+  eq(sdk.calls.set.length, 1, 'invalid name writes nothing');
+  eq(sdk.data.users.u9.settings.displayName, 'Alex The Great', 'stored name unchanged after invalid input');
   await service.activate(null);
 });
 
@@ -7569,7 +8030,7 @@ test('friends / io', 'failed root updates fall back to per-path writes; permissi
   const deniedRename = await service.updateDisplayName('New Name');
   eq(deniedRename.error, 'permission');
   eq(sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'failed writes leave data untouched');
-  eq(sdk.data.users.u9.profile.displayName, 'Alex');
+  eq(sdk.data.users.u9.settings.displayName, 'Alex');
 
   sdk.interceptors.write = null;
   sdk.interceptors.get = (path) => {
@@ -7595,31 +8056,34 @@ test('friends / io', 'failed root updates fall back to per-path writes; permissi
 
 __section('friends / ui');
 
-test('friends / ui', 'signed-out Friends button opens a sign-in prompt that switches to the Log in modal', async () => {
+test('friends / ui', 'signed-out Friends button opens a dedicated Friends modal whose sign-in prompt switches to the Log in modal', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     const friendsBtn = doc.getElementById('btn-friends');
     ok(friendsBtn, 'Friends button in the header');
     click(friendsBtn);
-    await h.settle(2);
+    await h.settle(3);
     eq(doc.getElementById('modal').classList.contains('active'), true, 'modal open');
-    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    eq(doc.getElementById('modal-title').textContent, 'Friends', 'dedicated Friends modal');
+    eq(doc.getElementById('settings-panel'), null, 'Friends is not inside Settings');
+    eq(doc.getElementById('profile-panel'), null, 'no Profile tab rendered');
     const panel = doc.getElementById('friends-panel');
     ok(panel, 'friends panel rendered');
+    eq(panel.parentElement, doc.getElementById('modal-body'), 'friends panel fills the modal body');
     includes(panel.textContent.toLowerCase(), 'friends need an account', 'sign-in prompt');
     ok(panel.querySelector('#friends-login-btn'), 'log in button');
     ok(panel.querySelector('#friends-signup-btn'), 'save progress button');
     eq(doc.getElementById('btn-submit').textContent, 'Close', 'footer submit says Close');
     eq(doc.getElementById('modal-cancel').style.display, 'none', 'cancel hidden in friends modal');
     click(panel.querySelector('#friends-login-btn'));
-    await h.settle(2);
+    await h.settle(3);
     eq(doc.getElementById('modal-title').textContent, 'Log in', 'switched to Log in');
     eq(doc.getElementById('modal').classList.contains('active'), true, 'login modal open');
     ok(doc.getElementById('email-input'), 'login form shown');
   });
 });
 
-test('friends / ui', 'signed-in panel shows QR for the invite link, copyable link, and saves the display name', async () => {
+test('friends / ui', 'Friends modal shows QR and copyable link, while Profile settings saves the display name', async () => {
   const data = friendsBaseData();
   await withApp({
     firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
@@ -7628,7 +8092,11 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     await h.settle();
     click(doc.getElementById('btn-friends'));
     await h.settle(4);
-    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    eq(doc.getElementById('modal-title').textContent, 'Friends', 'dedicated Friends modal');
+    eq(doc.getElementById('settings-panel'), null, 'Friends is not inside Settings');
+    ok(doc.getElementById('friends-panel')?.parentElement === doc.getElementById('modal-body'),
+      'friends panel fills the modal body');
+    eq(doc.getElementById('friends-display-name-input'), null, 'display name input is not in the Friends modal');
     eq(doc.getElementById('friends-own-code'), null, 'friend code is not shown');
     eq(doc.querySelector('#friends-panel .friends-add'), null, 'no add-a-friend section');
     eq(doc.getElementById('friends-add-input'), null, 'no manual code/link input');
@@ -7660,6 +8128,18 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     deepEq(copied, ['https://time-manager.test/?friend=ABCD2345'], 'copy button copies the invite link');
     includes(doc.getElementById('friends-copy-status').textContent, 'copied', 'copy confirmation shown');
 
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    click(doc.getElementById('btn-style'));
+    await h.settle(1);
+    eq(doc.getElementById('modal-title').textContent, 'Settings', 'Settings modal open');
+    click(doc.querySelector('.settings-tab[data-settings-tab="profile"]'));
+    await h.settle(1);
+    const profilePanel = doc.getElementById('profile-panel');
+    ok(profilePanel, 'Profile tab rendered');
+    eq(doc.getElementById('friends-panel'), null, 'friends panel is not in Profile');
+    ok(doc.getElementById('friends-display-name-input')?.closest('#profile-panel'),
+      'display name input lives in Profile tab');
     eq(doc.getElementById('friends-save-name'), null, 'no explicit save button');
     const nameInput = doc.getElementById('friends-display-name-input');
     const nameStatusEl = () => doc.getElementById('friends-name-status');
@@ -7673,17 +8153,18 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     eq(nameStatusEl().dataset.state, 'saving', 'autosave enters saving state');
     ok(nameStatusEl().querySelector('.friends-name-spinner'), 'orange spinner shown while saving');
     eq(nameStatusEl().textContent.trim(), '', 'no saving text shown');
-    eq(h.sdk.data.users.u9.profile.displayName, 'Alex', 'save is debounced while typing');
+    eq(h.sdk.data.users.u9.settings.displayName, 'Alex', 'save is debounced while typing');
     await h.advance(300);
-    eq(h.sdk.data.users.u9.profile.displayName, 'Alex', 'save still pending during debounce');
+    eq(h.sdk.data.users.u9.settings.displayName, 'Alex', 'save still pending during debounce');
     // Another keystroke restarts the debounce; only the latest value is saved.
     nameInput.value = '  Alex   The Great  ';
     fireEvent(nameInput, 'input');
     await h.advance(750);
     await h.settle(4);
-    eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'sanitized name autosaved');
-    eq(h.sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'createdAt preserved');
-    eq(h.sdk.data.users.u9.public.displayName, 'Alex The Great', 'public snapshot republished');
+    eq(h.sdk.data.users.u9.settings.displayName, 'Alex The Great', 'sanitized name autosaved to settings');
+    eq(h.sdk.data.users.u9.profile.displayName, undefined, 'profile stays canonical (no displayName)');
+    eq(h.sdk.data.users.u9.profile.createdAt, '2026-03-01T00:00:00.000Z', 'profile createdAt preserved');
+    eq(h.sdk.data.users.u9.public, undefined, 'no public snapshot republished');
     const savedStatus = nameStatusEl();
     eq(savedStatus.textContent.trim(), '', 'no name-updated text shown');
     eq(savedStatus.dataset.state, 'saved', 'saved state');
@@ -7711,7 +8192,7 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
     eq(nameStatusEl().dataset.state, 'error', 'error state recorded');
     await h.advance(1000);
     await h.settle(2);
-    eq(h.sdk.data.users.u9.profile.displayName, 'Alex The Great', 'invalid name not saved');
+    eq(h.sdk.data.users.u9.settings.displayName, 'Alex The Great', 'invalid name not saved');
     // Typing a valid value before the error delay cancels the pending error.
     const inputAgain = doc.getElementById('friends-display-name-input');
     inputAgain.value = '   ';
@@ -7727,27 +8208,45 @@ test('friends / ui', 'signed-in panel shows QR for the invite link, copyable lin
   });
 });
 
-test('friends / ui', 'friend cards show live working status, scale progress, task breakdown and statistics', async () => {
+test('friends / ui', 'friend cards show live working status, scale progress and task breakdown derived from own data', async () => {
   const data = addFriendUser(friendsBaseData(), 'u2', 'EFGH2345', 'Bella');
   const since = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
-  data.users.u2.public = {
-    displayName: 'Bella', updatedAt: new Date(NOW - 5 * MINUTE).toISOString(), working: true,
-    currentTask: { name: 'Physics', elapsed: 600, goal: 1200 },
-    scales: {
-      s1: { id: 's1', name: 'Daily', duration: 1, elapsed: 3600, goal: 7200, percent: 50, streak: 2 },
-      s2: { id: 's2', name: 'Weekly', duration: 7, elapsed: 3600, goal: 14400, percent: 25, streak: 0 },
+  data.users.u2 = {
+    profile: friendProfile('EFGH2345'),
+    settings: friendSettings('Bella'),
+    timeScales: {
+      s1: { id: 's1', name: 'Daily', duration: 1, start: new Date(NOW).toISOString() },
+      s2: { id: 's2', name: 'Weekly', duration: 7, start: new Date(NOW).toISOString() },
     },
     tasks: {
       ft1: {
-        id: 'ft1', name: 'Physics', isHabit: false, running: true,
-        scales: {
-          s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1, percent: 50, done: false },
-          s2: { elapsed: 600, goal: 2400, sessions: 0, targetSessions: 1, percent: 25, done: false },
+        id: 'ft1', name: 'Physics', isHabit: false, running: true, sessionDuration: 1800,
+        times: {
+          s1: { elapsed: 3600, goal: 7200, sessions: 0, targetSessions: 1 },
+          s2: { elapsed: 3600, goal: 14400, sessions: 0, targetSessions: 1 },
         },
+        subtasks: {},
+        lastTimerUpdateAt: new Date(NOW - 5 * MINUTE).toISOString(),
       },
     },
-    statistics: { totalWork: 3600, finishedTasks: 1, finishedCycles: 2, bestStreak: 2 },
+    statistics: {
+      d1: {
+        id: 'd1', scaleId: 's1', name: 'Daily', goal: 100,
+        start: '2026-03-08T00:00:00.000Z', end: '2026-03-08T12:00:00.000Z',
+        tasks: [{ elapsed: 100, goal: 100 }],
+      },
+      d2: {
+        id: 'd2', scaleId: 's1', name: 'Daily', goal: 100,
+        start: '2026-03-09T00:00:00.000Z', end: '2026-03-09T12:00:00.000Z',
+        tasks: [{ elapsed: 100, goal: 100 }],
+      },
+      w1: {
+        id: 'w1', scaleId: 's2', name: 'Weekly', goal: 1000,
+        start: '2026-03-02T00:00:00.000Z',
+        tasks: [{ elapsed: 100, goal: 1000 }],
+      },
+    },
   };
   await withApp({
     firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
@@ -7892,18 +8391,23 @@ test('friends / ui', 'friend task indicators with a 0s goal are hidden placehold
   const since = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
   data.users.u2 = {
-    profile: friendProfile('EFGH2345', 'Bella'),
-    public: friendPublicRaw('Bella', {
-      tasks: {
-        ft1: {
-          id: 'ft1', name: 'Reading', isHabit: false, running: false,
-          scales: {
-            s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1, percent: 50, done: false },
-            s2: { elapsed: 0, goal: 0, sessions: 0, targetSessions: 1, percent: 100, done: false },
-          },
+    profile: friendProfile('EFGH2345'),
+    settings: friendSettings('Bella'),
+    timeScales: {
+      s1: { id: 's1', name: 'Daily', duration: 1, start: new Date(NOW).toISOString() },
+      s2: { id: 's2', name: 'Long', duration: 7, start: new Date(NOW).toISOString() },
+    },
+    tasks: {
+      ft1: {
+        id: 'ft1', name: 'Reading', isHabit: false, running: false, sessionDuration: 1800,
+        times: {
+          s1: { elapsed: 600, goal: 1200, sessions: 0, targetSessions: 1 },
+          s2: { elapsed: 0, goal: 0, sessions: 0, targetSessions: 1 },
         },
+        subtasks: {},
       },
-    }),
+    },
+    statistics: {},
   };
   data.friendCodes['EFGH2345'] = { uid: 'u2' };
   await withApp({
@@ -7937,28 +8441,33 @@ test('friends / ui', 'live friend updates repaint the card in place', async () =
     const status = () => doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"] .friend-status');
     includes(status().textContent, 'Not working right now');
 
-    await h.sdk.set(h.sdk.ref(h.sdk.database, 'users/u2/public'), friendPublicRaw('Bella', {
-      working: true, currentTask: { name: 'Chemistry', elapsed: 30, goal: 300 },
-      updatedAt: new Date(NOW).toISOString(),
-    }));
+    await h.sdk.set(h.sdk.ref(h.sdk.database, 'users/u2/tasks'), {
+      ft1: mkTask('ft1', 'Chemistry', 30, 300, { running: true }),
+    });
     await h.settle(6);
     includes(status().textContent, 'Working on Chemistry', 'live working status');
     eq(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]').classList.contains('working'), true);
 
-    await h.sdk.set(h.sdk.ref(h.sdk.database, 'users/u2/public'), friendPublicRaw('Bella', {
-      working: false, updatedAt: new Date(NOW).toISOString(),
-    }));
+    await h.sdk.set(h.sdk.ref(h.sdk.database, 'users/u2/tasks'), {
+      ft1: mkTask('ft1', 'Chemistry', 30, 300, { running: false }),
+    });
     await h.settle(6);
     includes(status().textContent, 'Not working right now', 'status returns to idle');
   });
 });
 
-test('friends / ui', 'removing a friend asks for confirmation, deletes both sides and stops the public listener', async () => {
+test('friends / ui', 'removing a friend asks for confirmation, deletes both sides and stops the friend data listeners', async () => {
   const data = friendsBaseData();
   const since = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since, code: 'EFGH2345' }, u3: { since, code: 'MNPQ2345' } };
   addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
   addFriendUser(data, 'u3', 'MNPQ2345', 'Carl', { friends: { u9: { since, code: 'ABCD2345' } } });
+  const directPaths = (uid) => [
+    `users/${uid}/settings/displayName`,
+    `users/${uid}/statistics`,
+    `users/${uid}/tasks`,
+    `users/${uid}/timeScales`,
+  ];
   await withApp({
     firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
   }, async (h) => {
@@ -7967,7 +8476,7 @@ test('friends / ui', 'removing a friend asks for confirmation, deletes both side
     click(doc.getElementById('btn-friends'));
     await h.settle(6);
     eq(doc.querySelectorAll('#friends-panel .friend-card').length, 2);
-    ok(h.sdk.listenerPaths.includes('users/u2/public'));
+    for (const path of directPaths('u2')) ok(h.sdk.listenerPaths.includes(path), `u2 listener ${path} active`);
 
     h.controls.confirm = false;
     click(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"] .friend-remove-btn'));
@@ -7985,16 +8494,22 @@ test('friends / ui', 'removing a friend asks for confirmation, deletes both side
     eq(h.sdk.data.users.u9.friends.u3.code, 'MNPQ2345', 'other friend untouched');
     eq(doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]'), null, 'card removed');
     eq(doc.querySelectorAll('#friends-panel .friend-card').length, 1);
-    ok(!h.sdk.listenerPaths.includes('users/u2/public'), 'removed friend listener stopped');
-    ok(h.sdk.listenerPaths.includes('users/u3/public'), 'remaining friend listener kept');
+    for (const path of directPaths('u2')) ok(!h.sdk.listenerPaths.includes(path), `removed friend listener stopped: ${path}`);
+    for (const path of directPaths('u3')) ok(h.sdk.listenerPaths.includes(path), `remaining friend listener kept: ${path}`);
   });
 });
 
-test('friends / ui', 'closing the friends modal drops friend listeners; logout clears every listener', async () => {
+test('friends / ui', 'closing the Friends modal drops friend data listeners; logout clears every listener', async () => {
   const data = friendsBaseData();
   const since = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
   addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
+  const directPaths = [
+    'users/u2/settings/displayName',
+    'users/u2/statistics',
+    'users/u2/tasks',
+    'users/u2/timeScales',
+  ];
   await withApp({
     firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
   }, async (h) => {
@@ -8002,16 +8517,16 @@ test('friends / ui', 'closing the friends modal drops friend listeners; logout c
     await h.settle();
     click(doc.getElementById('btn-friends'));
     await h.settle(6);
-    ok(h.sdk.listenerPaths.includes('users/u2/public'));
+    for (const path of directPaths) ok(h.sdk.listenerPaths.includes(path), `listener active: ${path}`);
     click(doc.getElementById('btn-submit'));
     await h.settle(3);
     eq(doc.getElementById('modal').classList.contains('active'), false, 'Close button closes modal');
     ok(h.sdk.listenerPaths.includes('users/u9/friends'), 'own friends listener stays while signed in');
-    ok(!h.sdk.listenerPaths.includes('users/u2/public'), 'friend public listener dropped on close');
+    for (const path of directPaths) ok(!h.sdk.listenerPaths.includes(path), `friend listener dropped on close: ${path}`);
 
     click(doc.getElementById('btn-friends'));
     await h.settle(6);
-    ok(h.sdk.listenerPaths.includes('users/u2/public'), 'reopening restores the listener');
+    for (const path of directPaths) ok(h.sdk.listenerPaths.includes(path), `reopening restores listener: ${path}`);
     click(doc.getElementById('btn-logout'));
     await h.settle(8);
     deepEq(h.sdk.listenerPaths, [], 'logout removes all listeners');
@@ -8036,6 +8551,7 @@ test('friends / e2e', 'opening your own ?friend= link shows the funny self modal
     const body = doc.getElementById('modal-body').textContent.toLowerCase();
     includes(body, 'yourself', 'playful copy');
     includes(body, 'letter to your own mailbox', 'funny analogy');
+    includes(body, 'friends panel', 'points at the Friends panel for sharing');
     eq(h.location.search, '', 'friend param removed from the URL');
     eq(h.location.href, 'https://time-manager.test/', 'URL restored without ?friend');
     ok(h.history.entries.some((entry) => entry.type === 'replace' && !entry.url.includes('friend')),
@@ -8061,12 +8577,18 @@ test('friends / e2e', 'opening a friend link adds both sides, opens the Friends 
     eq(h.sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'own friend entry created');
     eq(h.sdk.data.users.u2.friends.u9.code, 'ABCD2345', 'friend entry created on the other side');
     eq(doc.getElementById('modal').classList.contains('active'), true, 'friends modal open');
-    eq(doc.getElementById('modal-title').textContent, 'Friends');
+    eq(doc.getElementById('modal-title').textContent, 'Friends', 'Friends modal open');
+    eq(doc.getElementById('settings-panel'), null, 'Friends is not inside Settings');
+    ok(doc.getElementById('friends-panel')?.parentElement === doc.getElementById('modal-body'),
+      'friends panel fills the modal body');
     const card = doc.querySelector('#friends-panel .friend-card[data-friend-uid="u2"]');
     ok(card, 'friend card shown');
     includes(card.textContent, 'Bella', 'friend name shown');
     includes(doc.getElementById('friends-add-status').textContent, 'Added EFGH-2345 to your friends', 'confirmation shown after add');
-    ok(h.sdk.listenerPaths.includes('users/u2/public'), 'friend public listener active');
+    for (const path of ['users/u2/settings/displayName', 'users/u2/tasks', 'users/u2/timeScales', 'users/u2/statistics']) {
+      ok(h.sdk.listenerPaths.includes(path), `direct friend listener active: ${path}`);
+    }
+    ok(!h.sdk.listenerPaths.some((p) => p.includes('/public')), 'no public snapshot listeners');
   });
 });
 
@@ -8080,6 +8602,7 @@ test('friends / e2e', 'an invalid ?friend= link opens the Friends panel with an 
     eq(h.location.search, '', 'invalid param still stripped');
     eq(doc.getElementById('modal').classList.contains('active'), true);
     eq(doc.getElementById('modal-title').textContent, 'Friends');
+    eq(doc.getElementById('settings-panel'), null, 'Friends is not inside Settings');
     const status = doc.getElementById('friends-add-status');
     includes(status.textContent, "doesn't contain a valid friend code", 'invalid-code feedback');
     eq(status.classList.contains('friends-error'), true);
@@ -8130,10 +8653,9 @@ test('friends / e2e', 'a signed-out ?friend= link remembers the code, strips it,
   });
 });
 
-test('friends / e2e', 'timer start/stop with a friend publishes public working status with zero writes during ticks', async () => {
+test('friends / e2e', 'timer start/stop with a friend writes only the task with no public snapshot and zero writes during ticks', async () => {
   const data = friendsBaseData();
   data.users.u9.tasks = { t1: mkTask('t1', 'Cloud focus', 0, 3600) };
-  delete data.users.u9.public;
   const since = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
   addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
@@ -8142,7 +8664,7 @@ test('friends / e2e', 'timer start/stop with a friend publishes public working s
     firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
   }, async (h) => {
     await h.settle(12);
-    eq(h.sdk.data.users.u9.public.working, false, 'public starts idle');
+    eq(h.sdk.data.users.u9.public, undefined, 'no public snapshot exists');
     const setsBefore = h.sdk.calls.set.length;
     const updatesBefore = h.sdk.calls.update.length;
 
@@ -8152,11 +8674,8 @@ test('friends / e2e', 'timer start/stop with a friend publishes public working s
     const startSets = h.sdk.calls.set.slice(setsBefore);
     eq(startSets.filter((call) => call.path === 'users/u9/tasks/t1').length, 1,
       'start still writes the task exactly once');
-    const startPublic = startSets.filter((call) => call.path === 'users/u9/public');
-    eq(startPublic.length, 1, 'start publishes the public snapshot once');
-    eq(startPublic[0].value.working, true, 'public shows working');
-    eq(startPublic[0].value.currentTask.name, 'Cloud focus', 'current task name published');
-    eq(h.sdk.data.users.u9.public.working, true);
+    eq(startSets.filter((call) => call.path.includes('/public')).length, 0,
+      'start publishes no public snapshot');
     eq(h.sdk.calls.update.length - updatesBefore, 0, 'start issues no update writes');
 
     const setsAfterStart = h.sdk.calls.set.length;
@@ -8165,9 +8684,10 @@ test('friends / e2e', 'timer start/stop with a friend publishes public working s
     await h.settle(4);
     await h.advance(2800);
     await h.settle(4);
-    eq(h.sdk.calls.set.length, setsAfterStart, 'ticks issue no set writes (no public republish)');
+    eq(h.sdk.calls.set.length, setsAfterStart, 'ticks issue no set writes');
     eq(h.sdk.calls.update.length, updatesAfterStart, 'ticks issue no update writes');
-    eq(h.sdk.data.users.u9.public.working, true, 'public still shows working while running');
+    eq(h.sdk.data.users.u9.public, undefined, 'still no public snapshot while running');
+    eq(h.sdk.data.users.u9.tasks.t1.running, true, 'task itself carries the running state');
 
     click(cardOf(h, 't1'), cardOf(h, 't1').querySelector('.task-title'));
     await h.settle(10);
@@ -8176,12 +8696,12 @@ test('friends / e2e', 'timer start/stop with a friend publishes public working s
     eq(stopUpdates[0].path, 'users/u9', 'combined update targets the user');
     ok(stopUpdates[0].updates['tasks/t1'], 'stop update includes the task');
     const stopSets = h.sdk.calls.set.slice(setsAfterStart);
-    const stopPublic = stopSets.filter((call) => call.path === 'users/u9/public');
-    eq(stopPublic.length, 1, 'stop publishes the idle public snapshot once');
-    eq(stopPublic[0].value.working, false, 'public shows not working after stop');
-    eq(stopPublic[0].value.currentTask, null, 'current task cleared');
-    eq(h.sdk.data.users.u9.public.working, false);
+    eq(stopSets.filter((call) => call.path.includes('/public')).length, 0,
+      'stop publishes no public snapshot');
+    eq(h.sdk.data.users.u9.public, undefined, 'no public snapshot created');
+    eq(h.sdk.data.users.u9.tasks.t1.running, false, 'task running flag cleared after stop');
     ok(h.sdk.data.users.u9.tasks.t1.times.s1.elapsed >= 3, 'work committed after stop');
+    ok(!h.sdk.calls.set.some((call) => call.path.includes('/public')), 'no public snapshot writes at all');
   });
 });
 
@@ -8239,6 +8759,3399 @@ test('friends / e2e', 'a low-free-time ?friend= link still lands on the Friends 
     eq(h.sdk.data.users.u9.friends.u2.code, 'EFGH2345', 'friend added');
     includes(doc.getElementById('friends-add-status').textContent, 'Added EFGH-2345 to your friends');
   });
+});
+
+/* =================================================================== */
+/*  LAYER 7 - RESTYLES, POLISH & MICRO-DETAILS                         */
+/* =================================================================== */
+
+__layer('__LAYER__ LAYER 7 - RESTYLES, POLISH & MICRO-DETAILS');
+
+const themeCore = await v2mod('src/core/theme.js', 'PALETTES');
+const themeIo = await v2mod('src/io/theme.js', 'getStoredTheme');
+
+const STRIP_CSS_COMMENTS = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+const EXPECTED_PALETTE_IDS = ['grey', 'dark-blue', 'paper-orange', 'ocean-blue', 'forest-green', 'plum'];
+const EXPECTED_STYLE_IDS = ['square', 'crisp', 'soft', 'round', 'rounded'];
+const EXPECTED_PALETTE_NAMES = ['Grey', 'Dark blue', 'Paper orange', 'Ocean blue', 'Forest green', 'Plum'];
+const EXPECTED_STYLE_NAMES = ['Square', 'Crisp', 'Soft', 'Round', 'Rounded'];
+const DEFAULT_PAIR = { color: 'grey', style: 'rounded', padding: 100 };
+const JSON_PAIR = (color, style, padding = 100) => JSON.stringify({ color, style, padding });
+
+__section('theme / core');
+
+test('theme / core', 'defaults are Grey colour with Rounded styling and 100% padding', () => {
+  eq(themeCore.DEFAULT_PALETTE, 'grey');
+  eq(themeCore.DEFAULT_STYLE, 'rounded');
+  deepEq(themeCore.DEFAULT_THEME, DEFAULT_PAIR);
+});
+
+test('theme / core', 'DEFAULT_THEME is a frozen triple', () => {
+  ok(Object.isFrozen(themeCore.DEFAULT_THEME), 'DEFAULT_THEME frozen');
+  deepEq(Object.keys(themeCore.DEFAULT_THEME).sort(), ['color', 'padding', 'style']);
+});
+
+test('theme / core', 'PALETTES is a frozen list of exactly six palettes in a stable order', () => {
+  ok(Object.isFrozen(themeCore.PALETTES), 'PALETTES frozen');
+  eq(Array.isArray(themeCore.PALETTES), true, 'array');
+  eq(themeCore.PALETTES.length, 6);
+  deepEq(themeCore.PALETTES.map((p) => p.id), EXPECTED_PALETTE_IDS);
+});
+
+test('theme / core', 'every palette entry and its swatches are frozen', () => {
+  for (const palette of themeCore.PALETTES) {
+    ok(Object.isFrozen(palette), `${palette.id} frozen`);
+    ok(Object.isFrozen(palette.swatches), `${palette.id} swatches frozen`);
+  }
+});
+
+test('theme / core', 'every palette has an id, name, scheme, themeColor and three swatches with no tagline', () => {
+  for (const palette of themeCore.PALETTES) {
+    eq(typeof palette.id, 'string', `${palette.id} id`);
+    ok(palette.name && typeof palette.name === 'string', `${palette.id} name`);
+    eq('tagline' in palette, false, `${palette.id} has no tagline`);
+    ok(palette.scheme === 'light' || palette.scheme === 'dark', `${palette.id} scheme`);
+    assert.match(palette.themeColor, /^#[0-9a-f]{6}$/i, `${palette.id} themeColor`);
+    eq(Array.isArray(palette.swatches), true, `${palette.id} swatches array`);
+    eq(palette.swatches.length, 3, `${palette.id} three swatches`);
+    for (const swatch of palette.swatches) {
+      assert.match(swatch, /^#[0-9a-f]{6}$/i, `${palette.id} swatch ${swatch}`);
+    }
+  }
+});
+
+test('theme / core', 'palette names match the picker labels and are unique', () => {
+  deepEq(themeCore.PALETTES.map((p) => p.name), EXPECTED_PALETTE_NAMES);
+  eq(new Set(themeCore.PALETTES.map((p) => p.name)).size, 6, 'names are distinct');
+  eq(new Set(themeCore.PALETTES.map((p) => p.id)).size, 6, 'ids are distinct');
+});
+
+test('theme / core', 'only Dark blue uses a dark colour scheme; theme colors and swatches are unique', () => {
+  eq(themeCore.PALETTES.find((p) => p.id === 'dark-blue').scheme, 'dark');
+  for (const palette of themeCore.PALETTES.filter((p) => p.id !== 'dark-blue')) {
+    eq(palette.scheme, 'light', `${palette.id} scheme`);
+  }
+  eq(new Set(themeCore.PALETTES.map((p) => p.themeColor)).size, 6, 'theme colors distinct');
+  eq(new Set(themeCore.PALETTES.map((p) => p.swatches.join(','))).size, 6, 'swatches distinct');
+});
+
+test('theme / core', 'STYLES is a frozen list of five roundness steps ordered square to rounded', () => {
+  ok(Object.isFrozen(themeCore.STYLES), 'STYLES frozen');
+  eq(Array.isArray(themeCore.STYLES), true, 'array');
+  eq(themeCore.STYLES.length, 5);
+  deepEq(themeCore.STYLES.map((s) => s.id), EXPECTED_STYLE_IDS);
+});
+
+test('theme / core', 'every styling entry is frozen', () => {
+  for (const style of themeCore.STYLES) ok(Object.isFrozen(style), `${style.id} frozen`);
+});
+
+test('theme / core', 'every styling has an id and name with no tagline', () => {
+  for (const style of themeCore.STYLES) {
+    ok(style.name && typeof style.name === 'string', `${style.id} name`);
+    eq('tagline' in style, false, `${style.id} has no tagline`);
+  }
+  deepEq(themeCore.STYLES.map((s) => s.name), EXPECTED_STYLE_NAMES);
+});
+
+test('theme / core', 'LEGACY_THEME_MAP is frozen and maps the five old ids onto pairs', () => {
+  ok(Object.isFrozen(themeCore.LEGACY_THEME_MAP), 'map frozen');
+  deepEq(Object.keys(themeCore.LEGACY_THEME_MAP), ['refined', 'original', 'midnight', 'paper', 'ocean']);
+  deepEq(themeCore.LEGACY_THEME_MAP.refined, { color: 'grey', style: 'rounded' });
+  deepEq(themeCore.LEGACY_THEME_MAP.original, { color: 'grey', style: 'rounded' });
+  deepEq(themeCore.LEGACY_THEME_MAP.midnight, { color: 'dark-blue', style: 'rounded' });
+  deepEq(themeCore.LEGACY_THEME_MAP.paper, { color: 'paper-orange', style: 'square' });
+  deepEq(themeCore.LEGACY_THEME_MAP.ocean, { color: 'ocean-blue', style: 'rounded' });
+});
+
+test('theme / core', 'LEGACY_THEME_MAP values are frozen', () => {
+  for (const mapped of Object.values(themeCore.LEGACY_THEME_MAP)) ok(Object.isFrozen(mapped), 'legacy pair frozen');
+});
+
+test('theme / core', 'isPaletteId accepts exactly the six palette ids', () => {
+  for (const id of EXPECTED_PALETTE_IDS) eq(themeCore.isPaletteId(id), true, id);
+  for (const value of ['refined', 'midnight', 'paper', 'ocean', 'GREY', ' grey ', '', null, undefined, 0, {}]) {
+    eq(themeCore.isPaletteId(value), false, `rejects ${String(value)}`);
+  }
+});
+
+test('theme / core', 'isStyleId accepts exactly the five roundness ids', () => {
+  for (const id of EXPECTED_STYLE_IDS) eq(themeCore.isStyleId(id), true, id);
+  for (const value of ['OCEAN', ' Paper ', 'ocean-blue', 'paper-orange', 'grey', '', null, undefined, 1]) {
+    eq(themeCore.isStyleId(value), false, `rejects ${String(value)}`);
+  }
+});
+
+test('theme / core', 'normalizePalette keeps every valid palette id', () => {
+  for (const id of EXPECTED_PALETTE_IDS) eq(themeCore.normalizePalette(id), id);
+});
+
+test('theme / core', 'normalizePalette folds legacy palette names into the new ids', () => {
+  eq(themeCore.normalizePalette('refined'), 'grey');
+  eq(themeCore.normalizePalette('original'), 'grey');
+  eq(themeCore.normalizePalette('midnight'), 'dark-blue');
+  eq(themeCore.normalizePalette('paper'), 'paper-orange');
+  eq(themeCore.normalizePalette('ocean'), 'ocean-blue');
+});
+
+test('theme / core', 'normalizePalette trims and ignores case', () => {
+  eq(themeCore.normalizePalette('  MIDNIGHT '), 'dark-blue');
+  eq(themeCore.normalizePalette('\tPaper-Orange\n'), 'paper-orange');
+  eq(themeCore.normalizePalette('OCEAN-BLUE'), 'ocean-blue');
+  eq(themeCore.normalizePalette('  Original  '), 'grey');
+});
+
+test('theme / core', 'normalizePalette falls back to Grey for unknown or non-string values', () => {
+  for (const value of ['neon', '', null, undefined, 0, 42, false, {}, [], ' __proto__ ', 'constructor']) {
+    eq(themeCore.normalizePalette(value), 'grey', `value ${JSON.stringify(value)}`);
+  }
+});
+
+test('theme / core', 'normalizeStyle keeps the five roundness steps and ignores case or whitespace', () => {
+  for (const id of EXPECTED_STYLE_IDS) eq(themeCore.normalizeStyle(id), id, id);
+  eq(themeCore.normalizeStyle('  SQUARE '), 'square');
+  eq(themeCore.normalizeStyle('\tCrisp\n'), 'crisp');
+  eq(themeCore.normalizeStyle(' SOFT '), 'soft');
+  eq(themeCore.normalizeStyle('\tRound\n'), 'round');
+  eq(themeCore.normalizeStyle(' ROUNDED '), 'rounded');
+});
+
+test('theme / core', 'normalizeStyle maps minimal to Soft and old ocean/paper ids to Rounded/Square', () => {
+  eq(themeCore.normalizeStyle('minimal'), 'soft');
+  eq(themeCore.normalizeStyle(' MINIMAL '), 'soft');
+  eq(themeCore.normalizeStyle('ocean'), 'rounded');
+  eq(themeCore.normalizeStyle('paper'), 'square');
+  eq(themeCore.normalizeStyle('  PAPER '), 'square');
+  eq(themeCore.normalizeStyle('\tOcean\n'), 'rounded');
+});
+
+test('theme / core', 'normalizeStyle falls back to Rounded for unknown or non-string values', () => {
+  for (const value of ['grey', 'paper-orange', 'ocean-blue', 'neon', '', null, undefined, 0, 2, {}, []]) {
+    eq(themeCore.normalizeStyle(value), 'rounded', `value ${JSON.stringify(value)}`);
+  }
+});
+
+test('theme / core', 'padding constants describe a 70-130 percent scale in steps of 5', () => {
+  eq(themeCore.PADDING_MIN, 70);
+  eq(themeCore.PADDING_MAX, 130);
+  eq(themeCore.PADDING_STEP, 5);
+  eq(themeCore.DEFAULT_PADDING, 100);
+  eq(themeCore.normalizePadding(undefined), themeCore.DEFAULT_PADDING);
+});
+
+test('theme / core', 'normalizePadding clamps to the scale and rounds to the nearest 5', () => {
+  eq(themeCore.normalizePadding(70), 70);
+  eq(themeCore.normalizePadding(100), 100);
+  eq(themeCore.normalizePadding(130), 130);
+  eq(themeCore.normalizePadding(0), 70);
+  eq(themeCore.normalizePadding(-40), 70);
+  eq(themeCore.normalizePadding(69), 70);
+  eq(themeCore.normalizePadding(200), 130);
+  eq(themeCore.normalizePadding(72), 70);
+  eq(themeCore.normalizePadding(73), 75);
+  eq(themeCore.normalizePadding(77), 75);
+  eq(themeCore.normalizePadding(78), 80);
+  eq(themeCore.normalizePadding(102), 100);
+  eq(themeCore.normalizePadding(103), 105);
+  eq(themeCore.normalizePadding(122), 120);
+  eq(themeCore.normalizePadding(123), 125);
+  eq(themeCore.normalizePadding(128), 130);
+});
+
+test('theme / core', 'normalizePadding accepts numeric strings and falls back to 100 for invalid input', () => {
+  eq(themeCore.normalizePadding('70'), 70);
+  eq(themeCore.normalizePadding(' 115 '), 115);
+  eq(themeCore.normalizePadding('128'), 130);
+  for (const value of [null, '', '  ', 'abc', NaN, Infinity, -Infinity, false, true, {}, []]) {
+    eq(themeCore.normalizePadding(value), 100, `value ${String(value)}`);
+  }
+});
+
+test('theme / core', 'normalizeTheme accepts padding and density aliases and defaults missing padding', () => {
+  deepEq(themeCore.normalizeTheme({ color: 'dark-blue', style: 'square', padding: 120 }), {
+    color: 'dark-blue', style: 'square', padding: 120,
+  });
+  deepEq(themeCore.normalizeTheme({ color: 'dark-blue', style: 'square', density: '85' }), {
+    color: 'dark-blue', style: 'square', padding: 85,
+  });
+  deepEq(themeCore.normalizeTheme({ padding: 115 }), { color: 'grey', style: 'rounded', padding: 115 });
+  deepEq(themeCore.normalizeTheme({ density: 73 }), { color: 'grey', style: 'rounded', padding: 75 });
+  deepEq(themeCore.normalizeTheme({ color: 'ocean-blue', style: 'square' }), {
+    color: 'ocean-blue', style: 'square', padding: 100,
+  });
+  deepEq(themeCore.normalizeTheme({ color: 'dark-blue', padding: 'bogus' }), {
+    color: 'dark-blue', style: 'rounded', padding: 100,
+  });
+  deepEq(themeCore.normalizeTheme({ padding: 999 }), { color: 'grey', style: 'rounded', padding: 130 });
+});
+
+test('theme / core', 'themesEqual compares padding as part of the theme', () => {
+  eq(themeCore.themesEqual({ color: 'grey', style: 'rounded', padding: 100 }, DEFAULT_PAIR), true);
+  eq(themeCore.themesEqual({ color: 'grey', style: 'rounded', padding: 115 }, DEFAULT_PAIR), false);
+  eq(themeCore.themesEqual('midnight', { color: 'dark-blue', style: 'rounded', padding: 100 }), true);
+  eq(themeCore.themesEqual({ color: 'grey', style: 'square', padding: 110 }, { color: 'grey', style: 'square', padding: 120 }), false);
+});
+
+test('theme / core', 'normalizeTheme keeps a valid independent colour/style pair', () => {
+  for (const color of EXPECTED_PALETTE_IDS) {
+    for (const style of EXPECTED_STYLE_IDS) {
+      deepEq(themeCore.normalizeTheme({ color, style }), { color, style, padding: 100 }, `${color}+${style}`);
+    }
+  }
+});
+
+test('theme / core', 'normalizeTheme accepts palette/style/colour/styling aliases on objects', () => {
+  deepEq(themeCore.normalizeTheme({ palette: 'midnight', styling: 'paper' }), { color: 'dark-blue', style: 'square', padding: 100 });
+  deepEq(themeCore.normalizeTheme({ colour: 'ocean', style: 'square' }), { color: 'ocean-blue', style: 'square', padding: 100 });
+  deepEq(themeCore.normalizeTheme({ color: 'paper', palette: 'ignored', style: ' ocean ' }), { color: 'paper-orange', style: 'rounded', padding: 100 });
+});
+
+test('theme / core', 'normalizeTheme fills a missing half of a pair with its default', () => {
+  deepEq(themeCore.normalizeTheme({ color: 'dark-blue' }), { color: 'dark-blue', style: 'rounded', padding: 100 });
+  deepEq(themeCore.normalizeTheme({ style: 'square' }), { color: 'grey', style: 'square', padding: 100 });
+  deepEq(themeCore.normalizeTheme({ color: 'neon', style: 'fancy', padding: 100 }), DEFAULT_PAIR);
+  deepEq(themeCore.normalizeTheme({}), DEFAULT_PAIR);
+});
+
+test('theme / core', 'normalizeTheme normalizes legacy plain-string theme ids', () => {
+  for (const id of Object.keys(themeCore.LEGACY_THEME_MAP)) {
+    deepEq(themeCore.normalizeTheme(id), { ...themeCore.LEGACY_THEME_MAP[id], padding: 100 }, id);
+  }
+});
+
+test('theme / core', 'normalizeTheme trims and lowercases legacy string ids', () => {
+  deepEq(themeCore.normalizeTheme('  MIDNIGHT '), { color: 'dark-blue', style: 'rounded', padding: 100 });
+  deepEq(themeCore.normalizeTheme('\tPaper\n'), { color: 'paper-orange', style: 'square', padding: 100 });
+  deepEq(themeCore.normalizeTheme('OCEAN'), { color: 'ocean-blue', style: 'rounded', padding: 100 });
+});
+
+test('theme / core', 'normalizeTheme falls back to the default pair for unknown values', () => {
+  for (const value of ['neon', 'grey', 'dark-blue', '', null, undefined, 0, 42, [], ['grey', 'paper'], ' __proto__ ']) {
+    deepEq(themeCore.normalizeTheme(value), DEFAULT_PAIR, `value ${JSON.stringify(value)}`);
+  }
+});
+
+test('theme / core', 'normalizeTheme returns a frozen pair', () => {
+  ok(Object.isFrozen(themeCore.normalizeTheme({ color: 'ocean-blue', style: 'square', padding: 100 })), 'pair frozen');
+});
+
+test('theme / core', 'getPalette returns the exact palette object for ids and aliases', () => {
+  for (const palette of themeCore.PALETTES) eq(themeCore.getPalette(palette.id), palette, `${palette.id} identity`);
+  eq(themeCore.getPalette('midnight'), themeCore.PALETTES[1], 'legacy alias');
+  eq(themeCore.getPalette('  OCEAN '), themeCore.PALETTES[3], 'legacy alias case');
+});
+
+test('theme / core', 'getPalette falls back to Grey for unknown values', () => {
+  eq(themeCore.getPalette('nope'), themeCore.PALETTES[0]);
+  eq(themeCore.getPalette(null), themeCore.PALETTES[0]);
+  eq(themeCore.getPalette(undefined), themeCore.PALETTES[0]);
+});
+
+test('theme / core', 'getStyle returns the exact styling object for ids and falls back to Rounded', () => {
+  for (const style of themeCore.STYLES) eq(themeCore.getStyle(style.id), style, `${style.id} identity`);
+  eq(themeCore.getStyle('  PAPER '), themeCore.STYLES[0]);
+  eq(themeCore.getStyle('minimal'), themeCore.STYLES[2], 'minimal folds into Soft');
+  eq(themeCore.getStyle('nope'), themeCore.STYLES[4]);
+  eq(themeCore.getStyle(null), themeCore.STYLES[4]);
+});
+
+test('theme / core', 'getTheme returns a frozen pair with resolved palette and styling objects', () => {
+  const theme = themeCore.getTheme({ color: 'dark-blue', style: 'square', padding: 100 });
+  ok(Object.isFrozen(theme), 'frozen');
+  eq(theme.color, 'dark-blue');
+  eq(theme.style, 'square');
+  eq(theme.padding, 100);
+  eq(theme.palette, themeCore.PALETTES[1]);
+  eq(theme.styling, themeCore.STYLES[0]);
+  eq(themeCore.getTheme({ color: 'dark-blue', style: 'square', padding: 120 }).padding, 120);
+  eq(themeCore.getTheme({ color: 'dark-blue', style: 'crisp', padding: 100 }).styling, themeCore.STYLES[1]);
+});
+
+test('theme / core', 'getTheme normalizes legacy ids and aliases', () => {
+  eq(themeCore.getTheme('midnight').color, 'dark-blue');
+  eq(themeCore.getTheme('midnight').style, 'rounded');
+  eq(themeCore.getTheme(' Paper ').color, 'paper-orange');
+  eq(themeCore.getTheme(' Paper ').style, 'square');
+  eq(themeCore.getTheme(null).color, 'grey');
+  eq(themeCore.getTheme(null).style, 'rounded');
+});
+
+test('theme / core', 'paletteIndex reports the stable index of every palette', () => {
+  EXPECTED_PALETTE_IDS.forEach((id, index) => eq(themeCore.paletteIndex(id), index, id));
+  eq(themeCore.paletteIndex('midnight'), 1, 'legacy alias');
+  eq(themeCore.paletteIndex(' OCEAN-BLUE '), 3, 'case + whitespace');
+});
+
+test('theme / core', 'paletteIndex falls back to index 0 for unknown values', () => {
+  for (const value of ['unknown', '', null, undefined, ' __proto__ ']) eq(themeCore.paletteIndex(value), 0, String(value));
+});
+
+test('theme / core', 'styleIndex reports the stable slider index of all five steps', () => {
+  EXPECTED_STYLE_IDS.forEach((id, index) => eq(themeCore.styleIndex(id), index, id));
+  eq(themeCore.styleIndex(' PAPER '), 0);
+  eq(themeCore.styleIndex('minimal'), 2);
+  eq(themeCore.styleIndex('unknown'), 4);
+  eq(themeCore.styleIndex(null), 4);
+});
+
+test('theme / core', 'nextPalette walks all six palettes and wraps around', () => {
+  const seen = [];
+  let current = 'grey';
+  for (let i = 0; i < 7; i += 1) {
+    seen.push(current);
+    current = themeCore.nextPalette(current);
+  }
+  deepEq(seen, ['grey', 'dark-blue', 'paper-orange', 'ocean-blue', 'forest-green', 'plum', 'grey']);
+});
+
+test('theme / core', 'nextPalette supports negative, multi-step, zero, fractional and large steps', () => {
+  eq(themeCore.nextPalette('grey', -1), 'plum');
+  eq(themeCore.nextPalette('ocean-blue', 1), 'forest-green');
+  eq(themeCore.nextPalette('grey', 2), 'paper-orange');
+  eq(themeCore.nextPalette('dark-blue', -2), 'plum');
+  eq(themeCore.nextPalette('paper-orange', 0), 'paper-orange');
+  eq(themeCore.nextPalette('paper-orange', null), 'paper-orange');
+  eq(themeCore.nextPalette('grey', 1.9), 'dark-blue');
+  eq(themeCore.nextPalette('dark-blue', -1.5), 'grey');
+  eq(themeCore.nextPalette('grey', 12), 'grey');
+  eq(themeCore.nextPalette('grey', -12), 'grey');
+  eq(themeCore.nextPalette('grey', 500), 'paper-orange');
+  eq(themeCore.nextPalette('grey', undefined), 'dark-blue');
+  eq(themeCore.nextPalette('grey', 'nope'), 'dark-blue');
+  eq(themeCore.nextPalette('grey', NaN), 'dark-blue');
+  eq(themeCore.nextPalette('grey', Infinity), 'dark-blue');
+});
+
+test('theme / core', 'nextPalette normalizes its starting value before stepping', () => {
+  eq(themeCore.nextPalette('midnight'), 'paper-orange');
+  eq(themeCore.nextPalette('bogus'), 'dark-blue');
+  eq(themeCore.nextPalette(' BOGUS ', -1), 'plum');
+});
+
+test('theme / core', 'nextStyle walks Square, Crisp, Soft, Round and Rounded and wraps', () => {
+  eq(themeCore.nextStyle('square'), 'crisp');
+  eq(themeCore.nextStyle('crisp'), 'soft');
+  eq(themeCore.nextStyle('soft'), 'round');
+  eq(themeCore.nextStyle('round'), 'rounded');
+  eq(themeCore.nextStyle('rounded'), 'square');
+  eq(themeCore.nextStyle('square', 2), 'soft');
+  eq(themeCore.nextStyle('square', -1), 'rounded');
+  eq(themeCore.nextStyle('soft', -1), 'crisp');
+  eq(themeCore.nextStyle('soft', 0), 'soft');
+  eq(themeCore.nextStyle('unknown'), 'square');
+  eq(themeCore.nextStyle('unknown', 2), 'crisp');
+  eq(themeCore.nextStyle('crisp', 5), 'crisp');
+  eq(themeCore.nextStyle('crisp', -5), 'crisp');
+  eq(themeCore.nextStyle('ocean'), 'square', 'old styling id normalizes to Rounded first');
+  eq(themeCore.nextStyle('paper'), 'crisp', 'old styling id normalizes to Square first');
+  eq(themeCore.nextStyle('minimal'), 'round', 'minimal folds into Soft before stepping');
+});
+
+test('theme / core', 'themesEqual compares normalized colour/style pairs', () => {
+  eq(themeCore.themesEqual({ color: 'grey', style: 'rounded', padding: 100 }, DEFAULT_PAIR), true);
+  eq(themeCore.themesEqual({ color: 'grey', style: 'square', padding: 100 }, { color: 'grey', style: 'rounded', padding: 100 }), false);
+  eq(themeCore.themesEqual({ color: 'dark-blue', style: 'rounded', padding: 100 }, { color: 'grey', style: 'rounded', padding: 100 }), false);
+  eq(themeCore.themesEqual('midnight', { color: 'dark-blue', style: 'rounded', padding: 100 }), true);
+  eq(themeCore.themesEqual('paper', { color: 'paper-orange', style: 'square', padding: 100 }), true);
+  eq(themeCore.themesEqual('refined', 'original'), true);
+  eq(themeCore.themesEqual('neon', null), true);
+  eq(themeCore.themesEqual({ color: 'paper', style: ' ocean ', padding: 100 }, { color: 'paper-orange', style: 'rounded', padding: 100 }), true);
+});
+
+__section('theme / io');
+
+test('theme / io', 'theme preference storage key is time-manager:settings:theme and not a data section', () => {
+  eq(themeIo.THEME_STORAGE_KEY, 'time-manager:settings:theme');
+  eq(themeIo.LEGACY_THEME_STORAGE_KEY, 'time-manager:theme');
+  eq(themeIo.THEME_STORAGE_KEY.startsWith('time-manager:v2:'), false);
+});
+
+test('theme / io', 'old time-manager:theme values are read when the settings key is absent and superseded by the new key', () => {
+  const legacy = createFakeStorage({ 'time-manager:theme': JSON_PAIR('ocean-blue', 'square', 115) });
+  deepEq(themeIo.readStoredTheme(legacy), {
+    theme: { color: 'ocean-blue', style: 'square', padding: 115 }, legacy: false, valid: true,
+  }, 'legacy key read');
+  deepEq(themeIo.getStoredTheme(legacy), { color: 'ocean-blue', style: 'square', padding: 115 }, 'legacy key get');
+  deepEq(legacy.toObject(), { 'time-manager:theme': JSON_PAIR('ocean-blue', 'square', 115) }, 'reading does not write');
+  const both = createFakeStorage({
+    'time-manager:theme': JSON_PAIR('ocean-blue', 'square', 115),
+    'time-manager:settings:theme': JSON_PAIR('dark-blue', 'rounded', 75),
+  });
+  deepEq(themeIo.getStoredTheme(both), { color: 'dark-blue', style: 'rounded', padding: 75 }, 'new key wins');
+});
+
+test('theme / io', 'saveTheme writes the settings key and removes the old time-manager:theme key', () => {
+  const storage = createFakeStorage({ 'time-manager:theme': 'midnight', other: 'keep' });
+  themeIo.saveTheme({ color: 'paper-orange', style: 'square', padding: 120 }, storage);
+  deepEq(storage.toObject(), {
+    other: 'keep',
+    'time-manager:settings:theme': JSON_PAIR('paper-orange', 'square', 120),
+  }, 'old key removed, new key canonical');
+});
+
+test('theme / io', 'decodeStoredTheme reports missing or blank values as invalid defaults', () => {
+  for (const raw of [null, undefined, '', '   ', '\n\t']) {
+    const decoded = themeIo.decodeStoredTheme(raw);
+    deepEq(decoded.theme, DEFAULT_PAIR, `theme for ${JSON.stringify(raw)}`);
+    eq(decoded.legacy, false, `legacy for ${JSON.stringify(raw)}`);
+    eq(decoded.valid, false, `valid for ${JSON.stringify(raw)}`);
+  }
+});
+
+test('theme / io', 'decodeStoredTheme decodes a JSON triple as a valid non-legacy value', () => {
+  const decoded = themeIo.decodeStoredTheme(JSON_PAIR('dark-blue', 'square', 115));
+  deepEq(decoded.theme, { color: 'dark-blue', style: 'square', padding: 115 });
+  eq(decoded.legacy, false);
+  eq(decoded.valid, true);
+});
+
+test('theme / io', 'decodeStoredTheme migrates old pairs without padding as legacy with 100% padding', () => {
+  for (const raw of [
+    JSON.stringify({ color: 'dark-blue', style: 'square' }),
+    JSON.stringify({ palette: 'ocean', styling: 'rounded' }),
+    JSON.stringify({ style: 'rounded' }),
+  ]) {
+    const decoded = themeIo.decodeStoredTheme(raw);
+    eq(decoded.legacy, true, `legacy ${raw}`);
+    eq(decoded.valid, true, `valid ${raw}`);
+  }
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'dark-blue', style: 'square' })), {
+    theme: { color: 'dark-blue', style: 'square', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'grey', style: 'rounded', padding: 120 })), {
+    theme: { color: 'grey', style: 'rounded', padding: 120 }, legacy: false, valid: true,
+  });
+});
+
+test('theme / io', 'decodeStoredTheme clamps stored padding but keeps the JSON pair canonical', () => {
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'paper-orange', style: 'square', padding: 500 })), {
+    theme: { color: 'paper-orange', style: 'square', padding: 130 }, legacy: false, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'paper-orange', style: 'square', padding: 52 })), {
+    theme: { color: 'paper-orange', style: 'square', padding: 70 }, legacy: false, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'paper-orange', style: 'square', padding: 73 })), {
+    theme: { color: 'paper-orange', style: 'square', padding: 75 }, legacy: false, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'paper-orange', style: 'square', density: 110 })), {
+    theme: { color: 'paper-orange', style: 'square', padding: 110 }, legacy: false, valid: true,
+  });
+});
+
+test('theme / io', 'decodeStoredTheme decodes every JSON pair without legacy flags', () => {
+  for (const color of EXPECTED_PALETTE_IDS) {
+    for (const style of EXPECTED_STYLE_IDS) {
+      const raw = `  ${JSON_PAIR(color, style)}  `;
+      const decoded = themeIo.decodeStoredTheme(raw);
+      deepEq(decoded, { theme: { color, style, padding: 100 }, legacy: false, valid: true }, `${color}+${style}`);
+    }
+  }
+});
+
+test('theme / io', 'decodeStoredTheme accepts aliases inside JSON objects and flags old ids as legacy', () => {
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ palette: 'midnight', styling: 'paper' })), {
+    theme: { color: 'dark-blue', style: 'square', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ colour: 'ocean', style: 'paper' })), {
+    theme: { color: 'ocean-blue', style: 'square', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'paper' })), {
+    theme: { color: 'paper-orange', style: 'rounded', padding: 100 }, legacy: true, valid: true,
+  });
+});
+
+test('theme / io', 'decodeStoredTheme migrates old JSON styling ids to Rounded/Square and reports legacy', () => {
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'dark-blue', style: 'paper', padding: 100 })), {
+    theme: { color: 'dark-blue', style: 'square', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ color: 'grey', style: 'ocean', padding: 100 })), {
+    theme: { color: 'grey', style: 'rounded', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON.stringify({ palette: 'grey', styling: ' OCEAN ' })), {
+    theme: { color: 'grey', style: 'rounded', padding: 100 }, legacy: true, valid: true,
+  });
+});
+
+test('theme / io', 'decodeStoredTheme normalizes unknown pair fields but still marks the JSON as valid', () => {
+  deepEq(themeIo.decodeStoredTheme(JSON_PAIR('neon', 'fancy')), {
+    theme: DEFAULT_PAIR, legacy: false, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(JSON_PAIR('GREY', 'SQUARE')), {
+    theme: { color: 'grey', style: 'square', padding: 100 }, legacy: false, valid: true,
+  });
+});
+
+test('theme / io', 'decodeStoredTheme treats malformed, array or pair-less JSON as invalid', () => {
+  for (const raw of ['{bad json', '[1,2]', JSON.stringify({ foo: 'bar' }), '{}', JSON.stringify('paper')]) {
+    const decoded = themeIo.decodeStoredTheme(raw);
+    deepEq(decoded.theme, DEFAULT_PAIR, `theme for ${raw}`);
+    eq(decoded.legacy, false, `legacy for ${raw}`);
+    eq(decoded.valid, false, `valid for ${raw}`);
+  }
+});
+
+for (const [legacyId, expected] of [
+  ['refined', { color: 'grey', style: 'rounded', padding: 100 }],
+  ['original', { color: 'grey', style: 'rounded', padding: 100 }],
+  ['midnight', { color: 'dark-blue', style: 'rounded', padding: 100 }],
+  ['paper', { color: 'paper-orange', style: 'square', padding: 100 }],
+  ['ocean', { color: 'ocean-blue', style: 'rounded', padding: 100 }],
+]) {
+  test('theme / io', `decodeStoredTheme migrates legacy ${legacyId} to ${expected.color}+${expected.style}`, () => {
+    deepEq(themeIo.decodeStoredTheme(legacyId), { theme: expected, legacy: true, valid: true });
+  });
+}
+
+test('theme / io', 'decodeStoredTheme trims and lowercases legacy plain-string ids', () => {
+  deepEq(themeIo.decodeStoredTheme('  MIDNIGHT '), {
+    theme: { color: 'dark-blue', style: 'rounded', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme('\tPaper\n'), {
+    theme: { color: 'paper-orange', style: 'square', padding: 100 }, legacy: true, valid: true,
+  });
+  deepEq(themeIo.decodeStoredTheme(' Original '), {
+    theme: { color: 'grey', style: 'rounded', padding: 100 }, legacy: true, valid: true,
+  });
+});
+
+test('theme / io', 'decodeStoredTheme leaves unknown plain strings invalid and non-legacy', () => {
+  for (const raw of ['neon', 'grey', 'dark-blue', 'paper-orange', 'ocean-blue', 'constructor', '__proto__']) {
+    deepEq(themeIo.decodeStoredTheme(raw), { theme: DEFAULT_PAIR, legacy: false, valid: false }, raw);
+  }
+});
+
+test('theme / io', 'decodeStoredTheme tolerates numbers, booleans and objects', () => {
+  for (const raw of [42, 0, false, true, {}, [], { color: 'dark-blue', style: 'square', padding: 100 }]) {
+    const decoded = themeIo.decodeStoredTheme(raw);
+    deepEq(decoded.theme, DEFAULT_PAIR, `theme for ${String(raw)}`);
+    eq(decoded.legacy, false);
+  }
+});
+
+test('theme / io', 'getStoredTheme returns the default pair for empty storage', () => {
+  deepEq(themeIo.getStoredTheme(createFakeStorage()), DEFAULT_PAIR);
+});
+
+test('theme / io', 'getStoredTheme reads a stored JSON pair', () => {
+  const storage = createFakeStorage({ 'time-manager:settings:theme': JSON_PAIR('ocean-blue', 'square') });
+  deepEq(themeIo.getStoredTheme(storage), { color: 'ocean-blue', style: 'square', padding: 100 });
+});
+
+test('theme / io', 'getStoredTheme maps legacy stored strings to pairs', () => {
+  for (const id of ['refined', 'original', 'midnight', 'paper', 'ocean']) {
+    const storage = createFakeStorage({ 'time-manager:settings:theme': id });
+    deepEq(themeIo.getStoredTheme(storage), { ...themeCore.LEGACY_THEME_MAP[id], padding: 100 }, id);
+  }
+});
+
+test('theme / io', 'getStoredTheme falls back for invalid stored strings', () => {
+  deepEq(themeIo.getStoredTheme(createFakeStorage({ 'time-manager:settings:theme': 'neon' })), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme(createFakeStorage({ 'time-manager:settings:theme': '' })), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme(createFakeStorage({ 'time-manager:settings:theme': '  ' })), DEFAULT_PAIR);
+});
+
+test('theme / io', 'readStoredTheme reports JSON pairs as valid and non-legacy', () => {
+  const storage = createFakeStorage({ 'time-manager:settings:theme': JSON_PAIR('paper-orange', 'square') });
+  deepEq(themeIo.readStoredTheme(storage), {
+    theme: { color: 'paper-orange', style: 'square', padding: 100 }, legacy: false, valid: true,
+  });
+});
+
+test('theme / io', 'readStoredTheme reports legacy values as valid and legacy', () => {
+  const storage = createFakeStorage({ 'time-manager:settings:theme': 'midnight' });
+  deepEq(themeIo.readStoredTheme(storage), {
+    theme: { color: 'dark-blue', style: 'rounded', padding: 100 }, legacy: true, valid: true,
+  });
+});
+
+test('theme / io', 'readStoredTheme never writes while reading', () => {
+  const storage = createFakeStorage({ 'time-manager:settings:theme': 'midnight', other: 'keep' });
+  themeIo.readStoredTheme(storage);
+  deepEq(storage.toObject(), { 'time-manager:settings:theme': 'midnight', other: 'keep' });
+});
+
+test('theme / io', 'readStoredTheme and getStoredTheme tolerate null, undefined and throwing storage', () => {
+  const hostile = { getItem() { throw new Error('blocked'); } };
+  deepEq(themeIo.readStoredTheme(null).theme, DEFAULT_PAIR);
+  deepEq(themeIo.readStoredTheme(undefined).theme, DEFAULT_PAIR);
+  deepEq(themeIo.readStoredTheme(hostile).theme, DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme(null), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme(undefined), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme(hostile), DEFAULT_PAIR);
+  eq(themeIo.readStoredTheme(hostile).valid, false);
+});
+
+test('theme / io', 'readStoredTheme handles storages returning undefined, null or odd values', () => {
+  deepEq(themeIo.getStoredTheme({ getItem() { return undefined; } }), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme({ getItem() { return null; } }), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme({ getItem() { return 42; } }), DEFAULT_PAIR);
+  deepEq(themeIo.getStoredTheme({ getItem() { return 'OCEAN'; } }), { color: 'ocean-blue', style: 'rounded', padding: 100 });
+});
+
+test('theme / io', 'saveTheme writes a compact JSON triple under time-manager:settings:theme', () => {
+  const storage = createFakeStorage();
+  const returned = themeIo.saveTheme({ color: 'dark-blue', style: 'square', padding: 120 }, storage);
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 120));
+  deepEq(returned, { color: 'dark-blue', style: 'square', padding: 120 });
+  eq(Object.isFrozen(returned), true, 'returned theme frozen');
+  themeIo.saveTheme({ color: 'dark-blue', style: 'square' }, storage);
+  deepEq(JSON.parse(storage.getItem('time-manager:settings:theme')), { color: 'dark-blue', style: 'square', padding: 100 });
+});
+
+test('theme / io', 'saveTheme normalizes aliases and padding before writing', () => {
+  const storage = createFakeStorage();
+  deepEq(themeIo.saveTheme({ color: 'midnight', style: ' PAPER ', padding: '128' }, storage), {
+    color: 'dark-blue', style: 'square', padding: 130,
+  });
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 130));
+  deepEq(themeIo.saveTheme({ color: 'grey', style: 'rounded', padding: 73 }, storage), {
+    color: 'grey', style: 'rounded', padding: 75,
+  });
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 75));
+});
+
+test('theme / io', 'saveTheme accepts legacy theme ids and stores them in the new pair format', () => {
+  for (const id of ['refined', 'original', 'midnight', 'paper', 'ocean']) {
+    const storage = createFakeStorage();
+    const result = themeIo.saveTheme(id, storage);
+    deepEq(result, { ...themeCore.LEGACY_THEME_MAP[id], padding: 100 }, id);
+    eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR(result.color, result.style), `${id} raw`);
+  }
+});
+
+test('theme / io', 'saveTheme persists normalized defaults for invalid input', () => {
+  const storage = createFakeStorage();
+  deepEq(themeIo.saveTheme('neon', storage), DEFAULT_PAIR);
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'));
+  deepEq(themeIo.saveTheme(null, storage), DEFAULT_PAIR);
+  eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'));
+});
+
+test('theme / io', 'saveTheme tolerates hostile or missing storage without throwing', () => {
+  const hostile = { setItem() { throw new Error('quota'); } };
+  deepEq(themeIo.saveTheme({ color: 'ocean-blue', style: 'square', padding: 100 }, hostile), { color: 'ocean-blue', style: 'square', padding: 100 });
+  deepEq(themeIo.saveTheme('midnight', null), { color: 'dark-blue', style: 'rounded', padding: 100 });
+  deepEq(themeIo.saveTheme('paper', undefined), { color: 'paper-orange', style: 'square', padding: 100 });
+  deepEq(themeIo.saveTheme('ocean', {}), { color: 'ocean-blue', style: 'rounded', padding: 100 });
+});
+
+test('theme / io', 'every colour, styling and padding round-trips through saveTheme and getStoredTheme', () => {
+  for (const color of EXPECTED_PALETTE_IDS) {
+    for (const style of EXPECTED_STYLE_IDS) {
+      for (const padding of [70, 100, 115, 130]) {
+        const storage = createFakeStorage();
+        themeIo.saveTheme({ color, style, padding }, storage);
+        eq(storage.getItem('time-manager:settings:theme'), JSON_PAIR(color, style, padding), `${color}+${style}+${padding} raw`);
+        const decoded = themeIo.readStoredTheme(storage);
+        deepEq(decoded, { theme: { color, style, padding }, legacy: false, valid: true }, `${color}+${style}+${padding} read`);
+        deepEq(themeIo.getStoredTheme(storage), { color, style, padding });
+      }
+    }
+  }
+});
+
+test('theme / io', 'saving a theme preserves unrelated storage entries', () => {
+  const storage = createFakeStorage({ 'time-manager:v2:tasks': '{"t1":{}}', other: 'keep' });
+  themeIo.saveTheme({ color: 'grey', style: 'square', padding: 100 }, storage);
+  deepEq(storage.toObject(), {
+    'time-manager:v2:tasks': '{"t1":{}}',
+    other: 'keep',
+    'time-manager:settings:theme': JSON_PAIR('grey', 'square'),
+  });
+});
+
+
+__section('theme / ui');
+
+const openStylePickerIn = (h) => {
+  click(h.document.getElementById('btn-style'));
+  return h.document.getElementById('style-panel');
+};
+
+const setStylingSlider = (doc, id) => {
+  const slider = doc.querySelector('[data-styling-slider]');
+  ok(slider, 'styling slider present');
+  slider.value = String(EXPECTED_STYLE_IDS.indexOf(id));
+  fireEvent(slider, 'input');
+  fireEvent(slider, 'change');
+  return slider;
+};
+
+const waitForStylingSnap = async (h) => {
+  await h.advance(320);
+};
+
+test('theme / ui', 'fresh boot applies Grey + Rounded without writing anything to storage', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    eq(root.getAttribute('data-color'), 'grey');
+    eq(root.getAttribute('data-style'), 'rounded');
+    eq(root.getAttribute('data-padding'), '100');
+    eq(root.style.getPropertyValue('--pad-scale'), '1');
+    eq(root.hasAttribute('data-theme'), false, 'no legacy data-theme attribute');
+    eq(root.style.getPropertyValue('color-scheme'), 'light');
+    eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), '#e9ebef');
+    const button = doc.getElementById('btn-style');
+    ok(button, 'Style button exists');
+    eq(button.dataset.color, 'grey');
+    eq(button.dataset.style, 'rounded');
+    eq(button.dataset.padding, '100');
+    eq(button.dataset.theme, 'grey:rounded');
+    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded styling, 100% padding');
+    eq(button.title, 'Open settings. Current style: Grey + Rounded, 100% padding.');
+    deepEq(h.storage.toObject(), {}, 'boot writes nothing');
+  });
+});
+
+for (const palette of themeCore.PALETTES) {
+  for (const styling of themeCore.STYLES) {
+    test('theme / ui', `stored JSON pair ${palette.id}+${styling.id} applies before paint and is not rewritten`, async () => {
+      const raw = JSON_PAIR(palette.id, styling.id);
+      await withApp({ storage: { 'time-manager:settings:theme': raw } }, async (h) => {
+        const doc = h.document;
+        const root = doc.documentElement;
+        eq(root.getAttribute('data-color'), palette.id);
+        eq(root.getAttribute('data-style'), styling.id);
+        eq(root.getAttribute('data-padding'), '100');
+        eq(root.style.getPropertyValue('--pad-scale'), '1');
+        eq(root.hasAttribute('data-theme'), false);
+        eq(root.style.getPropertyValue('color-scheme'), palette.scheme);
+        eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor);
+        const button = doc.getElementById('btn-style');
+        eq(button.dataset.color, palette.id);
+        eq(button.dataset.style, styling.id);
+        eq(button.dataset.padding, '100');
+        eq(button.dataset.theme, `${palette.id}:${styling.id}`);
+        eq(button.getAttribute('aria-label'), `Settings: ${palette.name} colour with ${styling.name} styling, 100% padding`);
+        eq(button.title, `Open settings. Current style: ${palette.name} + ${styling.name}, 100% padding.`);
+        eq(h.storage.getItem('time-manager:settings:theme'), raw, 'valid JSON pair kept byte-for-byte');
+      });
+    });
+  }
+}
+
+for (const [legacyId, expected] of [
+  ['refined', { color: 'grey', style: 'rounded', padding: 100 }],
+  ['original', { color: 'grey', style: 'rounded', padding: 100 }],
+  ['midnight', { color: 'dark-blue', style: 'rounded', padding: 100 }],
+  ['paper', { color: 'paper-orange', style: 'square', padding: 100 }],
+  ['ocean', { color: 'ocean-blue', style: 'rounded', padding: 100 }],
+]) {
+  test('theme / ui', `legacy stored ${legacyId} boots as ${expected.color}+${expected.style} and migrates once`, async () => {
+    await withApp({ storage: { 'time-manager:settings:theme': legacyId } }, async (h) => {
+      const doc = h.document;
+      const palette = themeCore.getPalette(expected.color);
+      const styling = themeCore.getStyle(expected.style);
+      eq(doc.documentElement.getAttribute('data-color'), expected.color);
+      eq(doc.documentElement.getAttribute('data-style'), expected.style);
+      eq(doc.documentElement.style.getPropertyValue('color-scheme'), palette.scheme);
+      eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor);
+      const button = doc.getElementById('btn-style');
+      eq(button.dataset.theme, `${expected.color}:${expected.style}`);
+      includes(button.getAttribute('aria-label'), `${palette.name} colour with ${styling.name} styling`);
+      eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR(expected.color, expected.style), 'migrated to JSON pair');
+    });
+  });
+}
+
+test('theme / ui', 'stored uppercase legacy value migrates after normalizing', async () => {
+  await withApp({ storage: { 'time-manager:settings:theme': '  OCEAN ' } }, async (h) => {
+    eq(h.document.documentElement.getAttribute('data-color'), 'ocean-blue');
+    eq(h.document.documentElement.getAttribute('data-style'), 'rounded');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'rounded'));
+  });
+});
+
+test('theme / ui', 'stored old JSON styling ids boot with the new styling and migrate to a clean pair', async () => {
+  await withApp({ storage: { 'time-manager:settings:theme': JSON.stringify({ color: 'dark-blue', style: 'paper', padding: 100 }) } }, async (h) => {
+    const doc = h.document;
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(doc.documentElement.getAttribute('data-style'), 'square');
+    eq(doc.getElementById('btn-style').dataset.theme, 'dark-blue:square');
+    includes(doc.getElementById('btn-style').getAttribute('aria-label'), 'Dark blue colour with Square styling');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'), 'migrated to the new styling id');
+  });
+});
+
+test('theme / ui', 'stored invalid theme falls back to Grey + Rounded and leaves raw value untouched', async () => {
+  await withApp({ storage: { 'time-manager:settings:theme': 'neon' } }, async (h) => {
+    eq(h.document.documentElement.getAttribute('data-color'), 'grey');
+    eq(h.document.documentElement.getAttribute('data-style'), 'rounded');
+    eq(h.storage.getItem('time-manager:settings:theme'), 'neon', 'invalid raw value left untouched on boot');
+  });
+});
+
+test('theme / ui', 'stored blank theme falls back to default and is left untouched', async () => {
+  await withApp({ storage: { 'time-manager:settings:theme': '   ' } }, async (h) => {
+    eq(h.document.documentElement.getAttribute('data-color'), 'grey');
+    eq(h.document.documentElement.getAttribute('data-style'), 'rounded');
+    eq(h.storage.getItem('time-manager:settings:theme'), '   ');
+  });
+});
+
+test('theme / ui', 'stored malformed or unknown JSON pair applies defaults and is not rewritten', async () => {
+  for (const raw of ['{"color":"neon","style":"fancy"}', '{"color":"grey"', '{"foo":1}']) {
+    await withApp({ storage: { 'time-manager:settings:theme': raw } }, async (h) => {
+      eq(h.document.documentElement.getAttribute('data-color'), 'grey');
+      eq(h.document.documentElement.getAttribute('data-style'), 'rounded');
+      eq(h.storage.getItem('time-manager:settings:theme'), raw, `raw kept for ${raw}`);
+    });
+  }
+});
+
+test('theme / ui', 'stored old JSON pair without padding boots with 100% padding and migrates once', async () => {
+  const raw = JSON.stringify({ color: 'dark-blue', style: 'square' });
+  await withApp({ storage: { 'time-manager:settings:theme': raw } }, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    eq(root.getAttribute('data-color'), 'dark-blue');
+    eq(root.getAttribute('data-style'), 'square');
+    eq(root.getAttribute('data-padding'), '100');
+    eq(root.style.getPropertyValue('--pad-scale'), '1');
+    eq(doc.getElementById('btn-style').dataset.padding, '100');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square', 100), 'migrated to triple');
+  });
+});
+
+test('theme / ui', 'stored JSON triple with padding applies before paint and is not rewritten', async () => {
+  const raw = JSON_PAIR('paper-orange', 'square', 120);
+  await withApp({ storage: { 'time-manager:settings:theme': raw } }, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    eq(root.getAttribute('data-color'), 'paper-orange');
+    eq(root.getAttribute('data-style'), 'square');
+    eq(root.getAttribute('data-padding'), '120');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.2');
+    const button = doc.getElementById('btn-style');
+    eq(button.dataset.padding, '120');
+    eq(button.getAttribute('aria-label'), 'Settings: Paper orange colour with Square styling, 120% padding');
+    eq(button.title, 'Open settings. Current style: Paper orange + Square, 120% padding.');
+    eq(h.storage.getItem('time-manager:settings:theme'), raw, 'canonical triple kept byte-for-byte');
+  });
+});
+
+test('theme / ui', 'theme stored under the old time-manager:theme key boots and moves to settings/theme', async () => {
+  const raw = JSON_PAIR('ocean-blue', 'square', 115);
+  await withApp({ storage: { 'time-manager:theme': raw } }, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    eq(root.getAttribute('data-color'), 'ocean-blue');
+    eq(root.getAttribute('data-style'), 'square');
+    eq(root.getAttribute('data-padding'), '115');
+    eq(h.storage.getItem('time-manager:settings:theme'), raw, 'moved to the settings key');
+    eq(h.storage.getItem('time-manager:theme'), null, 'old key removed');
+  });
+});
+
+test('theme / ui', 'stored unknown pair fields keep their raw value while valid padding still applies', async () => {
+  const raw = JSON.stringify({ color: 'neon', style: 'fancy', padding: 115, extra: 'keep' });
+  await withApp({ storage: { 'time-manager:settings:theme': raw } }, async (h) => {
+    const root = h.document.documentElement;
+    eq(root.getAttribute('data-color'), 'grey');
+    eq(root.getAttribute('data-style'), 'rounded');
+    eq(root.getAttribute('data-padding'), '115');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.15');
+    eq(h.storage.getItem('time-manager:settings:theme'), raw, 'unknown pair left untouched');
+  });
+});
+
+test('theme / ui', 'padding section renders a 70-130 slider with readout and scale labels', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const section = doc.querySelector('.style-section-padding');
+    ok(section, 'padding section present');
+    eq(section.querySelector('.style-section-title').textContent, 'Padding');
+    const slider = doc.querySelector('[data-padding-slider]');
+    ok(slider, 'slider present');
+    eq(slider.id, 'style-padding-slider');
+    eq(slider.getAttribute('type'), 'range');
+    eq(slider.getAttribute('min'), '70');
+    eq(slider.getAttribute('max'), '130');
+    eq(slider.getAttribute('step'), '5');
+    eq(slider.getAttribute('value'), '100');
+    eq(slider.getAttribute('aria-label'), 'Padding');
+    eq(slider.getAttribute('aria-valuetext'), '100% padding');
+    const output = doc.getElementById('style-padding-value');
+    eq(output.textContent, '100%');
+    eq(output.getAttribute('for'), 'style-padding-slider');
+    const labels = [...section.querySelectorAll('.style-padding-scale span')].map((s) => s.textContent);
+    deepEq(labels, ['Compact', 'Balanced', 'Roomy']);
+    eq(section.querySelector('.style-section-note'), null, 'padding blurb removed');
+    eq(section.textContent.includes('spacing unit'), false, 'no explanatory filler');
+    eq(qa(doc, '.style-section').length, 3);
+  });
+});
+
+test('theme / ui', 'dragging the padding slider previews only; releasing applies, normalizes and persists without repainting', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    openStylePickerIn(h);
+    const slider = doc.querySelector('[data-padding-slider]');
+    const output = doc.getElementById('style-padding-value');
+    const button = doc.getElementById('btn-style');
+    slider.value = '115';
+    fireEvent(slider, 'input');
+    eq(root.getAttribute('data-padding'), '100', 'not applied while dragging');
+    eq(h.storage.getItem('time-manager:settings:theme'), null, 'not persisted while dragging');
+    eq(button.dataset.padding, '100', 'button keeps current padding while dragging');
+    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded styling, 100% padding');
+    eq(button.title, 'Open settings. Current style: Grey + Rounded, 100% padding.');
+    eq(output.textContent, '115%', 'readout previews the dragged value');
+    eq(slider.getAttribute('aria-valuetext'), '115% padding');
+    eq(doc.querySelector('[data-padding-slider]'), slider, 'slider element kept alive while dragging');
+    eq(doc.querySelector('[data-styling-slider]').value, '4', 'styling slider untouched');
+    eq(doc.getElementById('style-styling-value').textContent, 'Rounded');
+    fireEvent(slider, 'change');
+    eq(root.getAttribute('data-padding'), '115');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.15');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 115));
+    eq(button.dataset.padding, '115');
+    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded styling, 115% padding');
+    eq(button.title, 'Open settings. Current style: Grey + Rounded, 115% padding.');
+    eq(output.textContent, '115%');
+
+    slider.value = '73';
+    fireEvent(slider, 'input');
+    eq(root.getAttribute('data-padding'), '115', 'second drag not applied yet');
+    eq(slider.value, '75', 'preview slider synced to normalized value');
+    eq(output.textContent, '75%');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 115));
+    fireEvent(slider, 'pointerup');
+    eq(root.getAttribute('data-padding'), '75', 'snapped to nearest 5 on release');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 75));
+    fireEvent(slider, 'change');
+    eq(root.getAttribute('data-padding'), '75', 'duplicate release keeps normalized padding');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 75));
+
+    slider.value = '999';
+    fireEvent(slider, 'input');
+    eq(slider.value, '130', 'preview clamped to max');
+    eq(root.getAttribute('data-padding'), '75', 'clamping waits for release');
+    fireEvent(slider, 'change');
+    eq(root.getAttribute('data-padding'), '130', 'clamped to max');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 130));
+
+    slider.value = '5';
+    fireEvent(slider, 'input');
+    eq(slider.value, '70', 'preview clamped to min');
+    eq(root.getAttribute('data-padding'), '130', 'min clamp waits for release');
+    fireEvent(slider, 'pointercancel');
+    eq(root.getAttribute('data-padding'), '70', 'clamped to min on release');
+    eq(root.style.getPropertyValue('--pad-scale'), '0.7');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 70));
+  });
+});
+
+test('theme / ui', 'palette and styling changes preserve the chosen padding', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    openStylePickerIn(h);
+    const slider = doc.querySelector('[data-padding-slider]');
+    slider.value = '115';
+    fireEvent(slider, 'input');
+    fireEvent(slider, 'change');
+    click(doc.querySelector('.style-option[data-color-id="ocean-blue"]'));
+    eq(root.getAttribute('data-padding'), '115', 'palette change keeps padding');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.15');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'rounded', 115));
+    setStylingSlider(doc, 'square');
+    eq(root.getAttribute('data-padding'), '115', 'styling change keeps padding');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'square', 115));
+    eq(doc.querySelector('[data-padding-slider]').value, '115', 'reopened slider shows current padding');
+  });
+});
+
+test('theme / ui', 'slider keys are left to native input handling instead of global shortcuts', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    openStylePickerIn(h);
+    const slider = doc.querySelector('[data-padding-slider]');
+    slider.value = '115';
+    fireEvent(slider, 'input');
+    fireEvent(slider, 'change');
+    const saved = h.storage.getItem('time-manager:settings:theme');
+    for (const key of ['2', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp']) {
+      fireEvent(slider, 'keydown', { key });
+    }
+    eq(root.getAttribute('data-color'), 'grey', 'number key ignored while slider focused');
+    eq(root.getAttribute('data-style'), 'rounded', 'styling keys ignored while slider focused');
+    eq(root.getAttribute('data-padding'), '115');
+    eq(h.storage.getItem('time-manager:settings:theme'), saved, 'no persistence from ignored keys');
+  });
+});
+
+test('theme / ui', 'padding persists across a full app reload', async () => {
+  let saved = null;
+  await withApp({}, async (h) => {
+    openStylePickerIn(h);
+    const slider = h.document.querySelector('[data-padding-slider]');
+    slider.value = '120';
+    fireEvent(slider, 'input');
+    fireEvent(slider, 'change');
+    saved = h.storage.toObject();
+    eq(saved['time-manager:settings:theme'], JSON_PAIR('grey', 'rounded', 120));
+  });
+  await withApp({ storage: saved }, async (h) => {
+    const root = h.document.documentElement;
+    eq(root.getAttribute('data-padding'), '120');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.2');
+    openStylePickerIn(h);
+    eq(h.document.querySelector('[data-padding-slider]').value, '120');
+    eq(h.document.getElementById('style-padding-value').textContent, '120%');
+  });
+});
+
+test('theme / ui', 'Style button opens the Settings panel with stacked style controls, Close and hidden cancel', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const panel = openStylePickerIn(h);
+    ok(panel, 'style panel rendered');
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal open');
+    eq(doc.getElementById('modal-title').textContent, 'Settings');
+    eq(doc.getElementById('btn-submit').textContent, 'Close');
+    eq(doc.getElementById('modal-cancel').style.display, 'none', 'cancel hidden');
+    eq(panel.getAttribute('data-step'), null, 'no step marker');
+    eq(qa(doc, '.style-steps').length, 0, 'no step indicator');
+    eq(qa(doc, '.style-step').length, 0, 'no step pills');
+    eq(qa(doc, '.style-panel-controls').length, 0, 'no step controls');
+    eq(qa(doc, '[data-step-action]').length, 0, 'no next/back/done buttons');
+    eq(qa(doc, '.style-section').length, 3, 'all option sections stack in the same modal');
+    const sections = qa(doc, '.style-section');
+    includes(sections[0].querySelector('.style-section-title').textContent, 'Colour palette');
+    includes(sections[1].querySelector('.style-section-title').textContent, 'Styling');
+    includes(sections[2].querySelector('.style-section-title').textContent, 'Padding');
+  });
+});
+
+test('theme / ui', 'Settings sidebar has Style and Profile, with Profile pinned to the bottom', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const tabs = qa(doc, '.settings-tab');
+    eq(tabs.length, 2, 'only Style and Profile are listed');
+    const styleTab = doc.querySelector('.settings-tab[data-settings-tab="style"]');
+    const profileTab = doc.querySelector('.settings-tab[data-settings-tab="profile"]');
+    ok(styleTab, 'Style tab exists');
+    ok(profileTab, 'Profile tab exists');
+    eq(styleTab.textContent.trim(), 'Style');
+    eq(profileTab.textContent.trim(), 'Profile');
+    eq(styleTab.classList.contains('active'), true, 'Style is the default tab');
+    eq(styleTab.getAttribute('aria-current'), 'page');
+    eq(profileTab.hasAttribute('aria-current'), false);
+    ok(styleTab.closest('.settings-sidebar'), 'Style sits in the sidebar');
+    ok(profileTab.closest('.settings-sidebar-bottom'), 'Profile sits in the bottom sidebar group');
+    ok(doc.getElementById('style-panel'), 'Style controls are shown by default');
+    eq(doc.getElementById('profile-panel'), null, 'Profile content is hidden by default');
+    eq(doc.getElementById('account-panel'), null, 'account card hidden by default');
+    eq(doc.getElementById('friends-panel'), null, 'friends panel hidden by default');
+  });
+});
+
+test('theme / ui', 'signed-out Profile tab shows only the account card with no friends panel and ignores style shortcuts', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.settings-tab[data-settings-tab="profile"]'));
+    eq(doc.getElementById('style-panel'), null, 'Style content replaced');
+    const profile = doc.getElementById('profile-panel');
+    ok(profile, 'Profile content shown');
+    const account = doc.getElementById('account-panel');
+    ok(account, 'Account card embedded in Profile');
+    ok(account.closest('#profile-panel'), 'account card lives inside the profile panel');
+    eq(doc.getElementById('friends-panel'), null, 'Friends is a separate modal, not embedded in Profile');
+    eq(doc.getElementById('friends-display-name-input'), null, 'no display-name editor while signed out');
+    ok(profile.querySelector('#profile-name-panel'), 'profile name host present');
+    eq(doc.querySelector('.settings-tab[data-settings-tab="profile"]').classList.contains('active'), true);
+    eq(doc.querySelector('.settings-tab[data-settings-tab="profile"]').getAttribute('aria-current'), 'page');
+    eq(doc.querySelector('.settings-tab[data-settings-tab="style"]').classList.contains('active'), false);
+    eq(doc.querySelector('.settings-tab[data-settings-tab="style"]').hasAttribute('aria-current'), false);
+    includes(account.textContent, "not logged in");
+    includes(account.textContent, 'Log in or sign up');
+    eq(doc.getElementById('settings-account-login').textContent, 'Log in');
+    eq(doc.getElementById('settings-account-signup').textContent, 'Sign up');
+
+    fireEvent(doc, 'keydown', { key: '2' });
+    eq(doc.documentElement.getAttribute('data-color'), 'grey', 'number shortcut ignored on Profile tab');
+    eq(h.storage.getItem('time-manager:settings:theme'), null, 'no theme saved from Profile tab');
+
+    click(doc.querySelector('.settings-tab[data-settings-tab="style"]'));
+    ok(doc.getElementById('style-panel'), 'Style content restored');
+    eq(doc.getElementById('profile-panel'), null, 'Profile content replaced again');
+    eq(doc.getElementById('account-panel'), null, 'Account card removed with Profile');
+    eq(doc.querySelector('.settings-tab[data-settings-tab="style"]').classList.contains('active'), true);
+    eq(qa(doc, '.style-option[data-color-id]').length, 6, 'style controls remain intact');
+  });
+});
+
+test('theme / ui', 'Profile tab login and signup buttons open the shared auth modals', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.settings-tab[data-settings-tab="profile"]'));
+    click(doc.getElementById('settings-account-login'));
+    await h.settle(1);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'login modal open');
+    eq(doc.getElementById('modal-title').textContent, 'Log in');
+    ok(doc.getElementById('email-input'), 'login form rendered');
+    eq(doc.getElementById('settings-panel'), null, 'settings body replaced by login form');
+    eq(doc.getElementById('modal-cancel').style.display, '', 'auth modal keeps its own cancel button');
+    click(doc.querySelector('.close-btn'));
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'login modal closed');
+
+    openStylePickerIn(h);
+    eq(doc.querySelector('.settings-tab.active').getAttribute('data-settings-tab'), 'style', 'reopening starts on Style');
+    click(doc.querySelector('.settings-tab[data-settings-tab="profile"]'));
+    click(doc.getElementById('settings-account-signup'));
+    await h.settle(1);
+    eq(doc.getElementById('modal-title').textContent, 'Sign up');
+    ok(doc.getElementById('email-input'), 'signup form rendered');
+  });
+});
+
+test('theme / ui', 'signed-in Profile tab shows email and display-name editor, and logout returns to the signed-out prompt', async () => {
+  await withApp({
+    firebase: {
+      user: { uid: 'u9', email: 'alex@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: {}, statistics: {} } } },
+    },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(4);
+    openStylePickerIn(h);
+    click(doc.querySelector('.settings-tab[data-settings-tab="profile"]'));
+    const account = doc.getElementById('account-panel');
+    ok(account, 'Account content shown');
+    includes(account.textContent, 'Signed in as');
+    eq(doc.getElementById('account-email').textContent, 'alex@example.com');
+    eq(account.textContent.includes('not logged in'), false, 'no signed-out prompt while signed in');
+    ok(doc.getElementById('settings-account-logout'), 'logout button available');
+    eq(doc.getElementById('settings-account-login'), null, 'no login button while signed in');
+    ok(doc.getElementById('profile-name-panel'), 'display-name editor host rendered');
+    ok(doc.getElementById('friends-display-name-input')?.closest('#profile-panel'),
+      'display name input lives in Profile tab');
+    eq(doc.getElementById('friends-panel'), null, 'friends panel is not in Profile');
+    eq(doc.getElementById('friends-name-status')?.dataset.state, 'idle', 'display name status starts idle');
+
+    click(doc.getElementById('settings-account-logout'));
+    await h.settle(8);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'Settings stays open after logout');
+    const after = doc.getElementById('account-panel');
+    ok(after, 'Account panel re-rendered');
+    includes(after.textContent, "not logged in");
+    includes(after.textContent, 'Log in or sign up');
+    ok(doc.getElementById('settings-account-login'), 'login button shown after logout');
+    ok(doc.getElementById('settings-account-signup'), 'signup button shown after logout');
+    eq(doc.getElementById('account-email'), null, 'email removed after logout');
+    eq(doc.getElementById('profile-menu-wrap'), null, 'header reflects signed-out state');
+    ok(doc.getElementById('profile-panel'), 'Profile tab stays open after logout');
+    eq(doc.getElementById('friends-panel'), null, 'no friends panel in Profile after logout');
+    eq(doc.getElementById('friends-display-name-input'), null, 'display-name editor removed after logout');
+  });
+});
+
+test('theme / ui', 'colour palettes are cards and styling is one five-stop slider in stable order', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const colors = qa(doc, '.style-option[data-color-id]');
+    eq(colors.length, 6, 'six colour options');
+    deepEq(colors.map((o) => o.dataset.colorId), EXPECTED_PALETTE_IDS, 'stable palette order');
+    eq(qa(doc, '.style-option[data-style-id]').length, 0, 'styling is not a card grid');
+    eq(doc.querySelector('.style-grid-styles'), null, 'no styling radiogroup');
+    const slider = doc.querySelector('[data-styling-slider]');
+    ok(slider, 'styling slider present');
+    eq(slider.getAttribute('type'), 'range');
+    eq(slider.getAttribute('min'), '0');
+    eq(slider.getAttribute('max'), '4');
+    eq(slider.getAttribute('step'), '0.01');
+    eq(slider.getAttribute('value'), '4');
+    const groups = qa(doc, '.style-grid[role="radiogroup"]');
+    eq(groups.length, 1, 'only the colour grid is a radiogroup');
+    eq(groups[0].getAttribute('aria-label'), 'Colour palette');
+    eq(groups[0].classList.contains('style-grid-colors'), true);
+    ok(doc.querySelector('.style-section-styling'), 'styling section present');
+    eq(doc.querySelector('.style-panel-intro'), null, 'no intro paragraph');
+    eq(doc.querySelector('.style-panel-hint'), null, 'no bottom hint paragraph');
+    eq(doc.querySelector('.style-panel-current'), null, 'no current-selection summary');
+    eq(doc.querySelector('.style-section-note'), null, 'no section blurbs');
+    eq(doc.querySelector('kbd'), null, 'no keyboard shortcut hints');
+  });
+});
+
+test('theme / ui', 'each palette option is a radio with numbered name, preview and check slot only', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const options = qa(doc, '.style-option[data-color-id]');
+    options.forEach((option, index) => {
+      const palette = themeCore.PALETTES[index];
+      eq(option.getAttribute('role'), 'radio', `${palette.id} role`);
+      eq(option.getAttribute('type'), 'button', `${palette.id} is a plain button`);
+      ok(option.querySelector(`.style-option-preview.style-preview-${palette.id}`), `${palette.id} preview swatch`);
+      eq(option.querySelectorAll('.style-option-preview span').length, 3, `${palette.id} preview has three bands`);
+      eq(option.querySelector('.style-option-text strong').textContent, `${index + 1}. ${palette.name}`);
+      eq(option.querySelector('.style-option-text span'), null, `${palette.id} has no description`);
+      ok(option.querySelector('.style-option-check'), `${palette.id} check slot`);
+    });
+  });
+});
+
+test('theme / ui', 'styling section renders a continuous magnetic slider with five preset ticks, readout, scale and drag popover', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const section = doc.querySelector('.style-section-styling');
+    ok(section, 'styling section present');
+    eq(section.querySelector('.style-section-title').textContent, 'Styling');
+    const slider = doc.querySelector('[data-styling-slider]');
+    ok(slider, 'styling slider present');
+    eq(slider.id, 'style-styling-slider');
+    eq(slider.getAttribute('type'), 'range');
+    eq(slider.getAttribute('min'), '0');
+    eq(slider.getAttribute('max'), '4');
+    eq(slider.getAttribute('step'), '0.01');
+    eq(slider.getAttribute('value'), '4');
+    eq(slider.getAttribute('aria-label'), 'Styling');
+    eq(slider.getAttribute('aria-valuetext'), 'Rounded styling');
+    const track = section.querySelector('.style-styling-track');
+    ok(track, 'slider and ticks share a track wrapper');
+    ok(track.querySelector('[data-styling-slider]'), 'slider sits in the track wrapper');
+    const ticks = track.querySelector('.style-styling-ticks');
+    ok(ticks, 'tick container present');
+    eq(ticks.getAttribute('aria-hidden'), 'true', 'ticks are decorative');
+    const tickEls = [...ticks.querySelectorAll('.style-styling-tick')];
+    eq(tickEls.length, 5, 'one tick mark per styling preset');
+    deepEq(tickEls.map((t) => t.getAttribute('data-style-tick')), EXPECTED_STYLE_IDS);
+    deepEq(tickEls.map((t) => t.style.left), ['0%', '25%', '50%', '75%', '100%']);
+    deepEq(tickEls.map((t) => t.classList.contains('active')), [false, false, false, false, true]);
+    const output = doc.getElementById('style-styling-value');
+    eq(output.textContent, 'Rounded');
+    eq(output.getAttribute('for'), 'style-styling-slider');
+    const labels = [...section.querySelectorAll('.style-styling-scale span')].map((s) => s.textContent);
+    deepEq(labels, ['Square', 'Rounded']);
+    const popover = doc.getElementById('style-styling-popover');
+    ok(popover, 'roundness popover present');
+    eq(popover.getAttribute('aria-hidden'), 'true');
+    eq(popover.style.left, '100%');
+    ok(popover.querySelector('.style-option-preview.style-preview-style-rounded'), 'popover shows current roundness icon');
+    eq(popover.querySelector('.style-styling-popover-label'), null, 'drag popover shows no text label');
+    eq(section.classList.contains('dragging'), false, 'no drag state at rest');
+  });
+});
+
+test('theme / ui', 'default picker highlights Grey and Rounded with matching checks and no summary', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const colorActive = qa(doc, '.style-option[data-color-id].active');
+    eq(colorActive.length, 1, 'one active palette');
+    eq(colorActive[0].dataset.colorId, 'grey');
+    eq(colorActive[0].getAttribute('aria-checked'), 'true');
+    eq(qa(doc, '.style-option[data-style-id]').length, 0, 'no styling cards');
+    eq(qa(doc, '.style-option.active').length, 1, 'one active palette card');
+    for (const option of qa(doc, '.style-option[data-color-id]')) {
+      eq(option.getAttribute('aria-checked'), String(option.dataset.colorId === 'grey'), `${option.dataset.colorId} checked state`);
+      eq(option.querySelector('.style-option-check').textContent.trim(), option.dataset.colorId === 'grey' ? 'V' : '');
+    }
+    eq(doc.querySelector('[data-styling-slider]').getAttribute('value'), '4', 'slider at Rounded');
+    eq(doc.getElementById('style-styling-value').textContent, 'Rounded');
+    ok(doc.querySelector('#style-styling-popover .style-preview-style-rounded'), 'popover icon shows Rounded');
+    eq(doc.querySelector('.style-panel-current'), null, 'current summary card removed');
+    eq(doc.getElementById('style-panel-current-note'), null, 'no padding summary note');
+  });
+});
+
+test('theme / ui', 'palette previews have a distinct swatch class for each palette', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const previews = qa(doc, '.style-grid-colors .style-option-preview');
+    eq(previews.length, 6);
+    const classes = previews.map((p) => [...p.classList].find((c) => c.startsWith('style-preview-')));
+    deepEq(classes, EXPECTED_PALETTE_IDS.map((id) => `style-preview-${id}`));
+    eq(new Set(classes).size, 6);
+  });
+});
+
+test('theme / ui', 'styling slider maps each of its five stops to a progressive popover preview', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const popover = doc.getElementById('style-styling-popover');
+    for (const [index, id] of EXPECTED_STYLE_IDS.entries()) {
+      setStylingSlider(doc, id);
+      eq(popover.querySelectorAll('.style-option-preview').length, 1, `${id} single popover icon`);
+      const preview = popover.querySelector('.style-option-preview');
+      const classes = [...preview.classList].filter((c) => c.startsWith('style-preview-style-'));
+      deepEq(classes, [`style-preview-style-${id}`], `${id} popover preview class`);
+      eq(popover.querySelector('.style-styling-popover-label'), null, `${id} popover shows no text label`);
+      eq(popover.style.left, `${(index / 4) * 100}%`);
+    }
+  });
+});
+
+test('theme / ui', 'clicking non-option picker content changes nothing and persists nothing', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-panel'));
+    click(doc.querySelector('.style-section-head'));
+    click(doc.querySelector('.style-padding-scale'));
+    click(doc.querySelector('.style-styling-scale'));
+    click(doc.getElementById('style-styling-popover'));
+    eq(doc.documentElement.getAttribute('data-color'), 'grey');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded');
+    eq(h.storage.toObject()['time-manager:settings:theme'], undefined, 'nothing persisted by background clicks');
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal stays open');
+    eq(qa(doc, '.style-option[data-color-id]').length, 6);
+    eq(qa(doc, '.style-option[data-style-id]').length, 0);
+    eq(doc.querySelector('[data-styling-slider]').value, '4');
+  });
+});
+
+test('theme / ui', 'clicking each palette option applies and persists the colour while keeping styling', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    for (const id of EXPECTED_PALETTE_IDS) {
+      const palette = themeCore.getPalette(id);
+      click(doc.querySelector(`.style-option[data-color-id="${id}"]`));
+      eq(doc.documentElement.getAttribute('data-color'), id, `${id} applied`);
+      eq(doc.documentElement.getAttribute('data-style'), 'rounded', `${id} keeps styling`);
+      eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR(id, 'rounded'), `${id} persisted`);
+      const activeColor = qa(doc, '.style-option[data-color-id].active');
+      eq(activeColor.length, 1);
+      eq(activeColor[0].dataset.colorId, id, `${id} highlighted`);
+      eq(activeColor[0].getAttribute('aria-checked'), 'true');
+      eq(doc.querySelector('[data-styling-slider]').value, '4', 'styling slider stays at Rounded');
+      eq(doc.getElementById('style-styling-value').textContent, 'Rounded');
+      ok(doc.querySelector('#style-styling-popover .style-preview-style-rounded'), 'popover icon retained');
+      eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor);
+      eq(doc.documentElement.style.getPropertyValue('color-scheme'), palette.scheme);
+      const button = doc.getElementById('btn-style');
+      eq(button.dataset.color, id);
+      eq(button.dataset.style, 'rounded');
+      eq(button.dataset.theme, `${id}:rounded`);
+      eq(button.getAttribute('aria-label'), `Settings: ${palette.name} colour with Rounded styling, 100% padding`);
+      eq(button.title, `Open settings. Current style: ${palette.name} + Rounded, 100% padding.`);
+      eq(doc.getElementById('modal').classList.contains('active'), true, 'picker stays open');
+    }
+  });
+});
+
+test('theme / ui', 'clicking palette text child or check slot selects the palette', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const paper = doc.querySelector('.style-option[data-color-id="paper-orange"]');
+    click(paper, paper.querySelector('.style-option-text'));
+    eq(doc.documentElement.getAttribute('data-color'), 'paper-orange');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'rounded'));
+    const dark = doc.querySelector('.style-option[data-color-id="dark-blue"]');
+    click(dark, dark.querySelector('.style-option-check'));
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+    eq(doc.querySelector('.style-option[data-color-id].active').dataset.colorId, 'dark-blue');
+  });
+});
+
+test('theme / ui', 'dragging the styling slider previews only; releasing applies and persists the styling while keeping the chosen colour', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="ocean-blue"]'));
+    const slider = doc.querySelector('[data-styling-slider]');
+    let appliedId = 'rounded';
+    for (const [index, id] of EXPECTED_STYLE_IDS.entries()) {
+      const styling = themeCore.getStyle(id);
+      const palette = themeCore.getPalette('ocean-blue');
+      slider.value = String(index);
+      fireEvent(slider, 'input');
+      eq(doc.querySelector('[data-styling-slider]'), slider, `${id} reuses the slider while dragging`);
+      eq(doc.documentElement.getAttribute('data-color'), 'ocean-blue', `${id} keeps colour`);
+      eq(doc.documentElement.getAttribute('data-style'), appliedId, `${id} is not applied yet while dragging`);
+      eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', appliedId), `${id} not persisted while dragging`);
+      eq(slider.getAttribute('aria-valuetext'), `${styling.name} styling`);
+      eq(doc.getElementById('style-styling-value').textContent, styling.name);
+      ok(doc.querySelector(`#style-styling-popover .style-preview-style-${id}`), `${id} popover preview`);
+      eq(doc.getElementById('style-styling-popover').querySelector('.style-styling-popover-label'), null, `${id} popover shows no text label`);
+      eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), id, `${id} tick preview highlighted`);
+
+      fireEvent(slider, 'change');
+      appliedId = id;
+      eq(doc.documentElement.getAttribute('data-style'), id, `${id} applied on release`);
+      eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', id), `${id} persisted on release`);
+      eq(slider.value, String(index), `${id} settles on its preset`);
+      const activeColor = qa(doc, '.style-option[data-color-id].active');
+      eq(activeColor.length, 1);
+      eq(activeColor[0].dataset.colorId, 'ocean-blue', 'palette selection retained');
+      eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor, 'meta stays tied to palette');
+      eq(doc.documentElement.style.getPropertyValue('color-scheme'), palette.scheme);
+      const button = doc.getElementById('btn-style');
+      eq(button.dataset.color, 'ocean-blue');
+      eq(button.dataset.style, id);
+      eq(button.dataset.theme, `ocean-blue:${id}`);
+      eq(button.getAttribute('aria-label'), `Settings: Ocean blue colour with ${styling.name} styling, 100% padding`);
+      eq(button.title, `Open settings. Current style: Ocean blue + ${styling.name}, 100% padding.`);
+      eq(doc.getElementById('modal').classList.contains('active'), true, 'picker stays open');
+    }
+  });
+});
+
+test('theme / ui', 'dragging previews with the roundness popout and releasing eases the thumb onto the nearest preset', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const section = doc.querySelector('.style-section-styling');
+    const slider = doc.querySelector('[data-styling-slider]');
+    const popover = doc.getElementById('style-styling-popover');
+    eq(section.classList.contains('dragging'), false, 'not dragging at rest');
+    slider.value = '0';
+    fireEvent(slider, 'input');
+    eq(section.classList.contains('dragging'), true, 'drag state active while dragging');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'preview does not restyle the page yet');
+    eq(h.storage.getItem('time-manager:settings:theme'), null, 'preview does not persist yet');
+    eq(slider.value, '0');
+    eq(doc.getElementById('style-styling-value').textContent, 'Square');
+    eq(popover.style.left, '0%');
+    ok(popover.querySelector('.style-preview-style-square'), 'popover icon shows square');
+    eq(popover.querySelector('.style-styling-popover-label'), null, 'drag popover shows no text label');
+    fireEvent(slider, 'pointerup');
+    eq(section.classList.contains('dragging'), false, 'pointer release ends drag state');
+    eq(doc.documentElement.getAttribute('data-style'), 'square', 'release applies square');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'square'), 'release persists square');
+    slider.value = '2.31';
+    fireEvent(slider, 'input');
+    eq(section.classList.contains('dragging'), true, 'popover shown again');
+    eq(doc.documentElement.getAttribute('data-style'), 'square', 'still not applied while dragging');
+    ok(parseFloat(slider.value) > 2 && parseFloat(slider.value) < 2.31, 'thumb is pulled toward the nearest preset');
+    eq(popover.style.left !== '50%', true, 'popover follows the continuous thumb position');
+    ok(popover.querySelector('.style-preview-style-soft'), 'popover icon shows the nearest preset');
+    eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'soft', 'nearest tick is highlighted');
+    fireEvent(slider, 'change');
+    eq(section.classList.contains('dragging'), false, 'change ends drag state');
+    eq(doc.documentElement.getAttribute('data-style'), 'soft', 'release applies the nearest styling');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'soft'));
+    eq(parseFloat(slider.value) > 2 && parseFloat(slider.value) < 2.31, true, 'snap starts from the pulled position');
+    eq(parseFloat(popover.style.left) > 50 && parseFloat(popover.style.left) < 75, true, 'snap is not instantaneous');
+    await waitForStylingSnap(h);
+    eq(slider.value, '2', 'release eases onto the closest preset');
+    eq(popover.style.left, '50%', 'popover settles on the snapped preset');
+    ok(popover.querySelector('.style-preview-style-soft'));
+
+    slider.value = '2.85';
+    fireEvent(slider, 'input');
+    eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'round', 'nearest preset switches past the midpoint');
+    fireEvent(slider, 'pointerup');
+    eq(doc.documentElement.getAttribute('data-style'), 'round');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'round'));
+    fireEvent(slider, 'change');
+    await waitForStylingSnap(h);
+    eq(slider.value, '3', 'duplicate release events do not break the settle');
+    eq(doc.documentElement.getAttribute('data-style'), 'round');
+
+    slider.value = '99';
+    fireEvent(slider, 'input');
+    eq(slider.value, '4', 'clamped to max stop');
+    eq(popover.style.left, '100%');
+    ok(popover.querySelector('.style-preview-style-rounded'));
+    fireEvent(slider, 'pointercancel');
+    eq(section.classList.contains('dragging'), false, 'pointer cancel ends drag state');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'pointer cancel applies the nearest preset');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'));
+  });
+});
+
+test('theme / ui', 'styling slider magnets the thumb toward presets, eases to the closest preset on release and steps by keyboard', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const slider = doc.querySelector('[data-styling-slider]');
+    const popover = doc.getElementById('style-styling-popover');
+    const section = doc.querySelector('.style-section-styling');
+    slider.value = '1.15';
+    fireEvent(slider, 'input');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'dragging does not restyle the page');
+    eq(doc.getElementById('style-styling-value').textContent, 'Crisp', 'readout previews Crisp');
+    ok(parseFloat(slider.value) < 1.15 && parseFloat(slider.value) > 1, 'thumb is pulled toward the preset it is near');
+    ok(parseFloat(popover.style.left) > 25 && parseFloat(popover.style.left) < 28.75, 'popover is pulled toward the Crisp tick');
+    eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'crisp');
+    fireEvent(slider, 'pointerup');
+    eq(doc.documentElement.getAttribute('data-style'), 'crisp', 'release applies Crisp');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'crisp'), 'release persists Crisp');
+    eq(section.classList.contains('dragging'), false);
+    ok(parseFloat(slider.value) > 1, 'thumb starts easing toward the tick');
+    await waitForStylingSnap(h);
+    eq(slider.value, '1', 'pointer release eases onto Crisp');
+    eq(popover.style.left, '25%');
+
+    const next = fireEvent(slider, 'keydown', { key: 'ArrowRight' });
+    eq(next.defaultPrevented, true, 'arrow key is handled by the slider');
+    eq(doc.documentElement.getAttribute('data-style'), 'soft', 'ArrowRight moves one styling up');
+    eq(slider.value, '2');
+    fireEvent(slider, 'keydown', { key: 'ArrowLeft' });
+    eq(doc.documentElement.getAttribute('data-style'), 'crisp', 'ArrowLeft moves one styling down');
+    eq(slider.value, '1');
+    fireEvent(slider, 'keydown', { key: 'End' });
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'End jumps to Rounded');
+    eq(slider.value, '4');
+    fireEvent(slider, 'keydown', { key: 'Home' });
+    eq(doc.documentElement.getAttribute('data-style'), 'square', 'Home jumps to Square');
+    eq(slider.value, '0');
+    eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'square');
+    eq(section.classList.contains('dragging'), false, 'keyboard selection leaves drag state');
+  });
+});
+
+test('theme / ui', 'colour and styling choices stay independent when switching back and forth', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="paper-orange"]'));
+    setStylingSlider(doc, 'square');
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(doc.documentElement.getAttribute('data-style'), 'square');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+    eq(doc.querySelector('[data-styling-slider]').value, '0', 'styling selection retained');
+    setStylingSlider(doc, 'rounded');
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+  });
+});
+
+test('theme / ui', 'footer Close closes the picker and reopening keeps both selections', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    setStylingSlider(doc, 'square');
+    click(doc.getElementById('btn-submit'));
+    eq(doc.getElementById('modal').classList.contains('active'), false);
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+    openStylePickerIn(h);
+    eq(doc.querySelector('.style-option[data-color-id].active').dataset.colorId, 'dark-blue');
+    eq(doc.querySelector('[data-styling-slider]').value, '0');
+    eq(doc.getElementById('style-styling-value').textContent, 'Square');
+    eq(doc.getElementById('modal-cancel').style.display, 'none', 'cancel hidden again');
+  });
+});
+
+test('theme / ui', 'the close X button closes the picker and reopening shows the saved pair', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="ocean-blue"]'));
+    setStylingSlider(doc, 'square');
+    click(doc.querySelector('.close-btn'));
+    eq(doc.getElementById('modal').classList.contains('active'), false);
+    openStylePickerIn(h);
+    eq(doc.querySelector('.style-option[data-color-id].active').dataset.colorId, 'ocean-blue');
+    eq(doc.querySelector('[data-styling-slider]').value, '0');
+    eq(doc.getElementById('style-styling-value').textContent, 'Square');
+  });
+});
+
+test('theme / ui', 'the chosen colour and styling pair persists across a full app reload', async () => {
+  let saved = null;
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    setStylingSlider(doc, 'square');
+    saved = h.storage.toObject();
+    eq(saved['time-manager:settings:theme'], JSON_PAIR('dark-blue', 'square'));
+  });
+  await withApp({ storage: saved }, async (h) => {
+    const doc = h.document;
+    const palette = themeCore.getPalette('dark-blue');
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(doc.documentElement.getAttribute('data-style'), 'square');
+    eq(doc.documentElement.style.getPropertyValue('color-scheme'), palette.scheme);
+    eq(doc.getElementById('btn-style').dataset.theme, 'dark-blue:square');
+    eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor);
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+  });
+});
+
+test('theme / ui', 'a chain of choices persists only the final pair across reload', async () => {
+  let saved = null;
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="ocean-blue"]'));
+    setStylingSlider(doc, 'square');
+    click(doc.querySelector('.style-option[data-color-id="grey"]'));
+    saved = h.storage.toObject();
+    eq(saved['time-manager:settings:theme'], JSON_PAIR('grey', 'square'));
+  });
+  await withApp({ storage: saved }, async (h) => {
+    eq(h.document.documentElement.getAttribute('data-color'), 'grey');
+    eq(h.document.documentElement.getAttribute('data-style'), 'square');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'square'));
+  });
+});
+
+test('theme / ui', 'Settings has no keyboard shortcuts for palette, styling or padding', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', '1', '2', '3', '4', '0', '5']) {
+      fireEvent(doc, 'keydown', { key });
+      eq(doc.documentElement.getAttribute('data-color'), 'grey', `${key} leaves palette unchanged`);
+      eq(doc.documentElement.getAttribute('data-style'), 'rounded', `${key} leaves styling unchanged`);
+      eq(doc.documentElement.getAttribute('data-padding'), '100', `${key} leaves padding unchanged`);
+      eq(h.storage.getItem('time-manager:settings:theme'), null, `${key} persists nothing`);
+    }
+  });
+});
+
+test('theme / ui', 'unrelated keys do nothing in the picker', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    for (const key of ['a', 'Enter', 'Escape', 'Tab', ' ', '']) {
+      fireEvent(doc, 'keydown', { key });
+    }
+    eq(doc.documentElement.getAttribute('data-color'), 'grey');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded');
+    deepEq(h.storage.toObject(), {});
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal still open');
+  });
+});
+
+test('theme / ui', 'theme keys are ignored before Settings is opened and persist nothing', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', '1', '2', '4']) {
+      fireEvent(doc, 'keydown', { key });
+    }
+    eq(doc.documentElement.getAttribute('data-color'), 'grey');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded');
+    deepEq(h.storage.toObject(), {}, 'keyboard before opening writes nothing');
+  });
+});
+
+test('theme / ui', 'closing with Close stops stale option clicks and theme keys', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    click(doc.getElementById('btn-submit'));
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'Closed via Close');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+    fireEvent(doc, 'keydown', { key: 'ArrowRight' });
+    fireEvent(doc, 'keydown', { key: '1' });
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue', 'keys ignored while closed');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'style keys ignored while closed');
+    const stale = doc.querySelector('.style-option[data-color-id="ocean-blue"]');
+    ok(stale, 'stale markup still in the body');
+    click(stale);
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue', 'closed picker ignores clicks');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+  });
+});
+
+test('theme / ui', 'ui/theme exports the single-modal picker API', async () => {
+  await withApp({}, async (h) => {
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    for (const name of ['initTheme', 'applyTheme', 'renderStylePanel', 'renderSettingsPanel',
+      'selectSettingsTab', 'getActiveTheme', 'selectPalette', 'selectStyling', 'selectPadding',
+      'selectTheme', 'cyclePalette', 'cycleStyling', 'cycleTheme', 'openStylePicker',
+      'openSettingsPanel', 'openProfileSettings']) {
+      eq(typeof mod[name], 'function', `${name} exported`);
+    }
+    eq('goToStep' in mod, false, 'step navigation removed');
+    eq('getPickerStep' in mod, false, 'step state removed');
+  });
+});
+
+test('theme / ui', 'active theme starts at Grey + Rounded', async () => {
+  await withApp({}, async (h) => {
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    deepEq(mod.getActiveTheme(), DEFAULT_PAIR);
+    eq(Object.isFrozen(mod.getActiveTheme()), true, 'active pair frozen');
+  });
+});
+
+test('theme / ui', 'applyTheme applies and persists a normalized pair, updating all document hooks', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    const returned = mod.applyTheme({ color: 'dark-blue', style: 'square', padding: 100 });
+    deepEq(returned, { color: 'dark-blue', style: 'square', padding: 100 });
+    eq(Object.isFrozen(returned), true);
+    deepEq(mod.getActiveTheme(), { color: 'dark-blue', style: 'square', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(doc.documentElement.getAttribute('data-style'), 'square');
+    eq(doc.documentElement.hasAttribute('data-theme'), false);
+    eq(doc.documentElement.style.getPropertyValue('color-scheme'), 'dark');
+    eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), '#0f172a');
+    const button = doc.getElementById('btn-style');
+    eq(button.dataset.color, 'dark-blue');
+    eq(button.dataset.style, 'square');
+    eq(button.dataset.theme, 'dark-blue:square');
+    eq(button.getAttribute('aria-label'), 'Settings: Dark blue colour with Square styling, 100% padding');
+    eq(button.title, 'Open settings. Current style: Dark blue + Square, 100% padding.');
+  });
+});
+
+test('theme / ui', 'applyTheme applies padding hooks, scale and button labels', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    const returned = mod.applyTheme({ color: 'paper-orange', style: 'square', padding: 120 });
+    deepEq(returned, { color: 'paper-orange', style: 'square', padding: 120 });
+    eq(root.getAttribute('data-padding'), '120');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.2');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'square', 120));
+    const button = doc.getElementById('btn-style');
+    eq(button.dataset.padding, '120');
+    eq(button.dataset.theme, 'paper-orange:square');
+    eq(button.getAttribute('aria-label'), 'Settings: Paper orange colour with Square styling, 120% padding');
+    eq(button.title, 'Open settings. Current style: Paper orange + Square, 120% padding.');
+    deepEq(mod.applyTheme({ color: 'dark-blue', style: 'rounded', padding: 73 }, { persist: false }), {
+      color: 'dark-blue', style: 'rounded', padding: 75,
+    });
+    eq(root.style.getPropertyValue('--pad-scale'), '0.75');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'square', 120), 'persist:false skips write');
+  });
+});
+
+test('theme / ui', 'applyTheme accepts legacy ids and aliases as objects', async () => {
+  await withApp({}, async (h) => {
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    deepEq(mod.applyTheme('midnight'), { color: 'dark-blue', style: 'rounded', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+    deepEq(mod.applyTheme({ color: 'paper', style: ' PAPER ', padding: 100 }), { color: 'paper-orange', style: 'square', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'square'));
+    deepEq(mod.applyTheme({ palette: 'ocean', styling: 'ocean' }), { color: 'ocean-blue', style: 'rounded', padding: 100 });
+  });
+});
+
+test('theme / ui', 'applyTheme persist:false repaints without writing, and invalid values normalize', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    mod.applyTheme({ color: 'dark-blue', style: 'square', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+    deepEq(mod.applyTheme('paper', { persist: false }), { color: 'paper-orange', style: 'square', padding: 100 });
+    eq(doc.documentElement.getAttribute('data-color'), 'paper-orange');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'), 'persist:false skips write');
+    deepEq(mod.applyTheme({ color: 'neon', style: 'fancy', padding: 100 }, { persist: false }), DEFAULT_PAIR);
+    eq(doc.documentElement.getAttribute('data-color'), 'grey');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'), 'still no write');
+    deepEq(mod.applyTheme('neon'), DEFAULT_PAIR);
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'), 'invalid persists normalized default');
+  });
+});
+
+test('theme / ui', 'selectPalette and selectStyling work independently without opening the modal', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    deepEq(mod.selectPalette('midnight'), { color: 'dark-blue', style: 'rounded', padding: 100 });
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal stays closed');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+    deepEq(mod.selectStyling('paper'), { color: 'dark-blue', style: 'square', padding: 100 });
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal stays closed');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+    deepEq(mod.selectPalette('bogus'), { color: 'grey', style: 'square', padding: 100 }, 'invalid palette falls back');
+    deepEq(mod.selectStyling('bogus'), { color: 'grey', style: 'rounded', padding: 100 }, 'invalid styling falls back');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'));
+  });
+});
+
+test('theme / ui', 'selectPadding applies, normalizes and preserves colour and styling', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    mod.selectPalette('ocean-blue');
+    mod.selectStyling('square');
+    deepEq(mod.selectPadding(115), { color: 'ocean-blue', style: 'square', padding: 115 });
+    eq(root.getAttribute('data-color'), 'ocean-blue');
+    eq(root.getAttribute('data-style'), 'square');
+    eq(root.getAttribute('data-padding'), '115');
+    eq(root.style.getPropertyValue('--pad-scale'), '1.15');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'square', 115));
+    deepEq(mod.selectPadding('73', { persist: false }), { color: 'ocean-blue', style: 'square', padding: 75 });
+    eq(root.getAttribute('data-padding'), '75');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'square', 115), 'persist:false skips write');
+    deepEq(mod.selectPalette('grey'), { color: 'grey', style: 'square', padding: 75 }, 'palette keeps padding');
+    deepEq(mod.selectStyling('rounded'), { color: 'grey', style: 'rounded', padding: 75 }, 'styling keeps padding');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 75));
+  });
+});
+
+test('theme / ui', 'selectTheme normalizes pairs and legacy ids without opening the modal', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    deepEq(mod.selectTheme({ color: 'ocean-blue', style: 'square', padding: 100 }), { color: 'ocean-blue', style: 'square', padding: 100 });
+    eq(doc.getElementById('modal').classList.contains('active'), false);
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', 'square'));
+    deepEq(mod.selectTheme('midnight'), { color: 'dark-blue', style: 'rounded', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+    deepEq(mod.selectTheme({ color: 'grey', style: 'square', padding: 100 }, { persist: false }), { color: 'grey', style: 'square', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'), 'persist:false respected');
+  });
+});
+
+test('theme / ui', 'cyclePalette, cycleStyling and cycleTheme work without opening the modal', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    deepEq(mod.cyclePalette(1), { color: 'dark-blue', style: 'rounded', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'rounded'));
+    deepEq(mod.selectStyling('paper'), { color: 'dark-blue', style: 'square', padding: 100 });
+    deepEq(mod.cycleStyling(1), { color: 'dark-blue', style: 'crisp', padding: 100 });
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'crisp'));
+    deepEq(mod.cycleTheme(1), { color: 'paper-orange', style: 'crisp', padding: 100 }, 'cycleTheme aliases palette cycling');
+    deepEq(mod.cycleTheme(-1), { color: 'dark-blue', style: 'crisp', padding: 100 });
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal stays closed');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'crisp'));
+  });
+});
+
+test('theme / ui', 'renderStylePanel renders palette cards and the styling slider with no step controls', async () => {
+  await withApp({}, async (h) => {
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    mod.applyTheme({ color: 'dark-blue', style: 'square', padding: 100 }, { persist: false });
+    const html = mod.renderStylePanel();
+    includes(html, 'id="style-panel"');
+    eq(html.includes('data-step='), false, 'no step state on the panel');
+    includes(html, 'role="radiogroup"');
+    includes(html, 'aria-label="Colour palette"');
+    includes(html, 'aria-label="Styling"');
+    includes(html, 'Colour palette');
+    eq(html.includes('style-panel-current'), false, 'no current-selection summary');
+    eq(html.includes('Dark blue + Square'), false, 'no summary text');
+    eq(html.includes('style-panel-intro'), false, 'no intro paragraph');
+    eq(html.includes('style-panel-hint'), false, 'no hint paragraph');
+    eq(html.includes('style-section-note'), false, 'no section blurbs');
+    eq(html.includes('saved independently'), false, 'no saved-independently filler');
+    eq(html.includes('saved automatically'), false, 'no saved-automatically filler');
+    eq(html.includes('<kbd>'), false, 'no shortcut key hints');
+    eq(html.includes('Shortcut'), false, 'no shortcut copy');
+    includes(html, 'class="style-section style-section-styling"');
+    includes(html, 'id="style-styling-slider"');
+    includes(html, 'data-styling-slider');
+    includes(html, 'min="0"');
+    includes(html, 'max="4"');
+    includes(html, 'step="0.01"');
+    includes(html, 'value="0"');
+    includes(html, 'class="style-styling-track"');
+    includes(html, 'class="style-styling-ticks" aria-hidden="true"');
+    eq((html.match(/class="style-styling-tick(?: active)?"/g) || []).length, 5, 'five preset tick marks');
+    for (const id of EXPECTED_STYLE_IDS) includes(html, `data-style-tick="${id}"`);
+    eq(html.includes('style-styling-tick active" data-style-tick="square"'), true, 'current preset tick is highlighted');
+    includes(html, 'aria-valuetext="Square styling"');
+    includes(html, 'id="style-styling-value"');
+    includes(html, 'id="style-styling-popover"');
+    includes(html, 'Square');
+    includes(html, 'Rounded');
+    includes(html, 'id="style-padding-slider"');
+    includes(html, 'data-padding-slider');
+    includes(html, 'min="70"');
+    includes(html, 'max="130"');
+    includes(html, 'step="5"');
+    includes(html, 'value="100"');
+    includes(html, 'id="style-padding-value"');
+    includes(html, 'aria-valuetext="100% padding"');
+    includes(html, 'Compact');
+    includes(html, 'Balanced');
+    includes(html, 'Roomy');
+    eq(html.includes('data-step-action='), false, 'no step navigation buttons');
+    eq(html.includes('style-steps'), false, 'no step indicators');
+    eq(html.includes('style-grid-styles'), false, 'no styling card grid');
+    eq(html.includes('Step 1'), false);
+    eq(html.includes('Step 2'), false);
+    for (const id of EXPECTED_PALETTE_IDS) includes(html, `data-color-id="${id}"`);
+    eq((html.match(/data-color-id="/g) || []).length, 6);
+    eq((html.match(/data-style-id="/g) || []).length, 0, 'no styling option cards');
+    eq((html.match(/role="radio"/g) || []).length, 6);
+    eq((html.match(/aria-checked="true"/g) || []).length, 1);
+    eq((html.match(/aria-checked="false"/g) || []).length, 5);
+    eq((html.match(/class="style-option-preview/g) || []).length, 7, 'six palette previews + one popover icon');
+    eq((html.match(/<span><\/span><span><\/span><span><\/span>/g) || []).length, 7);
+    includes(html, 'style-preview-dark-blue');
+    includes(html, 'style-preview-style-square');
+    ok(html.indexOf('data-color-id=') < html.indexOf('data-styling-slider'), 'palettes section comes before styling section');
+    ok(html.indexOf('data-styling-slider') < html.indexOf('data-padding-slider'), 'padding section comes after styling section');
+  });
+});
+
+test('theme / ui', 'initTheme is idempotent and keeps the current pair and single control set', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    mod.selectStyling('paper');
+    deepEq(mod.initTheme(), { color: 'grey', style: 'square', padding: 100 }, 'second init returns active pair');
+    eq(doc.documentElement.getAttribute('data-color'), 'grey');
+    eq(doc.documentElement.getAttribute('data-style'), 'square');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'square'));
+    click(doc.getElementById('btn-style'));
+    eq(doc.getElementById('modal').classList.contains('active'), true);
+    eq(doc.querySelectorAll('#style-panel').length, 1, 'no duplicated panel');
+    eq(qa(doc, '.style-option[data-color-id]').length, 6, 'no duplicated option sets');
+    eq(qa(doc, '[data-styling-slider]').length, 1, 'single styling slider');
+    eq(doc.querySelector('[data-styling-slider]').value, '0');
+  });
+});
+
+test('theme / ui', 'Escape does not break palette selection and options remain usable', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    fireEvent(doc, 'keydown', { key: 'Escape' });
+    click(doc.querySelector('.style-option[data-color-id="paper-orange"]'));
+    eq(doc.documentElement.getAttribute('data-color'), 'paper-orange');
+    eq(doc.querySelector('.style-option[data-color-id].active').dataset.colorId, 'paper-orange');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('paper-orange', 'rounded'));
+  });
+});
+
+test('theme / ui', 'changing colour and styling leaves local task data untouched', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: { id: 't1', name: 'Keep me', goal: 600, times: { s1: { elapsed: 0, sessions: 0 } } } } }) }, async (h) => {
+    const doc = h.document;
+    const tasksBefore = h.storage.getItem('time-manager:v2:tasks');
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    setStylingSlider(doc, 'square');
+    eq(h.storage.getItem('time-manager:v2:tasks'), tasksBefore, 'tasks section byte-identical');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'));
+    includes(doc.getElementById('root-tasks').textContent, 'Keep me');
+  });
+});
+
+test('theme / ui', 'changing a style setting briefly marks the root for the one-second page transition', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    eq(root.classList.contains('theme-transition'), false, 'initial boot does not animate');
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    eq(root.classList.contains('theme-transition'), true, 'palette change starts the transition window');
+    h.advance(600);
+    eq(root.classList.contains('theme-transition'), true, 'still animating midway');
+    h.advance(600);
+    eq(root.classList.contains('theme-transition'), false, 'transition class removed after one second');
+    setStylingSlider(doc, 'square');
+    eq(root.classList.contains('theme-transition'), true, 'styling change starts the transition window');
+    h.advance(1200);
+    eq(root.classList.contains('theme-transition'), false, 'transition class removed after styling change');
+  });
+});
+
+test('theme / ui', 'changing colour and styling saves to Firebase for a signed-in user and leaves local state untouched', async () => {
+  const localTheme = JSON_PAIR('paper-orange', 'square', 115);
+  const data = {
+    users: {
+      u9: {
+        timeScales: dailyScale(),
+        tasks: { t1: mkTask('t1', 'Remote', 600) },
+        statistics: {},
+        settings: { theme: { color: 'ocean-blue', style: 'rounded', padding: 100 } },
+      },
+    },
+  };
+  await withApp({
+    storage: { 'time-manager:settings:theme': localTheme },
+    firebase: { user: { uid: 'u9', email: 'alex@example.com' }, data },
+  }, async (h) => {
+    const doc = h.document;
+    await h.settle(4);
+    eq(doc.documentElement.getAttribute('data-color'), 'ocean-blue', 'remote theme applied on signed-in boot');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded');
+    eq(doc.documentElement.getAttribute('data-padding'), '100');
+    const setsBefore = h.sdk.calls.set.length;
+    openStylePickerIn(h);
+    click(doc.querySelector('.style-option[data-color-id="dark-blue"]'));
+    setStylingSlider(doc, 'square');
+    await h.settle(2);
+    const themeSets = h.sdk.calls.set.slice(setsBefore).filter((c) => c.path === 'users/u9/settings/theme');
+    eq(themeSets.length, 2, 'palette and styling each saved to Firebase');
+    deepEq(themeSets.at(-1).value, { color: 'dark-blue', style: 'square', padding: 100 }, 'final theme written');
+    deepEq(h.sdk.data.users.u9.settings.theme, { color: 'dark-blue', style: 'square', padding: 100 }, 'Firebase holds the chosen theme');
+    eq(h.storage.getItem('time-manager:settings:theme'), localTheme, 'local theme untouched while signed in');
+    eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
+    eq(doc.documentElement.getAttribute('data-style'), 'square');
+  });
+});
+
+
+__section('themes / css');
+
+const THEMES_CSS_RAW = readText('themes.css');
+const THEMES_CSS = STRIP_CSS_COMMENTS(THEMES_CSS_RAW);
+const STYLE_CSS = readText('style.css');
+const STYLE_CSS_CLEAN = STRIP_CSS_COMMENTS(STYLE_CSS);
+
+const KEYFRAME_BLOCK = (name) => {
+  const start = STYLE_CSS.indexOf('@keyframes ' + name);
+  if (start === -1) return '';
+  const open = STYLE_CSS.indexOf('{', start);
+  if (open === -1) return '';
+  let depth = 0;
+  for (let i = open; i < STYLE_CSS.length; i += 1) {
+    if (STYLE_CSS[i] === '{') depth += 1;
+    else if (STYLE_CSS[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return STYLE_CSS.slice(open + 1, i);
+    }
+  }
+  return '';
+};
+
+const cssBetween = (startMarker, endMarker) => {
+  const start = THEMES_CSS_RAW.indexOf(startMarker);
+  if (start === -1) return '';
+  const end = endMarker ? THEMES_CSS_RAW.indexOf(endMarker, start) : THEMES_CSS_RAW.length;
+  return THEMES_CSS_RAW.slice(start, end === -1 ? undefined : end);
+};
+
+const PICKER_CSS_RAW = cssBetween('/* --- Style picker (shared chrome)', '/* ====');
+const PALETTE_CSS_RAW = (() => {
+  const anchor = THEMES_CSS_RAW.indexOf('1. GREY palette');
+  if (anchor === -1) return '';
+  const start = THEMES_CSS_RAW.lastIndexOf('/* ====', anchor);
+  const end = THEMES_CSS_RAW.indexOf('/* --- Palette tokens');
+  return THEMES_CSS_RAW.slice(start, end === -1 ? undefined : end);
+})();
+const PALETTE_TOKENS_RAW = cssBetween('/* --- Palette tokens', '/* --- Styling tokens');
+const STYLE_TOKENS_RAW = cssBetween('/* --- Styling tokens', '/* --- Styling rules shared');
+const STYLE_RULES_RAW = cssBetween('/* --- Styling rules shared', '/* --- Shared reduced-motion');
+const STYLE_REDUCED_RAW = cssBetween('/* --- Shared reduced-motion', '/* --- Task indicator layout');
+const TASK_LAYOUT_RAW = cssBetween('/* --- Task indicator layout', null);
+
+const PICKER_CSS = STRIP_CSS_COMMENTS(PICKER_CSS_RAW);
+const PALETTE_CSS = STRIP_CSS_COMMENTS(PALETTE_CSS_RAW);
+const PALETTE_TOKENS_CSS = STRIP_CSS_COMMENTS(PALETTE_TOKENS_RAW);
+const STYLE_TOKENS_CSS = STRIP_CSS_COMMENTS(STYLE_TOKENS_RAW);
+const STYLE_RULES_CSS = STRIP_CSS_COMMENTS(STYLE_RULES_RAW);
+const STYLE_REDUCED_CSS = STRIP_CSS_COMMENTS(STYLE_REDUCED_RAW);
+const TASK_LAYOUT_CSS = STRIP_CSS_COMMENTS(TASK_LAYOUT_RAW);
+
+const cssRule = (css, selector) => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const pattern = new RegExp('(?:^|\\n)[\\t ]*' + escaped + '\\s*\\{([^}]*)\\}', 'g');
+  return [...css.matchAll(pattern)].map((m) => m[1]).join('\n');
+};
+
+test('themes / css', 'themes.css has balanced braces', () => {
+  let depth = 0;
+  for (let i = 0; i < THEMES_CSS.length; i += 1) {
+    const c = THEMES_CSS[i];
+    if (c === '{') depth += 1;
+    if (c === '}') {
+      depth -= 1;
+      if (depth < 0) throw new Error('unmatched closing brace');
+    }
+  }
+  eq(depth, 0, 'unclosed CSS blocks');
+});
+
+test('themes / css', 'themes.css has no @import or external asset URLs', () => {
+  eq(/@import\b/.test(THEMES_CSS), false, 'no @import');
+  eq(/url\(/.test(THEMES_CSS), false, 'no external url()');
+});
+
+test('themes / css', 'themes.css header documents data-color and all six palettes', () => {
+  includes(THEMES_CSS_RAW, 'data-color   = grey | dark-blue | paper-orange | ocean-blue |');
+  includes(THEMES_CSS_RAW, 'forest-green | plum');
+  for (const id of EXPECTED_PALETTE_IDS) includes(THEMES_CSS_RAW, id);
+});
+
+test('themes / css', 'themes.css header documents data-style and all five roundness steps', () => {
+  includes(THEMES_CSS_RAW, 'data-style   = square | crisp | soft | round | rounded');
+  includes(THEMES_CSS_RAW, 'Palettes own colours only');
+  includes(THEMES_CSS_RAW, 'never hardcode palette-specific colours');
+});
+
+test('themes / css', 'themes.css header documents the padding scale and shared unit', () => {
+  includes(THEMES_CSS_RAW, 'data-padding = 70-130 percentage of the base spacing unit');
+  includes(THEMES_CSS_RAW, 'Every padding, margin');
+  includes(THEMES_CSS_RAW, '--pad-unit');
+  includes(THEMES_CSS_RAW, '--pad-scale');
+});
+
+test('themes / css', 'themes.css has six numbered palette sections', () => {
+  includes(THEMES_CSS_RAW, '1. GREY palette');
+  includes(THEMES_CSS_RAW, '2. DARK BLUE palette');
+  includes(THEMES_CSS_RAW, '3. PAPER ORANGE palette');
+  includes(THEMES_CSS_RAW, '4. OCEAN BLUE palette');
+  includes(THEMES_CSS_RAW, '5. FOREST GREEN palette');
+  includes(THEMES_CSS_RAW, '6. PLUM palette');
+});
+
+test('themes / css', 'themes.css contains no data-theme selectors or legacy theme ids', () => {
+  eq(/data-theme/.test(THEMES_CSS), false, 'no data-theme');
+  eq(/html\[data-color="(?:refined|original|midnight|paper|ocean)"\]/.test(THEMES_CSS), false, 'no legacy palette selectors');
+  eq(/html\[data-style="(?:grey|dark-blue|paper-orange|ocean-blue)"\]/.test(THEMES_CSS), false, 'no palette ids as styling');
+});
+
+test('themes / css', 'themes.css only scopes data-color to the six palettes and data-style to the five roundness steps', () => {
+  const colors = new Set([...THEMES_CSS.matchAll(/html\[data-color="([^"]+)"\]/g)].map((m) => m[1]));
+  const styles = new Set([...THEMES_CSS.matchAll(/html\[data-style="([^"]+)"\]/g)].map((m) => m[1]));
+  deepEq([...colors].sort(), [...EXPECTED_PALETTE_IDS].sort());
+  deepEq([...styles].sort(), [...EXPECTED_STYLE_IDS].sort());
+});
+
+test('themes / css', 'the picker modal width is capped and the body never scrolls sideways', () => {
+  const content = cssRule(PICKER_CSS, '#modal:has(#style-panel) .modal-content');
+  includes(content, 'width: min(700px, 100%)');
+  const body = cssRule(PICKER_CSS, '#modal:has(#style-panel) .modal-body');
+  includes(body, 'overflow-x: hidden');
+});
+
+test('themes / css', 'settings modal keeps a fixed height, pins Profile to the bottom, and scrolls only the content pane', () => {
+  const settingsContent = cssRule(PICKER_CSS, '#modal:has(#settings-panel) .modal-content');
+  includes(settingsContent, 'width: min(880px, 100%)');
+  includes(settingsContent, 'height: min(42rem, calc(100dvh - var(--pad-unit) * 13.5))');
+  const body = cssRule(PICKER_CSS, '#modal:has(#settings-panel) .modal-body');
+  includes(body, 'display: flex');
+  includes(body, 'flex-direction: column');
+  includes(body, 'flex: 1 1 auto');
+  includes(body, 'min-height: 0');
+  includes(body, 'overflow: hidden');
+  eq(body.includes('overflow-y: auto'), false, 'the modal body itself does not scroll');
+  const panel = cssRule(PICKER_CSS, '.settings-panel');
+  includes(panel, 'display: grid');
+  includes(panel, 'flex: 1 1 auto');
+  includes(panel, 'grid-template-columns: minmax(8.5rem, 10.5rem) minmax(0, 1fr)');
+  includes(panel, 'grid-template-rows: minmax(0, 1fr)');
+  includes(panel, 'align-items: stretch');
+  includes(panel, 'min-height: 0');
+  const sidebar = cssRule(PICKER_CSS, '.settings-sidebar');
+  includes(sidebar, 'display: flex');
+  includes(sidebar, 'flex-direction: column');
+  includes(sidebar, 'height: 100%');
+  includes(sidebar, 'min-height: 0');
+  includes(sidebar, 'overflow: hidden');
+  eq(sidebar.includes('position: sticky'), false, 'sidebar stays put instead of being sticky');
+  const content = cssRule(PICKER_CSS, '.settings-content');
+  includes(content, 'height: 100%');
+  includes(content, 'min-height: 0');
+  includes(content, 'padding: 0 calc(var(--pad-unit) * 2.25)');
+  includes(content, 'overflow-x: hidden');
+  includes(content, 'overflow-y: auto');
+  includes(content, 'overscroll-behavior: contain');
+  includes(cssRule(PICKER_CSS, '.settings-sidebar-bottom'), 'margin-top: auto');
+  const tab = cssRule(PICKER_CSS, '.settings-tab');
+  includes(tab, 'width: 100%');
+  includes(tab, 'cursor: pointer');
+  const active = cssRule(PICKER_CSS, '.settings-tab.active');
+  includes(active, 'border-color: var(--primary)');
+  includes(active, 'color: var(--primary)');
+  const media = PICKER_CSS.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(media, '.settings-panel');
+  includes(media, 'grid-template-columns: minmax(0, 1fr)');
+  includes(media, 'grid-template-rows: auto minmax(0, 1fr)');
+  includes(media, '.settings-sidebar');
+  includes(media, 'flex-direction: row');
+  includes(media, 'height: auto');
+  includes(media, '.settings-sidebar-bottom');
+  includes(media, 'margin-left: auto');
+});
+
+test('themes / css', 'style panel stacks its sections using only shared tokens', () => {
+  const panel = cssRule(PICKER_CSS, '.style-panel');
+  includes(panel, 'display: flex');
+  includes(panel, 'flex-direction: column');
+  includes(panel, 'min-width: 0');
+  includes(panel, 'color: var(--text-primary)');
+});
+
+test('themes / css', 'profile panel stacks the account card and display-name panel using shared tokens', () => {
+  const panel = cssRule(PICKER_CSS, '.profile-panel');
+  includes(panel, 'display: flex');
+  includes(panel, 'flex-direction: column');
+  includes(panel, 'gap: calc(var(--pad-unit) * 5)');
+  includes(panel, 'min-width: 0');
+  includes(panel, 'color: var(--text-primary)');
+  const namePanel = cssRule(PICKER_CSS, '.profile-name-panel');
+  includes(namePanel, 'display: flex');
+  includes(namePanel, 'flex-direction: column');
+  includes(namePanel, 'gap: calc(var(--pad-unit) * 3)');
+  includes(cssRule(PICKER_CSS, '.profile-name-panel:empty'), 'display: none');
+});
+
+test('themes / css', 'the current-selection summary and its text styles are removed', () => {
+  eq(PICKER_CSS.includes('.style-panel-current'), false, 'no summary card CSS');
+  eq(PICKER_CSS.includes('.style-panel-current-text'), false, 'no summary text CSS');
+});
+
+test('themes / css', 'both option sections stack vertically with flat bordered heading rows', () => {
+  const section = cssRule(PICKER_CSS, '.style-section');
+  includes(section, 'display: flex');
+  includes(section, 'flex-direction: column');
+  includes(section, 'gap: calc(var(--pad-unit) * 3)');
+  includes(section, 'min-width: 0');
+  const head = cssRule(PICKER_CSS, '.style-section-head');
+  includes(head, 'display: flex');
+  includes(head, 'justify-content: space-between');
+  includes(head, 'flex-wrap: wrap');
+  const title = cssRule(PICKER_CSS, '.style-section-title');
+  includes(title, 'text-transform: uppercase');
+  includes(title, 'color: var(--text-label)');
+});
+
+test('themes / css', 'style panel drops intro, hint, section blurb and shortcut key styles', () => {
+  for (const token of ['.style-panel-intro', '.style-panel-hint', '.style-section-note', 'kbd']) {
+    eq(PICKER_CSS.includes(token), false, `${token} removed from picker CSS`);
+  }
+  eq(STYLE_RULES_CSS.includes('.style-panel-intro'), false, 'no shared styling rule for removed intro');
+});
+
+test('themes / css', 'picker chrome has no leftover step-indicator or navigation styles', () => {
+  for (const selector of ['.style-steps', '.style-step', '.style-panel-count', '.style-panel-controls']) {
+    eq(PICKER_CSS.includes(selector), false, `${selector} removed from picker chrome`);
+  }
+});
+
+test('themes / css', 'option grid is three-column on desktop, two-column under 760px and one-column below 560px', () => {
+  const grid = cssRule(PICKER_CSS, '.style-grid');
+  includes(grid, 'display: grid');
+  includes(grid, 'grid-template-columns: repeat(3, minmax(0, 1fr))');
+  const medium = PICKER_CSS.match(/@media \(max-width: 760px\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(medium, '.style-grid');
+  includes(medium, 'grid-template-columns: repeat(2, minmax(0, 1fr))');
+  const media = PICKER_CSS.match(/@media \(max-width: 560px\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(media, '.style-grid');
+  includes(media, 'grid-template-columns: minmax(0, 1fr)');
+});
+
+test('themes / css', 'style options are flat bordered buttons with hover, focus and active hooks', () => {
+  const option = cssRule(PICKER_CSS, '.style-option');
+  includes(option, 'display: flex');
+  includes(option, 'border: 1px solid var(--border-light)');
+  includes(option, 'border-radius: 0.75rem');
+  includes(option, 'background: var(--background3)');
+  includes(option, 'text-align: left');
+  includes(option, 'cursor: pointer');
+  const hover = cssRule(PICKER_CSS, '.style-option:hover');
+  includes(hover, 'border-color: var(--primary)');
+  includes(hover, 'rgba(var(--shadow-rgb), 0.1)');
+  includes(hover, 'translateY(-1px)');
+  const focus = cssRule(PICKER_CSS, '.style-option:focus-visible');
+  includes(focus, 'outline: 2px solid var(--primary)');
+  includes(focus, 'outline-offset: 2px');
+  const active = cssRule(PICKER_CSS, '.style-option.active');
+  includes(active, 'border-color: var(--primary)');
+  includes(active, 'outline: 2px solid var(--primary)');
+  includes(cssRule(PICKER_CSS, '.style-option.active .style-option-text strong'), 'color: var(--primary)');
+});
+
+test('themes / css', 'option previews are three-band mini surfaces and the check slot is token-colored', () => {
+  const preview = cssRule(PICKER_CSS, '.style-option-preview');
+  includes(preview, 'display: grid');
+  includes(preview, 'grid-template-columns: 0.8fr 1.2fr');
+  includes(preview, 'overflow: hidden');
+  includes(preview, 'border-radius: 0.45rem');
+  includes(preview, 'background: var(--background1)');
+  for (const n of [1, 2, 3]) {
+    ok(cssRule(PICKER_CSS, `.style-option-preview span:nth-child(${n})`), `band ${n} styled`);
+  }
+  const check = cssRule(PICKER_CSS, '.style-option-check');
+  includes(check, 'margin-left: auto');
+  includes(check, 'color: var(--primary)');
+});
+
+test('themes / css', 'padding slider section uses shared tokens and an accessible focus ring', () => {
+  const section = cssRule(PICKER_CSS, '.style-section-padding');
+  includes(section, 'padding: calc(var(--pad-unit) * 3.75) calc(var(--pad-unit) * 4.25)');
+  includes(section, 'border: 1px solid var(--border-light)');
+  includes(section, 'border-radius: 0.75rem');
+  includes(section, 'background: var(--background2)');
+  const value = cssRule(PICKER_CSS, '.style-padding-value');
+  includes(value, 'color: var(--primary)');
+  includes(value, 'font-variant-numeric: tabular-nums');
+  const slider = cssRule(PICKER_CSS, '.style-padding-slider');
+  includes(slider, '-webkit-appearance: none');
+  includes(slider, 'appearance: none');
+  includes(slider, 'width: 100%');
+  includes(slider, 'cursor: pointer');
+  const track = cssRule(PICKER_CSS, '.style-padding-slider::-webkit-slider-runnable-track');
+  includes(track, 'background: var(--border-light)');
+  const thumb = cssRule(PICKER_CSS, '.style-padding-slider::-webkit-slider-thumb');
+  includes(thumb, 'background: var(--primary)');
+  includes(thumb, 'border-radius: var(--btn-radius)');
+  includes(cssRule(PICKER_CSS, '.style-padding-slider::-moz-range-thumb'), 'background: var(--primary)');
+  const focus = cssRule(PICKER_CSS, '.style-padding-slider:focus-visible');
+  includes(focus, 'outline: 2px solid var(--primary)');
+  includes(focus, 'outline-offset: 3px');
+  const scale = cssRule(PICKER_CSS, '.style-padding-scale');
+  includes(scale, 'display: flex');
+  includes(scale, 'justify-content: space-between');
+  includes(scale, 'color: var(--text-muted)');
+});
+
+test('themes / css', 'each palette has a distinct preview swatch rule', () => {
+  const expected = {
+    grey: ['#e9ebef', '#2563eb'],
+    'dark-blue': ['#0f172a', '#60a5fa'],
+    'paper-orange': ['#efe6d7', '#b4532a'],
+    'ocean-blue': ['#dff3f4', '#0891b2'],
+    'forest-green': ['#e3efe6', '#15803d'],
+    plum: ['#f1e7f3', '#7e22ce'],
+  };
+  for (const id of EXPECTED_PALETTE_IDS) {
+    const rule = cssRule(PICKER_CSS, `.style-preview-${id}`);
+    ok(rule, `${id} preview rule`);
+    includes(rule, expected[id][0]);
+    const accent = cssRule(PICKER_CSS, `.style-preview-${id} span:nth-child(3)`);
+    includes(accent, expected[id][1]);
+  }
+});
+
+test('themes / css', 'styling previews share neutral black and step progressively from square to rounded', () => {
+  const expected = {
+    square: ['0', '0'],
+    crisp: ['0.18rem', '0.16rem'],
+    soft: ['0.45rem', '0.3rem'],
+    round: ['0.85rem', '0.55rem'],
+    rounded: ['1.4rem', '50%'],
+  };
+  for (const id of EXPECTED_STYLE_IDS) {
+    const [frameRadius, dotRadius] = expected[id];
+    const rule = cssRule(PICKER_CSS, `.style-preview-style-${id}`);
+    includes(rule, `border-radius: ${frameRadius}`, `${id} frame radius`);
+    includes(rule, 'border-color: #1f2937', `${id} frame is neutral black`);
+    const dot = cssRule(PICKER_CSS, `.style-preview-style-${id} span:nth-child(3)`);
+    includes(dot, 'width: 0.72rem', `${id} dot width`);
+    includes(dot, 'height: 0.72rem', `${id} dot height`);
+    includes(dot, `border-radius: ${dotRadius}`, `${id} dot radius`);
+    includes(dot, 'background: #1f2937', `${id} dot is neutral black`);
+  }
+});
+
+test('themes / css', 'styling slider uses shared tokens, a square-to-rounded track and accessible focus', () => {
+  const section = cssRule(PICKER_CSS, '.style-section-styling');
+  includes(section, 'padding: calc(var(--pad-unit) * 3.75) calc(var(--pad-unit) * 4.25)');
+  includes(section, 'border: 1px solid var(--border-light)');
+  includes(section, 'border-radius: 0.75rem');
+  includes(section, 'background: var(--background2)');
+  includes(cssRule(PICKER_CSS, '.style-styling-value'), 'color: var(--primary)');
+  const control = cssRule(PICKER_CSS, '.style-styling-control');
+  includes(control, 'position: relative');
+  includes(control, 'padding-top: calc(var(--pad-unit) * 17)');
+  const slider = cssRule(PICKER_CSS, '.style-styling-slider');
+  includes(slider, '-webkit-appearance: none');
+  includes(slider, 'appearance: none');
+  includes(slider, 'width: 100%');
+  includes(slider, 'cursor: pointer');
+  const track = cssRule(PICKER_CSS, '.style-styling-slider::-webkit-slider-runnable-track');
+  includes(track, 'background: linear-gradient(90deg, var(--border-light), var(--primary))');
+  includes(cssRule(PICKER_CSS, '.style-styling-slider::-moz-range-track'), 'background: linear-gradient(90deg, var(--border-light), var(--primary))');
+  const thumb = cssRule(PICKER_CSS, '.style-styling-slider::-webkit-slider-thumb');
+  includes(thumb, 'background: var(--primary)');
+  includes(thumb, 'border-radius: 50%');
+  includes(cssRule(PICKER_CSS, '.style-styling-slider::-moz-range-thumb'), 'background: var(--primary)');
+  const focus = cssRule(PICKER_CSS, '.style-styling-slider:focus-visible');
+  includes(focus, 'outline: 2px solid var(--primary)');
+  includes(focus, 'outline-offset: 3px');
+  const scale = cssRule(PICKER_CSS, '.style-styling-scale');
+  includes(scale, 'display: flex');
+  includes(scale, 'justify-content: space-between');
+  includes(scale, 'color: var(--text-muted)');
+});
+
+test('themes / css', 'styling slider draws five tick marks on the track and highlights the active one', () => {
+  const track = cssRule(PICKER_CSS, '.style-styling-track');
+  includes(track, 'position: relative');
+  includes(track, 'display: flex');
+  const ticks = cssRule(PICKER_CSS, '.style-styling-ticks');
+  includes(ticks, 'position: absolute');
+  includes(ticks, 'left: 0.55rem');
+  includes(ticks, 'right: 0.55rem');
+  includes(ticks, 'top: 50%');
+  includes(ticks, 'transform: translateY(-50%)');
+  includes(ticks, 'pointer-events: none');
+  const tick = cssRule(PICKER_CSS, '.style-styling-tick');
+  includes(tick, 'position: absolute');
+  includes(tick, 'transform: translate(-50%, -50%)');
+  includes(tick, 'background: var(--background3)');
+  includes(tick, 'transition: opacity 0.16s ease, transform 0.16s ease');
+  const active = cssRule(PICKER_CSS, '.style-styling-tick.active');
+  includes(active, 'opacity: 1');
+  includes(active, 'scaleY(1.15)');
+});
+
+test('themes / css', 'registered styling tokens transition smoothly between presets', () => {
+  includes(THEMES_CSS, '@property --pad-unit { syntax: "<length>"; inherits: true;');
+  for (const token of ['--radius-sm', '--radius-md', '--radius-lg', '--radius-xl', '--btn-radius', '--card-radius', '--modal-radius', '--friend-card-radius']) {
+    includes(THEMES_CSS, `@property ${token} { syntax: "<length>"; inherits: true;`, `${token} registered`);
+  }
+  includes(THEMES_CSS, '@property --body-line-height { syntax: "<number>"; inherits: true;');
+  const transition = cssRule(THEMES_CSS, 'html[data-style]');
+  includes(transition, '--pad-unit');
+  includes(transition, '--radius-sm');
+  includes(transition, '--btn-radius');
+  includes(transition, '--card-radius');
+  includes(transition, '--modal-radius');
+  includes(transition, '--body-line-height');
+  includes(transition, 'transition-duration: 1s');
+  includes(transition, 'transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1)');
+});
+
+test('themes / css', 'style changes temporarily ease palette colours and shadows over one second', () => {
+  const media = THEMES_CSS.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(media, 'html.theme-transition body');
+  includes(media, 'html.theme-transition body *');
+  includes(media, 'html.theme-transition body *::before');
+  includes(media, 'html.theme-transition body *::after');
+  includes(media, 'background-color');
+  includes(media, 'border-color');
+  includes(media, 'box-shadow');
+  includes(media, 'outline-color');
+  includes(media, 'transition-duration: 1s !important');
+  includes(media, 'transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important');
+});
+
+test('themes / css', 'styling popover stays visible at rest showing the current style and previews while dragging', () => {
+  const popover = cssRule(PICKER_CSS, '.style-styling-popover');
+  includes(popover, 'position: absolute');
+  includes(popover, 'top: 0');
+  includes(popover, 'opacity: 1');
+  includes(popover, 'pointer-events: none');
+  includes(popover, 'transform: translate(-50%, 0) scale(1)');
+  includes(cssRule(PICKER_CSS, '.style-styling-popover .style-option-preview'), 'box-shadow: 0 6px 16px rgba(var(--shadow-rgb), 0.16)');
+  eq(cssRule(PICKER_CSS, '.style-styling-popover-label'), '', 'popover has no text label styles');
+});
+
+test('themes / css', 'picker chrome is fully separated from palette and styling sections', () => {
+  ok(PICKER_CSS_RAW.length > 1000, 'picker chrome present');
+  eq(/html\[data-color=/.test(PICKER_CSS), false, 'picker chrome has no palette selectors');
+  eq(/html\[data-style=/.test(PICKER_CSS), false, 'picker chrome has no styling selectors');
+});
+
+test('themes / css', 'Grey palette root defines the neutral surfaces and blue accent', () => {
+  const root = cssRule(PALETTE_CSS, 'html[data-color="grey"]');
+  includes(root, '--background1: hsl(220, 14%, 93%)');
+  includes(root, '--background2: hsl(220, 20%, 97%)');
+  includes(root, '--background3: #ffffff');
+  includes(root, '--primary: hsl(217, 91%, 54%)');
+  includes(root, '--text-primary: #111827');
+  includes(PALETTE_CSS, 'html[data-color="grey"] body');
+  includes(PALETTE_CSS, 'html[data-color="grey"] .btn-primary');
+});
+
+test('themes / css', 'Dark blue palette root defines the navy surfaces and blue accent', () => {
+  const root = cssRule(PALETTE_CSS, 'html[data-color="dark-blue"]');
+  includes(root, '--background1: #0f172a');
+  includes(root, '--background2: #162033');
+  includes(root, '--background3: #1e293b');
+  includes(root, '--primary: #60a5fa');
+  includes(root, '--text-primary: #e2e8f0');
+  includes(PALETTE_CSS, 'html[data-color="dark-blue"] body');
+  includes(PALETTE_CSS, 'html[data-color="dark-blue"] .btn-primary');
+});
+
+test('themes / css', 'Paper orange palette root defines the cream surfaces and terracotta accent', () => {
+  const root = cssRule(PALETTE_CSS, 'html[data-color="paper-orange"]');
+  includes(root, '--background1: #efe6d7');
+  includes(root, '--background2: #fbf6ec');
+  includes(root, '--background3: #fffdf8');
+  includes(root, '--primary: #b4532a');
+  includes(root, '--text-primary: #2e2a24');
+  includes(PALETTE_CSS, 'html[data-color="paper-orange"] body');
+  includes(PALETTE_CSS, 'html[data-color="paper-orange"] .btn-primary');
+});
+
+test('themes / css', 'Ocean blue palette root defines the sea-glass surfaces and teal accent', () => {
+  const root = cssRule(PALETTE_CSS, 'html[data-color="ocean-blue"]');
+  includes(root, '--background1: #dff3f4');
+  includes(root, '--background2: #effafa');
+  includes(root, '--background3: #ffffff');
+  includes(root, '--primary: #0891b2');
+  includes(root, '--text-primary: #12343b');
+  includes(PALETTE_CSS, 'html[data-color="ocean-blue"] body');
+  includes(PALETTE_CSS, 'html[data-color="ocean-blue"] .btn-primary');
+});
+
+test('themes / css', 'Forest green palette root defines the leaf surfaces and green accent', () => {
+  const root = cssRule(PALETTE_CSS, 'html[data-color="forest-green"]');
+  includes(root, '--background1: #e3efe6');
+  includes(root, '--background2: #f2f9f4');
+  includes(root, '--background3: #ffffff');
+  includes(root, '--primary: #15803d');
+  includes(root, '--text-primary: #10261b');
+  includes(PALETTE_CSS, 'html[data-color="forest-green"] body');
+  includes(PALETTE_CSS, 'html[data-color="forest-green"] .btn-primary');
+});
+
+test('themes / css', 'Plum palette root defines the violet surfaces and purple accent', () => {
+  const root = cssRule(PALETTE_CSS, 'html[data-color="plum"]');
+  includes(root, '--background1: #f1e7f3');
+  includes(root, '--background2: #faf3fb');
+  includes(root, '--background3: #ffffff');
+  includes(root, '--primary: #7e22ce');
+  includes(root, '--text-primary: #2e1a3a');
+  includes(PALETTE_CSS, 'html[data-color="plum"] body');
+  includes(PALETTE_CSS, 'html[data-color="plum"] .btn-primary');
+});
+
+test('themes / css', 'palette sections come before palette tokens, styling tokens and shared styling rules', () => {
+  const palettePos = THEMES_CSS_RAW.indexOf('html[data-color="grey"]');
+  const paletteTokensPos = THEMES_CSS_RAW.indexOf('/* --- Palette tokens');
+  const styleTokensPos = THEMES_CSS_RAW.indexOf('/* --- Styling tokens');
+  const styleRulesPos = THEMES_CSS_RAW.indexOf('/* --- Styling rules shared');
+  ok(palettePos !== -1 && paletteTokensPos !== -1 && styleTokensPos !== -1 && styleRulesPos !== -1, 'all sections found');
+  ok(palettePos < paletteTokensPos, 'palette blocks precede palette tokens');
+  ok(paletteTokensPos < styleTokensPos, 'palette tokens precede styling tokens');
+  ok(styleTokensPos < styleRulesPos, 'styling tokens precede shared styling rules');
+});
+
+test('themes / css', 'every palette token block defines the full set of non-colour-accent tokens', () => {
+  const required = [
+    '--shadow-rgb', '--primary-rgb', '--glow-rgb', '--on-primary', '--primary-hover', '--primary-deep',
+    '--text-strong', '--text-label', '--text-muted', '--text-button', '--surface-card', '--surface-card-hover',
+    '--card-border', '--card-border-hover', '--surface-button-secondary', '--surface-button-secondary-hover',
+    '--surface-header-button-hover',
+  ];
+  for (const id of EXPECTED_PALETTE_IDS) {
+    const block = cssRule(PALETTE_TOKENS_CSS, `html[data-color="${id}"]`);
+    ok(block, `${id} token block`);
+    for (const token of required) includes(block, token + ':', `${id} ${token}`);
+  }
+});
+
+test('themes / css', 'Grey palette tokens match its surfaces and accent', () => {
+  const block = cssRule(PALETTE_TOKENS_CSS, 'html[data-color="grey"]');
+  includes(block, '--shadow-rgb: 15, 23, 42');
+  includes(block, '--primary-rgb: 37, 99, 235');
+  includes(block, '--on-primary: #ffffff');
+  includes(block, '--text-strong: #0f172a');
+  includes(block, '--surface-card: #ffffff');
+  includes(block, '--card-border: #cfd6df');
+  includes(block, '--surface-button-secondary: #eef1f5');
+  includes(block, '--surface-header-button-hover: #ffffff');
+});
+
+test('themes / css', 'Dark blue palette tokens match its dark surfaces and accent', () => {
+  const block = cssRule(PALETTE_TOKENS_CSS, 'html[data-color="dark-blue"]');
+  includes(block, '--shadow-rgb: 2, 6, 23');
+  includes(block, '--primary-rgb: 96, 165, 250');
+  includes(block, '--on-primary: #08111f');
+  includes(block, '--text-strong: #f1f5f9');
+  includes(block, '--surface-card: #1e293b');
+  includes(block, '--card-border: #334155');
+  includes(block, '--surface-button-secondary: #293548');
+  includes(block, '--surface-header-button-hover: rgba(148, 163, 184, 0.14)');
+});
+
+test('themes / css', 'Paper orange palette tokens match its paper surfaces and accent', () => {
+  const block = cssRule(PALETTE_TOKENS_CSS, 'html[data-color="paper-orange"]');
+  includes(block, '--shadow-rgb: 120, 90, 60');
+  includes(block, '--primary-rgb: 180, 83, 42');
+  includes(block, '--on-primary: #fffaf2');
+  includes(block, '--text-strong: #3b2e22');
+  includes(block, '--surface-card: #fffdf8');
+  includes(block, '--card-border: #cdbca4');
+  includes(block, '--surface-button-secondary: #efe3d0');
+  includes(block, '--surface-header-button-hover: #f1e6d4');
+});
+
+test('themes / css', 'Ocean blue palette tokens match its sea-glass surfaces and accent', () => {
+  const block = cssRule(PALETTE_TOKENS_CSS, 'html[data-color="ocean-blue"]');
+  includes(block, '--shadow-rgb: 8, 51, 68');
+  includes(block, '--primary-rgb: 8, 145, 178');
+  includes(block, '--on-primary: #ffffff');
+  includes(block, '--text-strong: #0c4a58');
+  includes(block, '--surface-card: #ffffff');
+  includes(block, '--card-border: #c3e3e7');
+  includes(block, '--surface-button-secondary: #e2f5f7');
+  includes(block, '--surface-header-button-hover: #ffffff');
+});
+
+test('themes / css', 'Forest green palette tokens match its leaf surfaces and green accent', () => {
+  const block = cssRule(PALETTE_TOKENS_CSS, 'html[data-color="forest-green"]');
+  includes(block, '--shadow-rgb: 16, 64, 36');
+  includes(block, '--primary-rgb: 21, 128, 61');
+  includes(block, '--on-primary: #ffffff');
+  includes(block, '--text-strong: #0b3b22');
+  includes(block, '--surface-card: #ffffff');
+  includes(block, '--card-border: #c7dbc9');
+  includes(block, '--surface-button-secondary: #e3efe6');
+  includes(block, '--surface-header-button-hover: #ffffff');
+});
+
+test('themes / css', 'Plum palette tokens match its violet surfaces and purple accent', () => {
+  const block = cssRule(PALETTE_TOKENS_CSS, 'html[data-color="plum"]');
+  includes(block, '--shadow-rgb: 60, 20, 80');
+  includes(block, '--primary-rgb: 126, 34, 206');
+  includes(block, '--on-primary: #ffffff');
+  includes(block, '--text-strong: #3b1a52');
+  includes(block, '--surface-card: #ffffff');
+  includes(block, '--card-border: #d9c2e0');
+  includes(block, '--surface-button-secondary: #f1e7f3');
+  includes(block, '--surface-header-button-hover: #ffffff');
+});
+
+test('themes / css', 'Rounded styling defines pill corners and the largest radii', () => {
+  const block = cssRule(STYLE_TOKENS_CSS, 'html[data-style="rounded"]');
+  includes(block, '--radius-sm: 0.65rem');
+  includes(block, '--btn-radius: 999px');
+  includes(block, '--card-radius: 1.05rem');
+  includes(block, '--modal-radius: 1.5rem');
+  includes(block, '--close-radius: 50%');
+  includes(block, '--friend-card-radius: 1rem');
+});
+
+test('themes / css', 'Square styling zeroes every corner radius', () => {
+  const block = cssRule(STYLE_TOKENS_CSS, 'html[data-style="square"]');
+  for (const token of ['--radius-sm', '--radius-md', '--radius-lg', '--radius-xl', '--btn-radius', '--card-radius', '--progress-row-radius', '--agenda-radius', '--modal-radius', '--close-radius', '--input-radius', '--profile-menu-radius', '--friend-card-radius', '--friend-task-radius', '--friend-scale-radius']) {
+    includes(block, `${token}: 0`, `square ${token}`);
+  }
+});
+
+test('themes / css', 'Crisp styling tightens every corner radius', () => {
+  const block = cssRule(STYLE_TOKENS_CSS, 'html[data-style="crisp"]');
+  includes(block, '--radius-sm: 0.15rem');
+  includes(block, '--radius-md: 0.25rem');
+  includes(block, '--btn-radius: 0.25rem');
+  includes(block, '--card-radius: 0.3rem');
+  includes(block, '--modal-radius: 0.45rem');
+  includes(block, '--friend-card-radius: 0.3rem');
+});
+
+test('themes / css', 'Soft styling uses small corner radii', () => {
+  const block = cssRule(STYLE_TOKENS_CSS, 'html[data-style="soft"]');
+  includes(block, '--radius-sm: 0.3rem');
+  includes(block, '--radius-md: 0.4rem');
+  includes(block, '--btn-radius: 0.5rem');
+  includes(block, '--card-radius: 0.45rem');
+  includes(block, '--modal-radius: 0.7rem');
+  includes(block, '--friend-card-radius: 0.45rem');
+});
+
+test('themes / css', 'Round styling sits between Soft and Rounded on the radius scale', () => {
+  const block = cssRule(STYLE_TOKENS_CSS, 'html[data-style="round"]');
+  includes(block, '--radius-sm: 0.48rem');
+  includes(block, '--radius-md: 0.65rem');
+  includes(block, '--btn-radius: 0.75rem');
+  includes(block, '--card-radius: 0.75rem');
+  includes(block, '--modal-radius: 1.1rem');
+  includes(block, '--friend-card-radius: 0.72rem');
+});
+
+test('themes / css', 'style token blocks never hardcode palette colours', () => {
+  eq(/#[0-9a-f]{3,8}\b/i.test(STYLE_TOKENS_CSS), false, 'no hex colours');
+  eq(/(?:rgb|hsl)a?\(\s*\d/i.test(STYLE_TOKENS_CSS), false, 'no numeric rgb/hsl');
+  includes(STYLE_TOKENS_CSS, 'var(--primary)');
+  includes(STYLE_TOKENS_CSS, 'rgba(var(--glow-rgb)');
+  includes(STYLE_TOKENS_CSS, 'rgba(var(--shadow-rgb)');
+  includes(STYLE_TOKENS_CSS, 'rgba(var(--primary-rgb)');
+});
+
+test('themes / css', 'all five stylings share typography, spacing, shadows and motion and only change corner radii', () => {
+  const shared = cssRule(STYLE_TOKENS_CSS, 'html[data-style]');
+  const sharedRequired = [
+    '--pad-unit', '--spacing-lg', '--font-body', '--font-display', '--body-line-height',
+    '--heading-tracking', '--header-padding', '--btn-padding', '--main-gap', '--panel-padding',
+    '--card-padding', '--card-shadow', '--btn-primary-background', '--btn-active-transform',
+    '--scale-padding', '--modal-padding', '--focus-shadow', '--streak-size', '--transition',
+  ];
+  for (const token of sharedRequired) includes(shared, token + ':', `shared ${token}`);
+  const radiusTokens = [
+    '--radius-sm', '--radius-md', '--radius-lg', '--radius-xl',
+    '--btn-radius', '--card-radius', '--progress-row-radius', '--agenda-radius',
+    '--modal-radius', '--close-radius', '--input-radius', '--profile-menu-radius',
+    '--friend-card-radius', '--friend-task-radius', '--friend-scale-radius',
+  ];
+  for (const id of EXPECTED_STYLE_IDS) {
+    const block = cssRule(STYLE_TOKENS_CSS, `html[data-style="${id}"]`);
+    ok(block, `${id} token block`);
+    const props = [...block.matchAll(/--([a-z0-9-]+)\s*:/g)].map((m) => `--${m[1]}`);
+    deepEq(props.filter((p) => !p.includes('radius')), [], `${id} only changes corner radii`);
+    deepEq(props.slice().sort(), radiusTokens.slice().sort(), `${id} defines every radius token`);
+    for (const token of radiusTokens) includes(block, token + ':', `${id} ${token}`);
+  }
+});
+
+test('themes / css', 'shared styling rules apply only under html[data-style]', () => {
+  ok(STYLE_RULES_CSS.trim().startsWith('html[data-style] body'), 'body rule starts the section');
+  includes(STYLE_RULES_CSS, 'html[data-style] header');
+  includes(STYLE_RULES_CSS, 'html[data-style] .btn');
+  includes(STYLE_RULES_CSS, 'html[data-style] main');
+  includes(STYLE_RULES_CSS, 'html[data-style] .task');
+  includes(STYLE_RULES_CSS, 'html[data-style] .modal-content');
+  const selectors = [...STYLE_RULES_CSS.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
+  const offenders = selectors.filter((selector) => !selector.split(',').every((part) => part.trim().startsWith('html[data-style]') || part.trim().startsWith('@media')));
+  deepEq(offenders, [], 'every style rule is scoped to html[data-style]');
+});
+
+test('themes / css', 'shared styling rules never hardcode palette colours', () => {
+  eq(/#[0-9a-f]{3,8}\b/i.test(STYLE_RULES_CSS), false, 'no hex colours');
+  eq(/(?:rgb|hsl)a?\(\s*\d/i.test(STYLE_RULES_CSS), false, 'no numeric rgb/hsl');
+  includes(STYLE_RULES_CSS, 'var(--surface-card)');
+  includes(STYLE_RULES_CSS, 'var(--focus-shadow)');
+  includes(STYLE_RULES_CSS, 'var(--modal-shadow)');
+  includes(STYLE_RULES_CSS, 'var(--on-primary)');
+});
+
+test('themes / css', 'shared styling rules own body typography, headings, header and buttons', () => {
+  const body = cssRule(STYLE_RULES_CSS, 'html[data-style] body');
+  includes(body, 'font-family: var(--font-body)');
+  includes(body, 'line-height: var(--body-line-height)');
+  includes(STYLE_RULES_CSS, 'html[data-style] header h3');
+  includes(STYLE_RULES_CSS, 'font-family: var(--font-display)');
+  const header = cssRule(STYLE_RULES_CSS, 'html[data-style] header');
+  includes(header, 'padding: var(--header-padding)');
+  includes(header, 'border-radius: var(--radius-xl)');
+  includes(header, 'box-shadow: var(--header-shadow)');
+  const btn = cssRule(STYLE_RULES_CSS, 'html[data-style] .btn');
+  includes(btn, 'padding: var(--btn-padding)');
+  includes(btn, 'border-radius: var(--btn-radius)');
+  includes(btn, 'font-size: var(--btn-font-size)');
+  const primary = cssRule(STYLE_RULES_CSS, 'html[data-style] .btn-primary');
+  includes(primary, 'background: var(--btn-primary-background)');
+  includes(primary, 'color: var(--on-primary)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .btn-secondary'), 'background-color: var(--surface-button-secondary)');
+});
+
+test('themes / css', 'shared styling rules own cards, tasks, scales and agenda geometry', () => {
+  const task = cssRule(STYLE_RULES_CSS, 'html[data-style] .task, html[data-style] .time-scale');
+  includes(task, 'padding: var(--card-padding)');
+  includes(task, 'border: 1px solid var(--card-border)');
+  includes(task, 'border-radius: var(--card-radius)');
+  includes(task, 'background: var(--surface-card)');
+  includes(task, 'box-shadow: var(--card-shadow)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .time-scale'), 'padding: var(--scale-padding)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .task-title'), 'font-size: var(--task-title-size)');
+  const displayHeadings = cssRule(STYLE_RULES_CSS, 'html[data-style] header h3, html[data-style] h3, html[data-style] .task-title, html[data-style] #modal-title');
+  includes(displayHeadings, 'font-family: var(--font-display)');
+  includes(displayHeadings, 'letter-spacing: var(--heading-tracking)');
+  const scaleTitle = cssRule(STYLE_RULES_CSS, 'html[data-style] .time-scale-header h3');
+  includes(scaleTitle, 'font-size: var(--scale-title-size)');
+  includes(scaleTitle, 'font-weight: var(--scale-title-weight)');
+  includes(scaleTitle, 'letter-spacing: var(--scale-title-tracking)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .agenda-item'), 'border-radius: var(--agenda-radius)');
+});
+
+test('themes / css', 'shared styling rules own modal, form and profile geometry', () => {
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .modal-content'), 'border-radius: var(--modal-radius)');
+  const modalSections = cssRule(STYLE_RULES_CSS, 'html[data-style] .modal-header, html[data-style] .modal-body, html[data-style] .modal-footer');
+  includes(modalSections, 'padding: var(--modal-padding)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] #modal-title'), 'font-size: var(--modal-title-size)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .close-btn'), 'border-radius: var(--close-radius)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .profile-btn'), 'width: var(--profile-btn-size)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .profile-menu'), 'border-radius: var(--profile-menu-radius)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .profile-menu'), 'box-shadow: var(--profile-menu-shadow)');
+  includes(STYLE_RULES_CSS, 'outline: 2px solid var(--primary)');
+});
+
+test('themes / css', 'settings, account and style picker surfaces follow the shared radius tokens', () => {
+  const start = STYLE_RULES_CSS.indexOf('html[data-style] .style-option,');
+  ok(start !== -1, 'shared settings radius rule exists');
+  const surfaceRule = STYLE_RULES_CSS.slice(start, STYLE_RULES_CSS.indexOf('}', start) + 1);
+  const previewExclusion = 'html[data-style] .style-option-preview:not(.style-preview-style-square):not(.style-preview-style-crisp):not(.style-preview-style-soft):not(.style-preview-style-round):not(.style-preview-style-rounded)';
+  for (const selector of [
+    'html[data-style] .style-option',
+    'html[data-style] .style-section-padding',
+    'html[data-style] .style-section-styling',
+    'html[data-style] .account-card',
+    previewExclusion,
+  ]) {
+    includes(surfaceRule, selector);
+  }
+  includes(surfaceRule, 'border-radius: var(--card-radius)');
+  includes(cssRule(STYLE_RULES_CSS, `${previewExclusion} span:nth-child(3)`), 'border-radius: var(--radius-sm)');
+  includes(cssRule(PICKER_CSS, '.settings-tab'), 'border-radius: var(--radius-md)');
+  const square = cssRule(STYLE_TOKENS_CSS, 'html[data-style="square"]');
+  includes(square, '--radius-sm: 0');
+  includes(square, '--radius-md: 0');
+  includes(square, '--card-radius: 0');
+  includes(square, '--modal-radius: 0');
+  includes(square, '--btn-radius: 0');
+});
+
+test('themes / css', 'shared styling rules own input, focus and Friends panel geometry', () => {
+  includes(STYLE_RULES_CSS, 'html[data-style] input[type="text"]');
+  includes(STYLE_RULES_CSS, 'padding: var(--input-padding)');
+  includes(STYLE_RULES_CSS, 'border-radius: var(--input-radius)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] input:focus, html[data-style] select:focus, html[data-style] textarea:focus, html[data-style] .friends-name-controls input:focus'), 'box-shadow: var(--focus-shadow)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .friends-panel'), 'gap: var(--friends-panel-gap)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .friend-card'), 'border-radius: var(--friend-card-radius)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .friend-card'), 'box-shadow: var(--friend-card-shadow)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .friend-task'), 'border-radius: var(--friend-task-radius)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .friend-scale'), 'border-radius: var(--friend-scale-radius)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .streak-badge'), 'width: var(--streak-size)');
+});
+
+test('themes / css', 'shared styling rules include the compact 768px responsive layout on the padding scale', () => {
+  const media = STYLE_RULES_CSS.match(/@media \(max-width: 768px\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(media, 'html[data-style] body');
+  includes(media, 'margin: calc(var(--pad-unit) * 2.25)');
+  includes(media, 'html[data-style] header');
+  includes(media, 'padding: calc(var(--pad-unit) * 2.75) calc(var(--pad-unit) * 3.25)');
+  includes(media, 'html[data-style] main');
+  includes(media, 'gap: calc(var(--pad-unit) * 3)');
+  includes(media, 'html[data-style] main > div');
+  includes(media, 'padding: calc(var(--pad-unit) * 3.25)');
+  includes(media, 'html[data-style] .modal-header');
+  includes(media, 'padding: calc(var(--pad-unit) * 4.25)');
+});
+
+test('themes / css', 'the shared styling tokens compute spacing from one slider-driven unit', () => {
+  const shared = cssRule(STYLE_TOKENS_CSS, 'html[data-style]');
+  includes(shared, '--pad-scale: 1');
+  includes(shared, '--pad-unit: calc(0.15rem * var(--pad-scale))');
+  includes(shared, '--spacing-lg: calc(var(--pad-unit) * 4)');
+  includes(shared, '--friend-card-padding: calc(var(--pad-unit) * 4) calc(var(--pad-unit) * 4.75)');
+  includes(shared, '--main-gap: calc(var(--pad-unit) * 4.5)');
+  includes(shared, '--card-padding: calc(var(--pad-unit) * 4) calc(var(--pad-unit) * 4.75)');
+  includes(shared, '--modal-padding: calc(var(--pad-unit) * 5.25) calc(var(--pad-unit) * 6.25)');
+  for (const id of EXPECTED_STYLE_IDS) {
+    const block = cssRule(STYLE_TOKENS_CSS, `html[data-style="${id}"]`);
+    eq(block.includes('--pad-unit:'), false, `${id} does not change spacing`);
+  }
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] body'), 'margin: calc(var(--pad-unit) * 4.25)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .task-title-row'), 'gap: calc(var(--pad-unit) * 3)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .modal-footer'), 'gap: calc(var(--pad-unit) * 3)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .form-group'), 'gap: calc(var(--pad-unit) * 2.25)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .modal-overlay'), 'padding: calc(var(--pad-unit) * 4.25) calc(var(--pad-unit) * 3.75)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .focused-task-content'), 'padding: calc(var(--pad-unit) * 5)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .focused-task-header'), 'margin-bottom: calc(var(--pad-unit) * 4.25)');
+  includes(cssRule(STYLE_RULES_CSS, 'html[data-style] .focused-task-subtasks'), 'margin: calc(var(--pad-unit) * 4.25) 0 0 !important');
+});
+
+test('themes / css', 'no padding, margin or gap is left as a fixed rem or px value', () => {
+  const offenders = [];
+  for (const [name, css] of [['base', STYLE_CSS_CLEAN], ['picker', PICKER_CSS], ['palette', PALETTE_CSS], ['style rules', STYLE_RULES_CSS]]) {
+    const re = /(?:^|\n)\s*(padding(?:-[a-z]+)?|margin(?:-[a-z]+)?|gap|row-gap|column-gap)\s*:\s*([^;]+);/g;
+    for (const match of css.matchAll(re)) {
+      const value = match[2].trim();
+      // Negative margins are geometry offsets (for example centring the slider
+      // thumb), not spacing between surfaces.
+      if (/^-?\d/.test(value) && value.startsWith('-')) continue;
+      const withoutFallback = value.replace(/var\(--pad-unit,\s*0\.15rem\)/g, 'unit');
+      if (/\d(?:rem|px|em)\b/.test(withoutFallback)) offenders.push(`${name} ${match[1]}: ${value}`);
+    }
+  }
+  deepEq(offenders, [], 'spacing values derive from --pad-unit or tokens');
+});
+
+test('themes / css', 'shared reduced-motion guard disables restyle animations and transitions', () => {
+  const media = STYLE_REDUCED_CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/)?.[1] || '';
+  includes(media, '.style-option');
+  includes(media, '.style-styling-popover');
+  includes(media, '.style-styling-tick');
+  includes(media, 'html[data-style]');
+  includes(media, 'html[data-style] .btn');
+  includes(media, 'html[data-style] .task');
+  includes(media, 'html[data-style] .time-scale');
+  includes(media, 'transition: none');
+  includes(media, 'animation: none');
+  includes(media, 'html[data-style] .btn:active');
+  includes(media, 'transform: none');
+});
+
+test('themes / css', 'the old refined-only entrance animation is gone', () => {
+  eq(/refinedSurfaceIn/.test(THEMES_CSS), false, 'no refinedSurfaceIn keyframes or animation');
+  eq(/\brefined\b/i.test(THEMES_CSS), false, 'no refined wording in selectors/rules');
+});
+
+const ACTIVE_TASK_EXPECTATIONS = {
+  grey: { base: '#c9f4d9', border: '#1f9d55', hover: '#b8efcd', hoverBorder: '#17864a', title: '#0b5a35' },
+  'dark-blue': { base: '#14532d', border: '#34d399', hover: '#166534', hoverBorder: '#6ee7b7', title: '#d1fae5' },
+  'paper-orange': { base: '#d9efd5', border: '#3f8a4c', hover: '#c9e8c4', hoverBorder: '#2f7340', title: '#1f4d28' },
+  'ocean-blue': { base: '#cdf5e2', border: '#0f9f6a', hover: '#b9f0d4', hoverBorder: '#0b8458', title: '#07503a' },
+  'forest-green': { base: '#d4efdc', border: '#1f9d55', hover: '#c3e8cf', hoverBorder: '#17864a', title: '#0b5a35' },
+  plum: { base: '#ecd9f5', border: '#9333ea', hover: '#e2c8ee', hoverBorder: '#7e22ce', title: '#581c87' },
+};
+
+test('themes / css', 'every palette gives the running task a distinct highlighted card', () => {
+  const backgrounds = new Set();
+  for (const id of EXPECTED_PALETTE_IDS) {
+    const expected = ACTIVE_TASK_EXPECTATIONS[id];
+    const active = cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active`);
+    ok(active, `${id} active task rule`);
+    includes(active, `background: ${expected.base}`, `${id} active background`);
+    includes(active, `border-color: ${expected.border}`, `${id} active border`);
+    includes(active, 'box-shadow:', `${id} active card shadow`);
+    eq(active.includes('inset'), false, `${id} active card has no left stripe`);
+    backgrounds.add(expected.base);
+  }
+  eq(backgrounds.size, 6, 'each palette has its own active-task colour');
+});
+
+test('themes / css', 'every palette keeps the running task distinct on hover', () => {
+  for (const id of EXPECTED_PALETTE_IDS) {
+    const expected = ACTIVE_TASK_EXPECTATIONS[id];
+    const hover = cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active:hover`);
+    ok(hover, `${id} active hover rule`);
+    includes(hover, `background: ${expected.hover}`, `${id} hover background`);
+    includes(hover, `border-color: ${expected.hoverBorder}`, `${id} hover border`);
+    includes(hover, 'box-shadow:', `${id} hover card shadow`);
+    eq(hover.includes('inset'), false, `${id} hover card has no left stripe`);
+  }
+});
+
+test('themes / css', 'every palette gives the running task title a readable strong colour', () => {
+  for (const id of EXPECTED_PALETTE_IDS) {
+    const title = cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active .task-title`);
+    ok(title, `${id} active title rule`);
+    includes(title, `color: ${ACTIVE_TASK_EXPECTATIONS[id].title}`, `${id} active title colour`);
+  }
+});
+
+test('themes / css', 'task indicator layout sits after palette and styling blocks so it wins the cascade', () => {
+  const palettePos = THEMES_CSS_RAW.indexOf('html[data-color="grey"] .task.active');
+  const styleTaskPos = THEMES_CSS_RAW.lastIndexOf('html[data-style] .task-progress-list');
+  const layoutPos = THEMES_CSS_RAW.indexOf('/* --- Task indicator layout');
+  const layoutRulePos = THEMES_CSS_RAW.indexOf('html[data-color][data-style] .task-title-row > .task-progress-list');
+  ok(palettePos !== -1 && styleTaskPos !== -1 && layoutPos !== -1 && layoutRulePos !== -1, 'all anchors present');
+  ok(palettePos < layoutPos, 'layout comes after palette blocks');
+  ok(styleTaskPos < layoutPos, 'layout comes after shared styling rules');
+  ok(layoutPos < layoutRulePos, 'layout rule follows its section heading');
+  eq(THEMES_CSS_RAW.indexOf('/* --- Task indicator layout') > THEMES_CSS_RAW.indexOf('/* --- Styling rules shared'), true);
+});
+
+test('themes / css', 'task progress circles form one compact horizontal row beside the task name', () => {
+  const base = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .task-title-row > .task-progress-list');
+  ok(base, 'indicator layout rule present');
+  includes(base, 'display: grid');
+  includes(base, 'grid-template-columns: repeat(auto-fit, 2.55rem)');
+  includes(base, 'grid-auto-rows: 2.55rem');
+  includes(base, 'gap: calc(var(--pad-unit) * 0.75) !important');
+  includes(base, 'flex: 0 1 auto');
+  includes(base, 'width: fit-content');
+  includes(base, 'max-width: 14rem');
+  includes(base, 'order: 1');
+  eq(/grid-template-columns:\s*minmax\(170px/.test(base), false, 'never stretches into wide columns');
+});
+
+test('themes / css', 'task progress circles keep the same compact layout in both stylings', () => {
+  // The selector is keyed on both data attributes, so Rounded and Square share it.
+  ok(THEMES_CSS_RAW.includes('html[data-color][data-style] .task-title-row > .task-progress-list'));
+  eq(TASK_LAYOUT_CSS.includes('html[data-style="square"]'), false, 'no Square-specific override needed');
+  eq(TASK_LAYOUT_CSS.includes('html[data-style="rounded"]'), false, 'no Rounded-specific override needed');
+  ok(TASK_LAYOUT_CSS.includes('2.55rem'), 'circles keep their compact 2.55rem size');
+});
+
+test('themes / css', 'expanded task indicators drop to a full-width row below the title', () => {
+  const expanded = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded))');
+  ok(expanded, 'expanded indicator rule present');
+  includes(expanded, 'flex: 1 1 100%');
+  includes(expanded, 'width: 100%');
+  includes(expanded, 'max-width: none');
+  includes(expanded, 'grid-template-columns: minmax(0, 1fr)');
+  includes(expanded, 'grid-auto-rows: 4.5rem');
+  includes(expanded, 'order: 2');
+});
+
+test('themes / css', 'compact progress circles clear themed row padding and centre inside their square cell', () => {
+  const mainCompact = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .task-title-row > .task-progress-list:not(.hover-expanded):not(:has(.expanded)) > .task-progress-row');
+  const friendCompact = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .friend-task .task-progress-list:not(.hover-expanded):not(:has(.expanded)) > .task-progress-row');
+  ok(mainCompact, 'task compact row reset present');
+  ok(friendCompact, 'friend compact row reset present');
+  for (const block of [mainCompact, friendCompact]) {
+    includes(block, 'padding: 0 !important');
+    includes(block, 'gap: 0 !important');
+  }
+  const mainContent = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .task-title-row > .task-progress-list > .task-progress-row > .task-progress-expanded-content');
+  const friendContent = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .friend-task .task-progress-list > .task-progress-row > .task-progress-expanded-content');
+  includes(mainContent, 'grid-template-columns: minmax(0, 1fr)');
+  includes(friendContent, 'grid-template-columns: minmax(0, 1fr)');
+  const mainBar = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .task-title-row > .task-progress-list > .task-progress-row > .task-progress-expanded-content > .task-progress-bar');
+  const friendBar = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .friend-task .task-progress-list > .task-progress-row > .task-progress-expanded-content > .task-progress-bar');
+  includes(mainBar, 'align-self: center');
+  includes(friendBar, 'align-self: center');
+  const resetPos = TASK_LAYOUT_CSS.indexOf(':not(.hover-expanded):not(:has(.expanded)) > .task-progress-row');
+  const stylePaddingPos = THEMES_CSS_RAW.indexOf('html[data-style] .task-progress-row');
+  ok(stylePaddingPos !== -1 && resetPos !== -1, 'both padding sources found');
+  ok(THEMES_CSS_RAW.indexOf('/* --- Task indicator layout') > stylePaddingPos, 'reset comes after themed padding rule');
+});
+
+test('themes / css', 'small screens wrap the indicator row below the task name without changing the palette', () => {
+  const mediaMatch = TASK_LAYOUT_CSS.match(/@media \(max-width: 600px\)\s*\{([\s\S]*)\}\s*$/);
+  ok(mediaMatch, '600px media query present');
+  const media = mediaMatch[1];
+  includes(media, 'html[data-color][data-style] .task-title-row > .task-progress-list');
+  includes(media, 'box-sizing: border-box');
+  includes(media, 'flex: 0 1 100%');
+  includes(media, 'width: 100%');
+  includes(media, 'max-width: 100%');
+  includes(media, 'grid-template-columns: repeat(auto-fit, minmax(2.55rem, 1fr))');
+  includes(media, 'order: 3');
+  includes(media, 'grid-template-columns: minmax(0, 1fr)');
+  includes(media, 'order: 2');
+});
+
+
+__section('polish / css');
+
+test('polish / css', 'polish rules are appended after the Friends styles so base styles are unaffected', () => {
+  const polishPos = STYLE_CSS.indexOf('/* --- Polish: focus rings, press feedback, and gentler motion');
+  const friendsPos = STYLE_CSS.indexOf('/* --- Friends panel');
+  ok(polishPos > friendsPos, 'polish section after Friends section');
+  ok(polishPos > STYLE_CSS.indexOf('.friend-streak.streak-badge.active.completed::after'), 'polish is at the end');
+});
+
+test('polish / css', 'buttons remove the mobile tap highlight', () => {
+  const rule = STYLE_CSS_CLEAN.match(/(?:^|\n)button\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, '-webkit-tap-highlight-color: transparent');
+});
+
+for (const selector of ['.btn:focus-visible', '.close-btn:focus-visible', '.profile-btn:focus-visible', '.friends-panel button:focus-visible', '.agenda-item button:focus-visible']) {
+  test('polish / css', `${selector} gets a visible keyboard focus ring`, () => {
+    includes(STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:')), selector);
+  });
+}
+
+test('polish / css', 'focus rings use the primary colour with a 2px offset', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const rule = polish.match(/\.btn:focus-visible,\s*\.close-btn:focus-visible,\s*\.profile-btn:focus-visible,\s*\.friends-panel button:focus-visible,\s*\.agenda-item button:focus-visible\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'outline: 2px solid var(--primary)');
+  includes(rule, 'outline-offset: 2px');
+});
+
+for (const selector of ['.task', '.time-scale', '.friend-card', '.friend-task', '.friend-scale']) {
+  test('polish / css', `${selector} transitions surface changes subtly`, () => {
+    const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+    const rule = polish.match(/\.task,\s*\.time-scale,\s*\.friend-card,\s*\.friend-task,\s*\.friend-scale\s*\{([^}]*)\}/)?.[0] || '';
+    includes(rule, selector);
+    includes(rule, 'transition:');
+  });
+}
+
+test('polish / css', 'card transitions ease border, background and shadow with the shared duration', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const rule = polish.match(/\.task,\s*\.time-scale,\s*\.friend-card,\s*\.friend-task,\s*\.friend-scale\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'border-color var(--transition)');
+  includes(rule, 'background-color var(--transition)');
+  includes(rule, 'box-shadow var(--transition)');
+});
+
+test('polish / css', 'smooth scrolling is opt-in only when reduced motion is not requested', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const noPref = polish.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(noPref, 'scroll-behavior: smooth');
+});
+
+test('polish / css', 'press feedback scales buttons down under no-preference motion', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const noPref = polish.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(noPref, '.btn:active');
+  includes(noPref, '.close-btn:active');
+  includes(noPref, '.profile-btn:active');
+  includes(noPref, 'transform: translateY(1px) scale(0.98)');
+});
+
+test('polish / css', 'modals fade and lift in only under no-preference motion', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const noPref = polish.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(noPref, '#modal.active .modal-content');
+  includes(noPref, 'animation: modalContentIn 0.22s ease both');
+  includes(noPref, '@keyframes modalContentIn');
+  includes(noPref, 'from { opacity: 0; transform: translateY(14px) scale(0.985); }');
+  includes(noPref, 'to { opacity: 1; transform: none; }');
+});
+
+test('polish / css', 'reduced-motion removes smooth scrolling', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const reduce = polish.slice(polish.indexOf('@media (prefers-reduced-motion: reduce)'));
+  const rule = reduce.match(/html\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'scroll-behavior: auto');
+});
+
+test('polish / css', 'reduced-motion removes button press transforms', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const reduce = polish.slice(polish.indexOf('@media (prefers-reduced-motion: reduce)'));
+  const rule = reduce.match(/\.btn:active,\s*\.close-btn:active,\s*\.profile-btn:active\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'transform: none');
+});
+
+test('polish / css', 'reduced-motion disables modal, overlay and loading transitions', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const reduce = polish.slice(polish.indexOf('@media (prefers-reduced-motion: reduce)'));
+  for (const sel of ['.modal-overlay', '.modal-content', '#loading-overlay', '.agenda-cell']) includes(reduce, sel);
+  const rule = reduce.match(/\.modal-overlay,\s*\.modal-content,\s*#loading-overlay,\s*\.agenda-cell,\s*\.task,\s*\.time-scale,\s*\.friend-card,\s*\.friend-task,\s*\.friend-scale\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'transition: none');
+});
+
+test('polish / css', 'reduced-motion disables card and friend transitions too', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const reduce = polish.slice(polish.indexOf('@media (prefers-reduced-motion: reduce)'));
+  for (const sel of ['.task', '.time-scale', '.friend-card', '.friend-task', '.friend-scale']) includes(reduce, sel);
+});
+
+test('polish / css', 'reduced-motion stops the loading spinner', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const reduce = polish.slice(polish.indexOf('@media (prefers-reduced-motion: reduce)'));
+  const rule = reduce.match(/\.spinner\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'animation: none');
+});
+
+test('polish / css', 'display-name spinner animation respects reduced motion', () => {
+  const block = STYLE_CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.friends-name-spinner\s*\{([^}]*)\}/)?.[1] || '';
+  includes(block, 'animation: none');
+});
+
+test('polish / css', 'display-name check and cross animations respect reduced motion', () => {
+  const block = STYLE_CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.friends-name-check,\s*\.friends-name-check path,\s*\.friends-name-cross\s*\{([^}]*)\}/)?.[1] || '';
+  includes(block, 'animation: none');
+});
+
+test('polish / css', 'reduced-motion shows the display-name check fully drawn', () => {
+  const block = STYLE_CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.friends-name-check path\s*\{([^}]*)\}\s*\.friend-streak/)?.[1] || '';
+  includes(block, 'stroke-dashoffset: 0');
+});
+
+test('polish / css', 'friend streak badge animations respect reduced motion', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Friends panel'));
+  const block = polish.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.friend-streak\.streak-badge,\s*\.friend-streak\.streak-badge \.flame-icon,\s*\.friend-streak\.streak-badge\.active\.completed::before,\s*\.friend-streak\.streak-badge\.active\.completed::after\s*\{([^}]*)\}/)?.[1] || '';
+  includes(block, 'animation: none');
+});
+
+test('polish / css', 'idle display-name checkmark is static and fully drawn', () => {
+  const rule = STYLE_CSS.match(/\.friends-name-check-static,\s*\.friends-name-check-static path\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'animation: none');
+  const pathRule = STYLE_CSS.match(/\.friends-name-check-static path\s*\{\s*stroke-dashoffset:\s*0;\s*\}/)?.[0] || '';
+  ok(pathRule, 'static path rule fully drawn');
+});
+
+test('polish / css', 'display-name spinner keyframes rotate continuously', () => {
+  const rule = STYLE_CSS.match(/@keyframes friendsNameSpin\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'rotate(360deg)');
+});
+
+test('polish / css', 'saved checkmark draws and pops with dedicated keyframes', () => {
+  const draw = KEYFRAME_BLOCK('friendsNameCheckDraw');
+  includes(draw, 'stroke-dashoffset: 0');
+  const pop = KEYFRAME_BLOCK('friendsNameCheckPop');
+  includes(pop, 'scale(1.15)');
+  includes(pop, 'scale(0.7)');
+});
+
+test('polish / css', 'error cross wiggles with rotation keyframes', () => {
+  const rule = KEYFRAME_BLOCK('friendsNameCrossIn');
+  includes(rule, 'rotate(-18deg)');
+  includes(rule, 'rotate(10deg)');
+  includes(rule, 'rotate(-8deg)');
+  includes(rule, 'rotate(5deg)');
+});
+
+test('polish / css', 'display-name indicator colours are orange spinner, green check, red cross', () => {
+  const spinner = STYLE_CSS.match(/\.friends-name-spinner\s*\{([^}]*)\}/)?.[1] || '';
+  includes(spinner, 'border-top-color: #f97316');
+  const check = STYLE_CSS.match(/\.friends-name-check\s*\{([^}]*)\}/)?.[1] || '';
+  includes(check, 'stroke: #16a34a');
+  const cross = STYLE_CSS.match(/\.friends-name-cross\s*\{([^}]*)\}/)?.[1] || '';
+  includes(cross, 'stroke: #dc2626');
+});
+
+test('polish / css', 'friend streak pulse animates scale gently on active streaks', () => {
+  const rule = STYLE_CSS.match(/\.friend-streak\.active:not\(\.completed\) \.flame-icon\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'animation: friendStreakPulse 1.8s ease-in-out infinite');
+  const keyframes = KEYFRAME_BLOCK('friendStreakPulse');
+  includes(keyframes, 'scale(1.08)');
+  includes(keyframes, 'scale(1)');
+});
+
+test('polish / css', 'expanded friend task indicators span a full-width single column below the title', () => {
+  const expanded = STYLE_CSS.match(/\.friend-task \.task-progress-list:is\(\.hover-expanded, :has\(\.expanded\)\)\s*\{([^}]*)\}/)?.[1] || '';
+  includes(expanded, 'flex: 1 1 100%');
+  includes(expanded, 'grid-template-columns: minmax(0, 1fr)');
+  const head = STYLE_CSS.match(/\.friend-task:has\(\.task-progress-list:is\(\.hover-expanded, :has\(\.expanded\)\)\) \.friend-task-head\s*\{([^}]*)\}/)?.[1] || '';
+  includes(head, 'flex: 1 1 100%');
+});
+
+test('polish / css', 'friend task grid is two columns and collapses to one under 460px', () => {
+  const grid = STYLE_CSS.match(/\.friend-tasks-grid\s*\{([^}]*)\}/)?.[1] || '';
+  includes(grid, 'grid-template-columns: repeat(2, minmax(0, 1fr))');
+  includes(grid, 'align-items: start');
+  const media = STYLE_CSS.match(/@media \(max-width: 460px\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(media, '.friend-tasks-grid');
+  includes(media, 'grid-template-columns: minmax(0, 1fr)');
+});
+
+test('polish / css', 'friend avatar is a solid red circle when idle and green when working', () => {
+  const avatar = STYLE_CSS.match(/(?:^|\n)\.friend-avatar\s*\{([^}]*)\}/)?.[1] || '';
+  includes(avatar, 'border-radius: 50%');
+  includes(avatar, 'background: #ef4444');
+  const working = STYLE_CSS.match(/\.friend-card\.working \.friend-avatar\s*\{([^}]*)\}/)?.[1] || '';
+  includes(working, 'background: #22c55e');
+});
+
+test('polish / css', 'working friend card and running friend task use green highlights', () => {
+  const card = STYLE_CSS.match(/\.friend-card\.working\s*\{([^}]*)\}/)?.[1] || '';
+  includes(card, 'border-color: hsl(120, 60%, 40%)');
+  includes(card, 'background: hsl(120, 73%, 93%)');
+  const task = STYLE_CSS.match(/\.friend-task\.running\s*\{([^}]*)\}/)?.[1] || '';
+  includes(task, 'border-color: hsl(120, 60%, 45%)');
+  includes(task, 'background: hsl(120, 73%, 95%)');
+});
+
+test('polish / css', 'Friends own panel and friend cards reuse the flat bordered app surfaces', () => {
+  const own = STYLE_CSS.match(/\.friends-own\s*\{([^}]*)\}/)?.[1] || '';
+  includes(own, 'border: var(--border-standard)');
+  includes(own, 'background: var(--background2)');
+  const card = STYLE_CSS.match(/\.friend-card\s*\{([^}]*)\}/)?.[1] || '';
+  includes(card, 'border: var(--border-standard)');
+  includes(card, 'background: var(--background3)');
+});
+
+test('polish / css', 'friend progress rings animate smoothly and align numbers', () => {
+  const fill = STYLE_CSS.match(/\.friend-ring-fill\s*\{([^}]*transition[^}]*)\}/)?.[1] || '';
+  includes(fill, 'transition: stroke-dasharray 0.45s ease');
+  const value = STYLE_CSS.match(/\.friend-ring-value\s*\{([^}]*)\}/)?.[1] || '';
+  includes(value, 'font-variant-numeric: tabular-nums');
+  const track = STYLE_CSS.match(/\.friend-ring-track,\s*\.friend-ring-fill\s*\{([^}]*)\}/)?.[1] || '';
+  includes(track, 'stroke-width: 3.2');
+});
+
+test('polish / css', 'friends modal body and panel never introduce horizontal scroll', () => {
+  const body = STYLE_CSS.match(/#modal:has\(#friends-panel\) \.modal-body\s*\{([^}]*)\}/)?.[1] || '';
+  includes(body, 'overflow-x: hidden');
+  const panel = STYLE_CSS.match(/\.friends-panel\s*\{([^}]*)\}/)?.[1] || '';
+  includes(panel, 'min-width: 0');
+  const friends = STYLE_CSS.match(/\.friends-list\s*\{([^}]*)\}/)?.[1] || '';
+  includes(friends, 'min-width: 0');
+});
+
+test('polish / css', 'friends inputs share standard height, border and focus treatment', () => {
+  const input = STYLE_CSS.match(/\.friends-link-input,\s*\.friends-name-controls input\s*\{([^}]*)\}/)?.[1] || '';
+  includes(input, 'min-height: 2.2rem');
+  includes(input, 'border: 1px solid var(--border-light)');
+  includes(input, 'font-size: var(--font-sm)');
+  const focus = STYLE_CSS.match(/\.friends-name-controls input:focus\s*\{([^}]*)\}/)?.[1] || '';
+  includes(focus, 'border-color: var(--primary)');
+  includes(focus, 'box-shadow:');
+});
+
+test('polish / css', 'friends display-name status sits inline with its indicator', () => {
+  const status = STYLE_CSS.match(/\.friends-name-status\s*\{([^}]*)\}/)?.[1] || '';
+  includes(status, 'display: inline-flex');
+  includes(status, 'align-items: center');
+  includes(status, 'min-height: 1.35rem');
+});
+
+__section('themes / integration');
+
+test('themes / integration', 'index.html links themes.css exactly once', () => {
+  const html = readText('index.html');
+  eq((html.match(/href="themes\.css"/g) || []).length, 1);
+  assert.match(html, /<link rel="stylesheet" href="themes\.css">/);
+});
+
+test('themes / integration', 'themes.css loads after style.css so overrides win', () => {
+  const html = readText('index.html');
+  const stylePos = html.indexOf('href="style.css"');
+  const themesPos = html.indexOf('href="themes.css"');
+  ok(stylePos !== -1 && themesPos !== -1, 'both stylesheets linked');
+  ok(stylePos < themesPos, 'themes.css comes after style.css');
+});
+
+test('themes / integration', 'index.html keeps theme presentation in the external stylesheet', () => {
+  const html = readText('index.html');
+  eq(/<style[\s>]/i.test(html), false, 'no inline style block');
+  eq(/data-theme=/.test(html), false, 'legacy theme attribute is applied at runtime');
+  eq(/data-color=/.test(html), false, 'colour palette attribute is applied at runtime');
+  eq(/data-style=/.test(html), false, 'styling attribute is applied at runtime');
+  eq(/onclick\s*=/.test(html), false, 'no inline handlers for the style button');
+});
+
+test('themes / integration', 'header markup includes a single Settings button with a helpful title', () => {
+  const html = readText('index.html');
+  eq((html.match(/id="btn-style"/g) || []).length, 1);
+  const button = html.match(/<button[^>]*id="btn-style"[^>]*>[^<]*<\/button>/)?.[0] || '';
+  includes(button, 'class="btn"');
+  includes(button, 'title="Open settings."');
+  includes(button, '>Settings</button>');
+});
+
+test('themes / integration', 'Settings button sits with the other header actions, before the auth controls', () => {
+  const html = readText('index.html');
+  const header = html.slice(html.indexOf('<header>'), html.indexOf('</header>'));
+  includes(header, 'id="btn-style"');
+  ok(header.indexOf('id="btn-friends"') < header.indexOf('id="btn-style"'), 'Settings after Friends');
+  ok(header.indexOf('id="btn-style"') < header.indexOf('id="btn-signup"'), 'Settings before Save progress');
+  ok(header.indexOf('id="btn-style"') < header.indexOf('id="btn-open-login"'), 'Settings before Log in');
+});
+
+test('themes / integration', 'document head keeps language, viewport and initial theme-color metadata', () => {
+  const html = readText('index.html');
+  includes(html, '<html lang="en">');
+  includes(html, '<meta name="viewport" content="width=device-width, initial-scale=1.0">');
+  includes(html, '<meta name="theme-color" content="#d1d1d1">');
+});
+
+test('themes / integration', 'service worker cache name was bumped for the new theme assets', () => {
+  const sw = readText('service-worker.js');
+  const match = sw.match(/const CACHE_NAME = "time-manager-shell-v(\d+)"/);
+  ok(match, 'cache name present');
+  ok(Number(match[1]) >= 5, `cache version ${match[1]} is at least v5`);
+});
+
+test('themes / integration', 'service worker precaches themes.css and the core theme module', () => {
+  const sw = readText('service-worker.js');
+  includes(sw, '"./themes.css"');
+  includes(sw, '"./src/core/theme.js"');
+});
+
+test('themes / integration', 'service worker precaches the io and ui theme modules', () => {
+  const sw = readText('service-worker.js');
+  includes(sw, '"./src/io/theme.js"');
+  includes(sw, '"./src/ui/theme.js"');
+});
+
+test('themes / integration', 'service worker precache lists themes.css right after style.css', () => {
+  const sw = readText('service-worker.js');
+  ok(sw.indexOf('"./style.css"') < sw.indexOf('"./themes.css"'), 'theme overrides load after base CSS');
+});
+
+test('themes / integration', 'every theme-related service worker entry exists on disk', () => {
+  for (const rel of ['themes.css', 'src/core/theme.js', 'src/io/theme.js', 'src/ui/theme.js']) {
+    ok(existsSync(P(rel)), rel + ' exists');
+  }
+});
+
+test('themes / integration', 'main.js calls initTheme exactly once during boot', () => {
+  const src = readText('src/main.js');
+  eq((src.match(/\binitTheme\s*\(/g) || []).length, 1, 'single initTheme call');
+  eq((src.match(/import\s*\{[^}]*\binitTheme\b[^}]*\}\s*from\s*"\.\/ui\/theme\.js"/g) || []).length, 1, 'single import');
+});
+
+test('themes / integration', 'ui/theme wires the button and panel events exactly once with only a scoped slider keydown listener', () => {
+  const src = readText('src/ui/theme.js');
+  eq((src.match(/getElementById\("btn-style"\)\?\.addEventListener\("click"/g) || []).length, 1, 'one button listener');
+  eq((src.match(/const modalBody = document\.getElementById\("modal-body"\)/g) || []).length, 1, 'one modal body lookup');
+  eq((src.match(/modalBody\?\.addEventListener\("click"/g) || []).length, 1, 'one delegated panel click listener');
+  eq((src.match(/modalBody\?\.addEventListener\("input"/g) || []).length, 1, 'one delegated padding slider listener');
+  eq((src.match(/modalBody\?\.addEventListener\("keydown"/g) || []).length, 1, 'one scoped styling slider keydown listener');
+  eq((src.match(/document\.addEventListener\("keydown"/g) || []).length, 0, 'no global keyboard shortcut listener in settings');
+  eq(/\bhandleStyleKeys\b/.test(src), false, 'shortcut handler removed');
+});
+
+test('themes / integration', 'new theme files contain no leftover TODO or placeholder markers', () => {
+  for (const rel of ['themes.css', 'src/core/theme.js', 'src/io/theme.js', 'src/ui/theme.js']) {
+    const src = readText(rel);
+    eq(/\bTODO\b|\bFIXME\b|PLACEHOLDER/i.test(src), false, `${rel} clean`);
+  }
+});
+
+test('themes / integration', 'style picker modal keeps the shared footer Close action usable', () => {
+  const src = readText('src/ui/theme.js');
+  includes(src, 'title: "Settings"');
+  includes(src, 'submitLabel: "Close"');
+  includes(src, 'document.getElementById("modal-cancel")');
+  includes(src, 'cancel.style.display = "none"');
+});
+
+test('themes / integration', './themes.css is included in the suite file list and parses as CSS with no stray backticks', () => {
+  ok(V2_FILES.includes('themes.css'));
+  eq(THEMES_CSS.includes('`'), false, 'no template-literal residue');
 });
 
 /* ------------------------------------------------------------- run all */

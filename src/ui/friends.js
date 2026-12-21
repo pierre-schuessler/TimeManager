@@ -1,7 +1,8 @@
-// Friends UI: modal panel showing your QR code + copyable invite link,
-// display-name editing, and the live friend list (working status, progress
-// per scale, per-task breakdown, statistics). Friends are added by opening
-// an invite link (shared as a message link or scanned from the QR code).
+// Friends UI: a dedicated Friends modal showing your QR code + copyable
+// invite link and the live friend list (working status, progress per scale,
+// per-task breakdown). Friends are added by opening an invite link (shared as
+// a message link or scanned from the QR code). The display-name editor lives
+// separately in the Settings modal's Profile tab; ui/theme.js mounts it here.
 // Friends data comes only from the io friends service via app.friends.
 
 import { app } from "./context.js";
@@ -29,6 +30,8 @@ import { openLogin, openSignup } from "./auth-modals.js";
 
 let panelUnsub = null;
 let panelModalOpen = false;
+let nameEditorUnsub = null;
+let nameEditorMounted = false;
 let nameDraft = null;
 let addMessage = "";
 let addError = false;
@@ -131,7 +134,11 @@ function resetNameState() {
   nameMessage = "";
 }
 
-function handleFriendsModalClosed() {
+export function isFriendsPanelMounted() {
+  return panelModalOpen;
+}
+
+export function unmountFriendsPanel() {
   if (!panelModalOpen) return;
   panelModalOpen = false;
   if (panelUnsub) {
@@ -141,8 +148,117 @@ function handleFriendsModalClosed() {
   addMessage = "";
   addError = false;
   copyMessage = "";
-  resetNameState();
   try { friendsService()?.setPanelOpen(false); } catch {}
+}
+
+export function refreshFriendsPanel() {
+  if (panelModalOpen) repaint();
+}
+
+export function mountFriendsPanel(options = {}) {
+  const service = friendsService();
+  const { message = "", isError = false, reset = true } = options || {};
+  panelModalOpen = true;
+  if (reset) {
+    addMessage = message;
+    addError = isError;
+    copyMessage = "";
+  }
+  if (panelUnsub) {
+    try { panelUnsub(); } catch {}
+    panelUnsub = null;
+  }
+  if (service) {
+    panelUnsub = service.subscribe(() => repaint());
+    try { service.setPanelOpen(true); } catch {}
+  }
+  repaint();
+}
+
+export function isDisplayNameEditorMounted() {
+  return nameEditorMounted;
+}
+
+export function unmountDisplayNameEditor() {
+  if (!nameEditorMounted) return;
+  nameEditorMounted = false;
+  if (nameEditorUnsub) {
+    try { nameEditorUnsub(); } catch {}
+    nameEditorUnsub = null;
+  }
+  resetNameState();
+  const host = document.getElementById("profile-name-panel");
+  if (host) host.innerHTML = "";
+}
+
+export function refreshDisplayNameEditor() {
+  if (nameEditorMounted) repaintNameEditor();
+}
+
+export function mountDisplayNameEditor(options = {}) {
+  const service = friendsService();
+  const { reset = true } = options || {};
+  nameEditorMounted = true;
+  if (reset) resetNameState();
+  if (nameEditorUnsub) {
+    try { nameEditorUnsub(); } catch {}
+    nameEditorUnsub = null;
+  }
+  if (service) {
+    nameEditorUnsub = service.subscribe(() => repaintNameEditor());
+  }
+  repaintNameEditor();
+}
+
+function renderNameField(state) {
+  if (!state || !state.uid || state.status !== "ready") return "";
+  const profile = state.profile || {};
+  nameDraft = nameDraft === null ? (profile.displayName || "") : nameDraft;
+  return `<div class="friends-name-row" id="profile-name-row">
+    <label class="friends-label" for="friends-display-name-input">Display name</label>
+    <div class="friends-name-controls">
+      <input type="text" id="friends-display-name-input" maxlength="${MAX_DISPLAY_NAME_LENGTH}" value="${escapeHtml(nameDraft)}" aria-label="Display name" autocomplete="off">
+      <span class="friends-name-status${nameStatus === "error" ? " friends-error" : ""}" id="friends-name-status" role="status" aria-live="polite" aria-label="${escapeHtml(nameStatusLabel())}" data-state="${nameStatus}">${renderNameStatusInner()}</span>
+    </div>
+  </div>`;
+}
+
+function repaintNameEditor() {
+  if (!nameEditorMounted) return;
+  const state = friendsService()?.getState() || null;
+  const host = document.getElementById("profile-name-panel");
+  if (!host) return;
+  if (!state || !state.uid || state.status !== "ready") {
+    resetNameState();
+    host.innerHTML = "";
+    return;
+  }
+  // Repainting replaces the input; keep focus/caret in the name field while
+  // the user is typing and a live friend update arrives.
+  const active = document.activeElement;
+  const restoreNameFocus = !!active && active.id === "friends-display-name-input"
+    && (typeof host.contains === "function" ? host.contains(active) : true);
+  let caretStart = null;
+  let caretEnd = null;
+  if (restoreNameFocus) {
+    try {
+      caretStart = active.selectionStart;
+      caretEnd = active.selectionEnd;
+    } catch {}
+  }
+  host.innerHTML = renderNameField(state);
+  wireNameEditor(state, host);
+  if (restoreNameFocus) {
+    const input = host.querySelector("#friends-display-name-input");
+    if (input) {
+      try {
+        input.focus();
+        if (caretStart !== null && typeof input.setSelectionRange === "function") {
+          input.setSelectionRange(caretStart, caretEnd);
+        }
+      } catch {}
+    }
+  }
 }
 
 function repaint() {
@@ -271,7 +387,7 @@ function renderStreakBadge(streak, completion = false) {
 }
 
 function renderFriendCard(friend, now) {
-  const pub = friend.public;
+  const pub = friend.data;
   const uid = escapeHtml(friend.uid);
   const status = describeFriendStatus(pub, now);
   const displayName = pub ? escapeHtml(pub.displayName) : "Friend";
@@ -293,7 +409,7 @@ function renderFriendCard(friend, now) {
           </div>
           <button type="button" class="btn btn-secondary btn-sm friend-remove-btn" data-action="remove-friend" data-friend-uid="${uid}">Remove</button>
         </div>
-        ${errorHtml || `<p class="friend-share-note">No progress shared yet.</p>`}
+        ${errorHtml || `<p class="friend-share-note">No progress available yet.</p>`}
       </div>`;
   }
 
@@ -441,7 +557,6 @@ function renderContent(state) {
   } catch (error) {
     qrHtml = `<div class="friends-error">QR code unavailable: ${escapeHtml(error?.message || "payload too long")}</div>`;
   }
-  nameDraft = nameDraft === null ? profile.displayName : nameDraft;
 
   const friends = state.friends || [];
   const now = Date.now();
@@ -465,13 +580,6 @@ function renderContent(state) {
         </div>
         ${copyMessage ? `<div class="friends-copy-status" id="friends-copy-status">${escapeHtml(copyMessage)}</div>` : `<div class="friends-copy-status" id="friends-copy-status"></div>`}
       </div>
-      <div class="friends-name-row">
-        <label class="friends-label" for="friends-display-name-input">Display name</label>
-        <div class="friends-name-controls">
-          <input type="text" id="friends-display-name-input" maxlength="${MAX_DISPLAY_NAME_LENGTH}" value="${escapeHtml(nameDraft)}" aria-label="Display name" autocomplete="off">
-          <span class="friends-name-status${nameStatus === "error" ? " friends-error" : ""}" id="friends-name-status" role="status" aria-live="polite" aria-label="${escapeHtml(nameStatusLabel())}" data-state="${nameStatus}">${renderNameStatusInner()}</span>
-        </div>
-      </div>
     </div>
 
     ${addMessage ? `<div class="friends-add-status ${addError ? "friends-error" : ""}" id="friends-add-status">${escapeHtml(addMessage)}</div>` : `<div class="friends-add-status" id="friends-add-status"></div>`}
@@ -484,11 +592,11 @@ function renderContent(state) {
 }
 
 async function saveDisplayName(service, clean, seq) {
-  if (!service || !panelModalOpen) return;
+  if (!service || !nameEditorMounted) return;
   const state = service.getState?.();
   if (!state || !state.uid || state.status !== "ready") return;
   const result = await service.updateDisplayName(clean);
-  if (!panelModalOpen || seq !== nameSaveSeq) return;
+  if (!nameEditorMounted || seq !== nameSaveSeq) return;
   const after = service.getState?.();
   if (!after || !after.uid || after.status !== "ready") return;
   if (result?.ok) {
@@ -507,42 +615,11 @@ async function saveDisplayName(service, clean, seq) {
   }
 }
 
-function wirePanel(state) {
+function wireNameEditor(state, host) {
+  if (!state || !state.uid || state.status !== "ready") return;
   const service = friendsService();
-  const panel = document.getElementById("friends-panel");
-  if (!panel) return;
-
-  if (!state || !state.uid || state.status === "signed-out") {
-    panel.querySelector("#friends-login-btn")?.addEventListener("click", () => {
-      closeModal("modal");
-      openLogin();
-    });
-    panel.querySelector("#friends-signup-btn")?.addEventListener("click", () => {
-      closeModal("modal");
-      openSignup();
-    });
-    return;
-  }
-  if (state.status === "error") {
-    panel.querySelector("#friends-retry-btn")?.addEventListener("click", async () => {
-      const user = app.auth?.currentUser?.() || null;
-      if (user) await service.activate(user);
-      repaint();
-    });
-    return;
-  }
-  if (state.status !== "ready") return;
-
   const profile = state.profile || {};
-  const inviteUrl = buildInviteLinkFor(profile);
-
-  panel.querySelector("#friends-copy-link")?.addEventListener("click", async () => {
-    const ok = await copyText(inviteUrl);
-    copyMessage = ok ? "Link copied! Send it to a friend." : "Clipboard unavailable — select the link above and copy it.";
-    repaint();
-  });
-
-  const nameInput = panel.querySelector("#friends-display-name-input");
+  const nameInput = host.querySelector("#friends-display-name-input");
   nameInput?.addEventListener("input", () => {
     if (!nameInput) return;
     nameDraft = nameInput.value;
@@ -581,6 +658,42 @@ function wirePanel(state) {
       nameSaveTimer = null;
       saveDisplayName(service, clean, seq);
     }, NAME_SAVE_DELAY);
+  });
+}
+
+function wirePanel(state) {
+  const service = friendsService();
+  const panel = document.getElementById("friends-panel");
+  if (!panel) return;
+
+  if (!state || !state.uid || state.status === "signed-out") {
+    panel.querySelector("#friends-login-btn")?.addEventListener("click", () => {
+      closeModal("modal");
+      openLogin();
+    });
+    panel.querySelector("#friends-signup-btn")?.addEventListener("click", () => {
+      closeModal("modal");
+      openSignup();
+    });
+    return;
+  }
+  if (state.status === "error") {
+    panel.querySelector("#friends-retry-btn")?.addEventListener("click", async () => {
+      const user = app.auth?.currentUser?.() || null;
+      if (user) await service.activate(user);
+      repaint();
+    });
+    return;
+  }
+  if (state.status !== "ready") return;
+
+  const profile = state.profile || {};
+  const inviteUrl = buildInviteLinkFor(profile);
+
+  panel.querySelector("#friends-copy-link")?.addEventListener("click", async () => {
+    const ok = await copyText(inviteUrl);
+    copyMessage = ok ? "Link copied! Send it to a friend." : "Clipboard unavailable — select the link above and copy it.";
+    repaint();
   });
 
   // Reuse the same ring-to-bar morph animation and hover/collapse behavior as
@@ -636,31 +749,20 @@ async function copyText(text) {
 }
 
 export function openFriends(options = {}) {
-  const service = friendsService();
+  const modal = document.getElementById("modal");
+  if (modal?.classList.contains("active")) closeModal("modal");
   const { message = "", isError = false } = options || {};
-  panelModalOpen = true;
-  addMessage = message;
-  addError = isError;
-  copyMessage = "";
-  resetNameState();
-  if (panelUnsub) {
-    try { panelUnsub(); } catch {}
-    panelUnsub = null;
-  }
-  if (service) {
-    panelUnsub = service.subscribe(() => repaint());
-    try { service.setPanelOpen(true); } catch {}
-  }
   showModal({
     title: "Friends",
-    bodyHtml: `<div id="friends-panel" class="friends-panel"></div>`,
+    bodyHtml: '<div id="friends-panel" class="friends-panel"></div>',
     submitLabel: "Close",
     onSubmit: () => closeModal("modal"),
-    onClose: handleFriendsModalClosed,
+    onClose: () => unmountFriendsPanel(),
   });
   const cancel = document.getElementById("modal-cancel");
   if (cancel) cancel.style.display = "none";
-  repaint();
+  mountFriendsPanel({ message, isError, reset: true });
+  return true;
 }
 
 /** The playful modal shown when someone opens their own friend link. */
@@ -717,7 +819,7 @@ export async function handleFriendLink() {
   } else {
     result = await service?.addFriend?.(code);
     if (result?.ok) {
-      const name = result.friend?.public?.displayName || formatFriendCode(code);
+      const name = result.friend?.data?.displayName || formatFriendCode(code);
       addMessage = `Added ${name} to your friends.`;
       addError = false;
     } else {

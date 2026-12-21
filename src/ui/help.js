@@ -33,7 +33,7 @@ export function openHelp() {
 
         <h4 style="margin-bottom: 5px;">Friends</h4>
         <p style="margin-top: 0; font-size: 0.95em;">
-          Sign in to connect with friends. Open the Friends panel from the header to see a QR code and an invite link you can copy. Send the link to a friend through a messaging service, or let them scan the QR code with their phone camera to open it: when they open your link, you are added to each other's friend lists. Opening your own link just reminds you that you can't befriend yourself.<br>While a timer is running, friends can see what you are working on and how your tasks, time scales, and statistics are progressing. Updates are only sent when a timer starts or stops, and only while you have friends or the Friends panel open.
+          Sign in to connect with friends. Open the <strong>Friends</strong> button in the header to see a QR code and an invite link you can copy. Send the link to a friend through a messaging service, or let them scan the QR code with their phone camera to open it: when they open your link, you are added to each other's friend lists. Opening your own link just reminds you that you can't befriend yourself.<br>While the Friends modal is open, friends can see what you are working on and how your tasks, time scales, and statistics are progressing by reading your own data directly — there is no separate public snapshot to publish. Your display name is stored with your settings and can be edited under <strong>Settings → Profile</strong>.
         </p>
 
         <h4 style="margin-bottom: 5px;">Resetting</h4>

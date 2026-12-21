@@ -10,6 +10,8 @@ import {
   resetFirebaseStats,
 } from "./io/firebase.js";
 import { initDebugView, syncDebugView } from "./ui/debug.js";
+import { initTheme, getActiveTheme, applyTheme, openSettingsPanel } from "./ui/theme.js";
+import { themesEqual } from "./core/theme.js";
 import { createAuthService } from "./io/auth.js";
 import { createStore } from "./io/store.js";
 import { createFriendsService } from "./io/friends.js";
@@ -137,11 +139,19 @@ async function giveUp() {
 
 let bootstrapped = false;
 
+function syncThemeFromStore() {
+  const stored = app.store?.getSection("theme");
+  if (!stored) return;
+  if (themesEqual(getActiveTheme(), stored)) return;
+  applyTheme(stored, { persist: false });
+}
+
 async function handleSession(user) {
   syncDebugView(user);
   // Drop any session tied to the previous user/local data before switching.
   resetTimerSession();
   await app.store.activate(user);
+  syncThemeFromStore();
   await app.store.ensureSection("statistics");
   await app.friends?.activate(user);
   renderAll();
@@ -165,6 +175,7 @@ async function handleSession(user) {
 }
 
 async function boot() {
+  initTheme();
   const sdk = initFirebase();
   initDebugView({
     getStats: getFirebaseStats,
@@ -173,14 +184,7 @@ async function boot() {
   });
   const store = createStore({ storage: window.localStorage, sdk });
   app.store = store;
-  app.friends = createFriendsService({
-    sdk,
-    getPublicSnapshot: () => ({
-      tasks: tasksMap(),
-      scales: scalesMap(),
-      statistics: app.store?.getSection("statistics") || {},
-    }),
-  });
+  app.friends = createFriendsService({ sdk });
 
   const auth = createAuthService({
     sdk,
@@ -207,6 +211,8 @@ async function boot() {
   app.actions.openFocusedTask = openFocusedTask;
   app.actions.closeFocusedTask = closeFocusedTask;
   app.actions.openSignup = openSignup;
+  app.actions.openLogin = openLogin;
+  app.actions.openSettings = openSettingsPanel;
 
   const renderEverything = () => {
     renderTasks();
@@ -216,13 +222,10 @@ async function boot() {
   };
 
   store.onChange((_state, meta) => {
-    // Publish the public friend snapshot after real data changes only, and
-    // only for users who actually use friends (or have the panel open).
-    // Timer ticks stage in memory ("stage") and never trigger a publish.
     const source = meta?.source;
-    if (source !== "session" && source !== "stage") {
-      app.friends?.publishPublicIfNeeded?.();
-    }
+    // Follow the active backend's theme (local when signed out, Firebase when
+    // signed in/live-updated) without writing it back.
+    syncThemeFromStore();
     if (!bootstrapped) return;
     // Local writes are followed by targeted renders in their own handlers
     // (and incremental updates on each timer tick). Rebuilding every view

@@ -3,8 +3,9 @@
 // localStorage), loads sections/agenda days lazily on cache miss, and
 // notifies subscribers on local writes and remote snapshots.
 //
-// State shape: { tasks, timeScales, statistics, agendaDays }
+// State shape: { tasks, timeScales, statistics, theme, agendaDays }
 //   - tasks/timeScales/statistics: section maps (statistics is null until loaded)
+//   - theme: normalized { color, style, padding } preference
 //   - agendaDays: null until the first day is ensured; then
 //     { "YYYY/MM/DD": { "HH:MM": slot } }
 // getSection('agenda') additionally exposes a per-day view (null while the
@@ -18,10 +19,12 @@ import {
 } from "../core/tasks.js";
 import { pruneLeadingZeroStats } from "../core/stats.js";
 import { dashKey, slashKey } from "../core/dates.js";
+import { normalizeTheme, DEFAULT_THEME } from "../core/theme.js";
+import { decodeTheme } from "./theme.js";
 import { createLocalBackend, cleanTask, cleanTasks, migrateAgendaValue } from "./local-backend.js";
 import { createFirebaseBackend, normalizeSdk } from "./firebase-backend.js";
 
-const SECTIONS = ["timeScales", "tasks", "statistics"];
+const SECTIONS = ["timeScales", "tasks", "statistics", "theme"];
 
 function defaultTimeScales() {
   const id = crypto.randomUUID();
@@ -53,6 +56,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     tasks: null,
     timeScales: null,
     statistics: null,
+    theme: null,
     agendaDays: null,
     agendaLoaded: false,
   };
@@ -123,6 +127,9 @@ export function createStore({ storage = null, sdk = null } = {}) {
     } else if (section === "statistics") {
       cache.statistics = value && typeof value === "object" ? value : {};
       pruneLeadingZeroStats(cache.statistics);
+    } else if (section === "theme") {
+      const decoded = decodeTheme(value);
+      cache.theme = decoded.valid ? decoded.theme : DEFAULT_THEME;
     }
     return cache[section];
   }
@@ -132,6 +139,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       tasks: cache.tasks,
       timeScales: cache.timeScales,
       statistics: cache.statistics,
+      theme: cache.theme,
       agenda: cache.agendaLoaded ? cache.agendaDays : null,
       agendaDays: cache.agendaDays,
     };
@@ -304,6 +312,14 @@ export function createStore({ storage = null, sdk = null } = {}) {
       } else if (cache.statistics !== null) {
         cache.statistics = {};
       }
+    } else if (section === "theme") {
+      const decoded = decodeTheme(value);
+      if (decoded.valid) {
+        cache.theme = decoded.theme;
+        if (decoded.legacy) migratedSections.theme = decoded.theme;
+      } else {
+        cache.theme = DEFAULT_THEME;
+      }
     }
 
     await persistMigratedSections(migratedSections);
@@ -379,10 +395,12 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.tasks = null;
       cache.timeScales = null;
       cache.statistics = null;
+      cache.theme = null;
       cache.agendaDays = null;
       cache.agendaLoaded = false;
       await loadSectionIntoCache("timeScales");
       await loadSectionIntoCache("tasks");
+      await loadSectionIntoCache("theme");
       if (session) startRemote();
       notify({ source: "session" });
     });
@@ -402,6 +420,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     if (data.timeScales !== undefined) cache.timeScales = normalizeScales(data.timeScales);
     if (data.tasks !== undefined) cache.tasks = normalizeTasks(data.tasks, cache.timeScales);
     if (data.statistics !== undefined) cache.statistics = data.statistics;
+    if (data.theme !== undefined) cache.theme = normalizeTheme(data.theme);
     if (data.agenda !== undefined && data.agenda && typeof data.agenda === "object") {
       const days = {};
       for (const [y, months] of Object.entries(data.agenda)) {
@@ -419,11 +438,31 @@ export function createStore({ storage = null, sdk = null } = {}) {
       else if (!cache.timeScalesPersisted && cache.timeScales) payload.timeScales = cache.timeScales;
       if (data.tasks !== undefined) payload.tasks = cleanTasks(cache.tasks || {});
       if (data.statistics !== undefined) payload.statistics = cache.statistics;
+      if (data.theme !== undefined) payload.theme = cache.theme;
       if (data.agendaDays !== undefined) payload.agenda = data.agendaDays;
       await backend.saveAll(payload);
       if (payload.timeScales !== undefined) cache.timeScalesPersisted = true;
     });
     notify();
+  }
+
+  /**
+   * Persist the appearance preference to the active backend: localStorage
+   * while signed out (written synchronously so the UI reads it immediately)
+   * and Firebase `users/{uid}/settings/theme` while signed in.
+   */
+  function saveTheme(value) {
+    const theme = normalizeTheme(value);
+    cache.theme = theme;
+    if (!session) {
+      // The local backend's theme branch writes synchronously before returning.
+      const write = local.saveSection("theme", theme);
+      notify();
+      return write;
+    }
+    const write = enqueue(() => backend.saveSection("theme", theme));
+    notify();
+    return write;
   }
 
   async function saveTask(task) {
@@ -537,6 +576,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
         tasks: cleanTasks(snapshot.tasks || {}),
         statistics: snapshot.statistics || {},
         agenda: treeForDays(snapshot.agendaDays || unnestTree(snapshot.agenda)),
+        theme: normalizeTheme(snapshot.theme),
       };
       if (Object.keys(payload.timeScales).length === 0) payload.timeScales = defaultTimeScales();
       // Normalize tasks against the migrated scales before writing.
@@ -551,6 +591,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.timeScales = payload.timeScales;
       cache.tasks = normalizeTasks(payload.tasks, payload.timeScales);
       cache.statistics = payload.statistics;
+      cache.theme = payload.theme;
       cache.timeScalesPersisted = true;
       cache.agendaDays = unnestTree(payload.agenda);
       cache.agendaLoaded = true;
@@ -580,6 +621,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     ensureAgendaDay,
     ensureAgendaRange,
     saveAll,
+    saveTheme,
     saveTask,
     saveSubtask,
     saveAgendaDays,
