@@ -66,6 +66,7 @@ export function createFakeFirebaseSdk(options = {}) {
   };
   let uidCounter = options.uidStart ?? 1;
   let currentUser = null;
+  let deferredAuthUser = options.deferredAuthUser ? { ...options.deferredAuthUser } : null;
 
   const nowMs = typeof options.nowMs === 'function' ? options.nowMs : () => Date.now();
 
@@ -258,6 +259,13 @@ export function createFakeFirebaseSdk(options = {}) {
       notifyAuth();
       return Promise.resolve();
     },
+    restorePersistedUser() {
+      if (!deferredAuthUser) return Promise.resolve();
+      currentUser = { ...deferredAuthUser };
+      deferredAuthUser = null;
+      notifyAuth();
+      return Promise.resolve();
+    },
     addAccount(email, password, uid = `uid-${uidCounter++}`) {
       accounts.set(String(email).toLowerCase(), { email: String(email), password: String(password), uid });
       return uid;
@@ -290,6 +298,11 @@ export function createFakeFirebaseSdk(options = {}) {
     onAuthStateChanged(authInstance, callback) {
       calls.onAuthStateChanged.push(authInstance);
       authListeners.add(callback);
+      if (deferredAuthUser) {
+        // Simulate Firebase restoring a persisted session asynchronously:
+        // currentUser is null until restorePersistedUser() is called.
+        return () => authListeners.delete(callback);
+      }
       Promise.resolve().then(() => {
         if (!authListeners.has(callback)) return;
         Promise.resolve(callback(currentUser ? { ...currentUser } : null)).catch((error) => errors.push(error));

@@ -141,7 +141,7 @@ Existing `tasks`, `timeScales`, `statistics`, and `agenda` rules continue to app
 
 ## Firebase debug panel
 
-`ui/debug.js` renders a small fixed panel showing live Firebase SDK call counts (`get`, `set`, `update`, `onValue`), active listeners, snapshot events, and recent operations. It opens only when the signed-in account's normalized email (trimmed, lowercased) has a SHA-256 hash listed in `src/debug-config.js`, and it closes on logout. `core/sha256.js` provides the synchronous hash helper.
+`ui/debug.js` renders a small fixed panel showing live Firebase SDK call counts (`get`, `set`, `update`, `onValue`), active listeners, snapshot events, and recent operations. It is available only when the signed-in account's normalized email (trimmed, lowercased) has a SHA-256 hash listed in `src/debug-config.js`: those accounts see an extra Debug button in the top bar, and the panel stays closed until that button is pressed (pressing it again toggles the panel). Both button and panel are removed on logout. `core/sha256.js` provides the synchronous hash helper.
 
 ## File layout
 

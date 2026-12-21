@@ -1394,6 +1394,14 @@ table > * {
   }
 }
 
+/* Until the first auth state resolves, keep the static markup's logged-out
+   auth buttons out of sight so a signed-in boot never flashes them. */
+html:not(.app-ready) #btn-signup,
+html:not(.app-ready) #btn-open-login,
+html:not(.app-ready) #profile-menu-wrap {
+    visibility: hidden;
+}
+
 #loading-overlay {
     position: fixed;
     top: 0;

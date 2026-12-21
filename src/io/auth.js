@@ -34,10 +34,12 @@ export function createAuthService({ sdk, onSignedUp = null, onSession = null } =
   if (!sdk) throw new Error("createAuthService requires an sdk (from io/firebase.js)");
 
   let user = sdk.auth?.currentUser ? { ...sdk.auth.currentUser } : null;
+  let hasAuthState = false;
   const listeners = new Set();
   if (onSession) listeners.add(onSession);
 
   const notify = (next) => {
+    hasAuthState = true;
     user = next ? { uid: next.uid, email: next.email } : null;
     for (const listener of [...listeners]) {
       try {
@@ -50,6 +52,8 @@ export function createAuthService({ sdk, onSignedUp = null, onSession = null } =
 
   if (typeof sdk.onAuthStateChanged === "function" && sdk.auth) {
     sdk.onAuthStateChanged(sdk.auth, (next) => notify(next));
+  } else {
+    hasAuthState = true;
   }
 
   async function signUp(email, password) {
@@ -71,16 +75,21 @@ export function createAuthService({ sdk, onSignedUp = null, onSession = null } =
 
   function onSessionSubscribe(listener) {
     listeners.add(listener);
-    // Fire once with the current session so late subscribers sync up.
-    Promise.resolve().then(() => {
-      if (listeners.has(listener)) {
-        try {
-          listener(user);
-        } catch (error) {
-          console.error("auth session listener failed:", error);
+    // Only fire the immediate sync-up once Firebase has reported the initial
+    // auth state. Before that, currentUser may still be null even though a
+    // persisted session is about to be restored, which would flash the
+    // logged-out UI. The first auth-state notification will call the listener.
+    if (hasAuthState) {
+      Promise.resolve().then(() => {
+        if (listeners.has(listener)) {
+          try {
+            listener(user);
+          } catch (error) {
+            console.error("auth session listener failed:", error);
+          }
         }
-      }
-    });
+      });
+    }
     return () => listeners.delete(listener);
   }
 

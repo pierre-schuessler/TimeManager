@@ -2243,6 +2243,31 @@ check('createAuthService validates the sdk, copies the initial user, and tracks 
   eq(seen.at(-1), null, 'onSession saw the sign-out');
 });
 
+check('onSession waits for the first auth state instead of firing a premature logged-out session', async () => {
+  const mod = await v2mod('src/io/auth.js', 'createAuthService');
+  const authCallbacks = [];
+  const sdk = {
+    auth: { currentUser: null },
+    onAuthStateChanged(_auth, callback) {
+      authCallbacks.push(callback);
+      return () => {};
+    },
+  };
+  const svc = mod.createAuthService({ sdk });
+  const seen = [];
+  svc.onSession((user) => seen.push(user));
+  await flushTurns();
+  eq(seen.length, 0, 'no session emitted before Firebase reports the initial auth state');
+  authCallbacks[0]({ uid: 'u1', email: 'a@example.com' });
+  eq(seen.length, 1, 'listener called once when auth state arrives');
+  eq(seen[0]?.uid, 'u1', 'listener receives the restored user');
+  const late = [];
+  svc.onSession((user) => late.push(user));
+  await flushTurns();
+  eq(late.length, 1, 'late subscriber still syncs after auth is ready');
+  eq(late[0]?.uid, 'u1');
+});
+
 check('onSession late subscribers fire once asynchronously, can cancel, and listener failures are isolated', async () => {
   const mod = await v2mod('src/io/auth.js', 'createAuthService');
   const sdk = createFakeFirebaseSdk({
@@ -2523,12 +2548,22 @@ check('debug view panel renders live stats, escapes paths, resets, closes, and c
     const doc = h.document;
     eq(debug.syncDebugView(null), false, 'null user hides panel');
     eq(doc.getElementById('debug-panel'), null, 'no panel for null user');
+    eq(doc.getElementById('btn-debug'), null, 'no debug button for null user');
     eq(debug.syncDebugView({ email: 'nobody@example.com' }, ['deadbeef']), false, 'denied user hides panel');
     eq(doc.getElementById('debug-panel'), null, 'no panel for denied user');
+    eq(doc.getElementById('btn-debug'), null, 'no debug button for denied user');
     const allowedHash = debug.hashEmail('alice@example.com');
-    eq(debug.syncDebugView({ email: ' Alice@Example.com ' }, [allowedHash]), true, 'allowed user shows panel');
+    eq(debug.syncDebugView({ email: ' Alice@Example.com ' }, [allowedHash]), true, 'allowed user gets debug controls');
+    const debugButton = doc.getElementById('btn-debug');
+    ok(debugButton, 'top bar debug button added for the allowed account');
+    ok(debugButton.closest('header'), 'debug button lives in the top bar');
+    eq(debugButton.getAttribute('aria-expanded'), 'false', 'panel starts closed');
+    eq(doc.getElementById('debug-panel'), null, 'panel stays closed until the button is pressed');
+    eq(subscribeCount, 0, 'stats are not subscribed before opening');
+    click(debugButton);
+    eq(debugButton.getAttribute('aria-expanded'), 'true', 'button marks the panel open');
     const panel = doc.getElementById('debug-panel');
-    ok(panel, 'panel appended to the document');
+    ok(panel, 'panel appended after pressing the debug button');
     eq(panel.style.position, 'fixed', 'panel is an overlay');
     includes(panel.textContent, 'Firebase debug');
     includes(panel.textContent, 'get: 2');
@@ -2557,19 +2592,34 @@ check('debug view panel renders live stats, escapes paths, resets, closes, and c
     includes(resetPanel.textContent, 'none');
     click(resetPanel.querySelector('#debug-close'));
     eq(doc.getElementById('debug-panel'), null, 'close removes panel');
+    eq(debugButton.getAttribute('aria-expanded'), 'false', 'close marks the button collapsed');
     eq(unsubscribeCount, 1, 'close unsubscribes stats listener');
     debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
-    ok(doc.getElementById('debug-panel'), 'panel can reopen after close');
+    eq(doc.getElementById('debug-panel'), null, 'sync does not reopen a closed panel');
+    ok(doc.getElementById('btn-debug'), 'debug button remains available after close');
+    click(doc.getElementById('btn-debug'));
+    ok(doc.getElementById('debug-panel'), 'panel can reopen from the debug button');
     eq(subscribeCount, 2, 'reopening subscribes again');
+    click(doc.getElementById('btn-debug'));
+    eq(doc.getElementById('debug-panel'), null, 'toggling the debug button closes the panel');
+    eq(unsubscribeCount, 2, 'toggling closed unsubscribes');
+    click(doc.getElementById('btn-debug'));
+    ok(doc.getElementById('debug-panel'), 'panel open before denial');
     debug.syncDebugView({ email: 'other@example.com' }, [allowedHash]);
     eq(doc.getElementById('debug-panel'), null, 'non-allowlisted sync hides open panel');
-    eq(unsubscribeCount, 2, 'hiding unsubscribes');
+    eq(doc.getElementById('btn-debug'), null, 'non-allowlisted sync removes the debug button');
+    eq(unsubscribeCount, 3, 'hiding unsubscribes');
     debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
+    ok(doc.getElementById('btn-debug'), 'allowed sync restores the debug button');
+    click(doc.getElementById('btn-debug'));
+    ok(doc.getElementById('debug-panel'), 'panel opens again for an allowed user');
     debug.destroyDebugView();
     eq(doc.getElementById('debug-panel'), null, 'destroyDebugView removes panel');
-    eq(unsubscribeCount, 3, 'destroyDebugView unsubscribes');
+    eq(doc.getElementById('btn-debug'), null, 'destroyDebugView removes debug button');
+    eq(unsubscribeCount, 4, 'destroyDebugView unsubscribes');
     debug.initDebugView({ getStats: () => null });
     debug.syncDebugView({ email: 'alice@example.com' }, [allowedHash]);
+    click(doc.getElementById('btn-debug'));
     const nullStatsPanel = doc.getElementById('debug-panel');
     ok(nullStatsPanel && nullStatsPanel.textContent.includes('get: 0'), 'null stats render as zeroes');
     debug.destroyDebugView();
@@ -3903,6 +3953,33 @@ test('ui / boot rendering', 'signed-in boot shows the account email + Log out, h
   });
 });
 
+test('ui / boot rendering', 'signed-in boot keeps the loader up until Firebase restores the session, avoiding a logged-out flash', async () => {
+  await withApp({
+    waitForReady: false,
+    firebase: {
+      deferredAuthUser: { uid: 'u9', email: 'r@example.com' },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { rt1: mkTask('rt1', 'Remote task', 1800) } } } },
+    },
+  }, async (h) => {
+    const doc = h.document;
+    const root = doc.documentElement;
+    eq(doc.getElementById('loading-overlay').classList.contains('hidden'), false,
+      'loader stays visible while the auth state is unknown');
+    eq(root.classList.contains('app-ready'), false, 'app is not marked ready before the session resolves');
+    eq(doc.getElementById('btn-profile'), null, 'no signed-in or signed-out header rendered yet');
+    eq(qa(doc, '.time-scale[data-scale-id]').length, 0, 'no data rendered before the session resolves');
+    includes(STYLE_CSS_CLEAN, 'html:not(.app-ready) #btn-signup');
+    includes(STYLE_CSS_CLEAN, 'html:not(.app-ready) #btn-open-login');
+    await h.sdk.restorePersistedUser();
+    await h.settle(14);
+    eq(root.classList.contains('app-ready'), true, 'app marked ready after auth resolves');
+    eq(doc.getElementById('loading-overlay').classList.contains('hidden'), true, 'loader hidden after auth resolves');
+    ok(doc.getElementById('btn-profile'), 'signed-in profile control rendered');
+    eq(doc.getElementById('btn-signup'), null, 'static logged-out signup button removed');
+    ok(cardOf(h, 'rt1')?.textContent.includes('Remote task'), 'signed-in data rendered');
+  });
+});
+
 test('ui / boot rendering', 'boots without navigator.serviceWorker and does not throw', async () => {
   await withApp({ serviceWorker: false }, async (h) => {
     eq(h.swRegistrations.length, 0);
@@ -3961,9 +4038,10 @@ test('ui / static files', 'PWA metadata, icons, audio and offline page stay cons
 
 __section('ui / debug panel');
 
-test('ui / debug panel', 'only allowlisted accounts see the live Firebase stats panel; reset and close work', async () => {
+test('ui / debug panel', 'only allowlisted accounts get the top-bar Debug button; the panel opens only on press and reset/close work', async () => {
   await withApp({}, async (h) => {
     eq(h.document.getElementById('debug-panel'), null, 'signed-out boot has no debug panel');
+    eq(h.document.getElementById('btn-debug'), null, 'signed-out boot has no debug button');
   });
   await withApp({
     firebase: {
@@ -3972,6 +4050,7 @@ test('ui / debug panel', 'only allowlisted accounts see the live Firebase stats 
     },
   }, async (h) => {
     eq(h.document.getElementById('debug-panel'), null, 'non-allowlisted account has no debug panel');
+    eq(h.document.getElementById('btn-debug'), null, 'non-allowlisted account has no debug button');
   });
   await withApp({
     firebase: {
@@ -3980,8 +4059,16 @@ test('ui / debug panel', 'only allowlisted accounts see the live Firebase stats 
     },
   }, async (h) => {
     const doc = h.document;
+    const debugButton = doc.getElementById('btn-debug');
+    ok(debugButton, 'allowlisted normalized email gets the top-bar debug button');
+    ok(debugButton.closest('header'), 'debug button is in the top bar');
+    eq(debugButton.getAttribute('aria-expanded'), 'false', 'debug panel starts closed');
+    eq(doc.getElementById('debug-panel'), null, 'debug panel is hidden before pressing the button');
+
+    click(debugButton);
     const panel = doc.getElementById('debug-panel');
-    ok(panel, 'allowlisted normalized email shows the debug panel');
+    ok(panel, 'pressing the debug button shows the debug panel');
+    eq(debugButton.getAttribute('aria-expanded'), 'true', 'debug button reflects the open panel');
     includes(panel.textContent, 'Firebase debug');
     includes(panel.textContent, 'get:');
     includes(panel.textContent, 'onValue:');
@@ -4003,21 +4090,33 @@ test('ui / debug panel', 'only allowlisted accounts see the live Firebase stats 
     click(resetPanel.querySelector('#debug-close'));
     await h.settle(1);
     eq(doc.getElementById('debug-panel'), null, 'Close removes the panel');
+    ok(doc.getElementById('btn-debug'), 'debug button stays in the top bar after closing');
+
+    click(doc.getElementById('btn-debug'));
+    await h.settle(1);
+    ok(doc.getElementById('debug-panel'), 'pressing the debug button again reopens the panel');
+    click(doc.getElementById('btn-debug'));
+    await h.settle(1);
+    eq(doc.getElementById('debug-panel'), null, 'pressing the debug button again closes the panel');
   });
 });
 
-test('ui / debug panel', 'the debug panel disappears when an allowlisted account logs out', async () => {
+test('ui / debug panel', 'the debug panel and top-bar button disappear when an allowlisted account logs out', async () => {
   await withApp({
     firebase: {
       user: { uid: 'u9', email: 'pierre@schussler.eu' },
       data: { users: { u9: { timeScales: dailyScale(), tasks: {} } } },
     },
   }, async (h) => {
-    ok(h.document.getElementById('debug-panel'), 'panel visible while allowlisted account is signed in');
+    const debugButton = h.document.getElementById('btn-debug');
+    ok(debugButton, 'debug button visible while allowlisted account is signed in');
+    click(debugButton);
+    ok(h.document.getElementById('debug-panel'), 'panel visible after pressing the button');
     click(h.document.getElementById('btn-profile'));
     click(h.document.getElementById('btn-logout'));
     await h.settle();
     eq(h.document.getElementById('debug-panel'), null, 'panel removed on logout');
+    eq(h.document.getElementById('btn-debug'), null, 'debug button removed on logout');
   });
 });
 

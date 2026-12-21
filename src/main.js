@@ -139,6 +139,10 @@ async function giveUp() {
 
 let bootstrapped = false;
 
+function markAppReady() {
+  document.documentElement?.classList?.add("app-ready");
+}
+
 function syncThemeFromStore() {
   const stored = app.store?.getSection("theme");
   if (!stored) return;
@@ -165,6 +169,7 @@ async function handleSession(user) {
   showGiveUpReminder();
   if (!bootstrapped) {
     bootstrapped = true;
+    markAppReady();
     hideLoading();
   }
   try {
@@ -295,7 +300,14 @@ async function boot() {
   });
 
   auth.onSession((user) => {
-    handleSession(user).catch((error) => console.error("session handling failed:", error));
+    handleSession(user).catch((error) => {
+      console.error("session handling failed:", error);
+      if (!bootstrapped) {
+        bootstrapped = true;
+        markAppReady();
+        hideLoading();
+      }
+    });
   });
 }
 
@@ -309,5 +321,6 @@ if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
 
 boot().catch((error) => {
   console.error("boot failed:", error);
+  markAppReady();
   hideLoading();
 });

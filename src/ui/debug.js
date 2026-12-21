@@ -1,6 +1,8 @@
-// Firebase debug panel. Rendered only when the signed-in account's email
-// hash is listed in DEBUG_EMAIL_HASHES (src/debug-config.js). Shows live SDK
-// call/snapshot counts and the most recent operations.
+// Firebase debug panel. Available only when the signed-in account's email
+// hash is listed in DEBUG_EMAIL_HASHES (src/debug-config.js). Allowlisted
+// accounts get a top-bar Debug button; the panel stays closed until that
+// button is pressed. It shows live SDK call/snapshot counts and the most
+// recent operations.
 
 import { sha256Hex } from "../core/sha256.js";
 import { DEBUG_EMAIL_HASHES } from "../debug-config.js";
@@ -13,6 +15,8 @@ let deps = {
 let unsubscribeStats = null;
 let panelVisible = false;
 let panel = null;
+let debugAllowed = false;
+let debugButton = null;
 
 const escapeHtml = (value) => String(value ?? "")
   .replace(/&/g, "&amp;")
@@ -102,6 +106,55 @@ function hideDebugPanel() {
   }
   panel?.remove();
   panel = null;
+  if (debugButton) {
+    debugButton.setAttribute("aria-expanded", "false");
+    debugButton.title = "Show Firebase debug stats.";
+  }
+}
+
+function openDebugPanel() {
+  if (!debugAllowed) return false;
+  ensurePanel();
+  if (!panelVisible) {
+    panelVisible = true;
+    unsubscribeStats = deps.subscribeStats?.(() => renderStats()) || null;
+  }
+  if (debugButton) {
+    debugButton.setAttribute("aria-expanded", "true");
+    debugButton.title = "Hide Firebase debug stats.";
+  }
+  renderStats();
+  return true;
+}
+
+function toggleDebugPanel() {
+  if (panelVisible) {
+    hideDebugPanel();
+    return false;
+  }
+  return openDebugPanel();
+}
+
+function removeDebugButton() {
+  debugButton?.remove();
+  debugButton = null;
+}
+
+function ensureDebugButton() {
+  if (debugButton && debugButton.isConnected) return debugButton;
+  const headerActions = document.querySelector("header > div:last-child") || document.querySelector("header div");
+  if (!headerActions) return null;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "btn-debug";
+  button.className = "btn";
+  button.textContent = "Debug";
+  button.title = "Show Firebase debug stats.";
+  button.setAttribute("aria-expanded", "false");
+  button.addEventListener("click", () => toggleDebugPanel());
+  headerActions.appendChild(button);
+  debugButton = button;
+  return debugButton;
 }
 
 export function initDebugView(options = {}) {
@@ -110,18 +163,19 @@ export function initDebugView(options = {}) {
 
 export function syncDebugView(user, hashes = DEBUG_EMAIL_HASHES) {
   if (!isDebugEmailAllowed(user?.email, hashes)) {
+    debugAllowed = false;
     hideDebugPanel();
+    removeDebugButton();
     return false;
   }
-  ensurePanel();
-  if (!panelVisible) {
-    panelVisible = true;
-    unsubscribeStats = deps.subscribeStats?.(() => renderStats()) || null;
-  }
-  renderStats();
+  debugAllowed = true;
+  ensureDebugButton();
+  if (panelVisible) renderStats();
   return true;
 }
 
 export function destroyDebugView() {
+  debugAllowed = false;
   hideDebugPanel();
+  removeDebugButton();
 }
