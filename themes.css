@@ -3620,13 +3620,17 @@ html[data-color][data-style] .friend-task .task-progress-list > .task-progress-r
 }
 
 @media (max-width: 600px) {
+    /* Phones keep the compact circles on the title line, immediately to the
+       right of the task name. Only the expanded view takes a full-width row. */
     html[data-color][data-style] .task-title-row > .task-progress-list {
         box-sizing: border-box;
-        flex: 0 1 100%;
-        width: 100%;
-        max-width: 100%;
-        grid-template-columns: repeat(auto-fit, minmax(2.55rem, 1fr));
-        order: 3;
+        flex: 0 1 auto;
+        width: fit-content;
+        min-width: 0;
+        max-width: min(14rem, 100%);
+        grid-template-columns: repeat(auto-fit, 2.55rem);
+        grid-auto-rows: 2.55rem;
+        order: 1;
     }
 
     html[data-color][data-style] .task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded)) {

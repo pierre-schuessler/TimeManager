@@ -1520,12 +1520,13 @@ html {
 
     .task-title-row > .task-progress-list {
         box-sizing: border-box;
-        width: 100%;
+        width: fit-content;
         min-width: 0;
-        max-width: 100%;
-        flex: 0 1 100%;
-        grid-template-columns: repeat(auto-fit, minmax(2.55rem, 1fr));
-        order: 3;
+        max-width: min(14rem, 100%);
+        flex: 0 1 auto;
+        grid-template-columns: repeat(auto-fit, 2.55rem);
+        grid-auto-rows: 2.55rem;
+        order: 1;
     }
 
     .task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded)) {

@@ -11872,19 +11872,26 @@ test('themes / css', 'compact progress circles clear themed row padding and cent
   ok(THEMES_CSS_RAW.indexOf('/* --- Task indicator layout') > stylePaddingPos, 'reset comes after themed padding rule');
 });
 
-test('themes / css', 'small screens wrap the indicator row below the task name without changing the palette', () => {
+test('themes / css', 'small screens keep the compact indicator row beside the task name', () => {
   const mediaMatch = TASK_LAYOUT_CSS.match(/@media \(max-width: 600px\)\s*\{([\s\S]*)\}\s*$/);
   ok(mediaMatch, '600px media query present');
   const media = mediaMatch[1];
   includes(media, 'html[data-color][data-style] .task-title-row > .task-progress-list');
   includes(media, 'box-sizing: border-box');
-  includes(media, 'flex: 0 1 100%');
-  includes(media, 'width: 100%');
-  includes(media, 'max-width: 100%');
-  includes(media, 'grid-template-columns: repeat(auto-fit, minmax(2.55rem, 1fr))');
-  includes(media, 'order: 3');
+  includes(media, 'flex: 0 1 auto');
+  includes(media, 'width: fit-content');
+  includes(media, 'max-width: min(14rem, 100%)');
+  includes(media, 'grid-template-columns: repeat(auto-fit, 2.55rem)');
+  includes(media, 'grid-auto-rows: 2.55rem');
+  includes(media, 'order: 1');
+  eq(media.includes('order: 3'), false, 'compact circles are not pushed below the title');
+  eq(media.includes('flex: 0 1 100%'), false, 'compact circles do not claim a full row');
   includes(media, 'grid-template-columns: minmax(0, 1fr)');
   includes(media, 'order: 2');
+  const baseMedia = STYLE_CSS_CLEAN.match(/@media \(max-width: 600px\)\s*\{([\s\S]*?)\n\}/);
+  ok(baseMedia, 'base 600px media query present');
+  ok(baseMedia[1].includes('width: fit-content'), 'base mobile rule keeps the compact row beside the title');
+  eq(baseMedia[1].includes('order: 3'), false, 'base mobile rule does not push circles below the title');
 });
 
 
