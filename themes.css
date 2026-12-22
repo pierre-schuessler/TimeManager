@@ -65,7 +65,11 @@ html[data-style] {
 }
 
 /* Settings changes briefly animate every palette-driven colour and shadow so
-   the whole page morphs from its old look to the new one over one second. */
+   the whole page morphs from its old look to the new one over one second.
+   Inherited text colour is only animated on the components that actually set
+   it (plus body inheritance), instead of on every element in the page: the
+   agenda grid alone holds hundreds of cells whose inherited colour would
+   otherwise create hundreds of simultaneous transitions. */
 @media (prefers-reduced-motion: no-preference) {
     html.theme-transition body,
     html.theme-transition body *,
@@ -73,7 +77,34 @@ html[data-style] {
     html.theme-transition body::after,
     html.theme-transition body *::before,
     html.theme-transition body *::after {
-        transition-property: background-color, color, border-color, box-shadow, outline-color, fill, stroke, letter-spacing, text-decoration-color !important;
+        transition-property: background-color, border-color, box-shadow, outline-color, fill, stroke !important;
+        transition-duration: 1s !important;
+        transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+
+    html.theme-transition body,
+    html.theme-transition :is(
+        header, header h3, main > *, footer,
+        label, input, select, textarea,
+        #modal-title, #btn-logout, #shared-tooltip, #agenda-tooltip, #global-heatmap-tooltip,
+        .btn, .close-btn, .profile-btn, .profile-menu, .profile-menu-email, .profile-menu-label,
+        .modal-overlay, .modal-content, .style-option,
+        .task, .task-title, .task-progress-row, .task-progress-title, .task-progress-meta,
+        .task-progress-summary, .task-progress-details, .open-task-button, .progress-morph-track,
+        .time-scale, .time-scale-header h3, .time-scale-duration-badge, .time-scale-period-range,
+        .time-scale-progress-meta, .time-scale-progress-summary, .time-scale-progress-expanded,
+        .subtask-description-content, .subtask-description-indicator, .agenda-item,
+        .flame-icon, .streak-number, .streak-badge,
+        .friends-panel, .friends-own, .friend-card, .friend-task, .friend-task-head,
+        .friend-task-value, .friend-task-live, .friend-scale, .friend-scale-period,
+        .friend-scale-value, .friend-avatar, .friend-status, .friend-share-note,
+        .friends-add-status, .friends-copy-status, .friends-empty, .friends-link-input,
+        .friends-loading, .friends-name-controls input, .friends-name-status, .friends-qr,
+        .give-up-lockout-card, .focused-backdrop, .focused-glass, .focused-task-back,
+        .focused-task-gear, .focused-subtask-gear, .focused-task-progress-shell .task-progress-row,
+        .focused-subtask-row
+    ) {
+        transition-property: color, background-color, border-color, box-shadow, outline-color, fill, stroke !important;
         transition-duration: 1s !important;
         transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
     }
@@ -447,33 +478,6 @@ body {
 .style-preview-plum span:nth-child(2) { background: #faf3fb; border-right-color: #cfb3d8; }
 .style-preview-plum span:nth-child(3) { background: #7e22ce; }
 
-/* Styling previews use neutral black so only the roundness changes, stepping
-   from completely square at 0 to very rounded at 4. */
-.style-preview-style-square { background: #f3f4f6; border-color: #1f2937; border-radius: 0; }
-.style-preview-style-square span:nth-child(1) { background: #ffffff; border-bottom-color: #1f2937; border-bottom-width: 2px; }
-.style-preview-style-square span:nth-child(2) { background: #fafafa; border-right-color: #1f2937; }
-.style-preview-style-square span:nth-child(3) { width: 0.72rem; height: 0.72rem; background: #1f2937; border-radius: 0; }
-
-.style-preview-style-crisp { background: #f3f4f6; border-color: #1f2937; border-radius: 0.18rem; }
-.style-preview-style-crisp span:nth-child(1) { background: #ffffff; border-bottom-color: #1f2937; border-bottom-width: 2px; }
-.style-preview-style-crisp span:nth-child(2) { background: #fafafa; border-right-color: #1f2937; }
-.style-preview-style-crisp span:nth-child(3) { width: 0.72rem; height: 0.72rem; background: #1f2937; border-radius: 0.16rem; }
-
-.style-preview-style-soft { background: #f3f4f6; border-color: #1f2937; border-radius: 0.45rem; }
-.style-preview-style-soft span:nth-child(1) { background: #ffffff; border-bottom-color: #1f2937; border-bottom-width: 2px; }
-.style-preview-style-soft span:nth-child(2) { background: #fafafa; border-right-color: #1f2937; }
-.style-preview-style-soft span:nth-child(3) { width: 0.72rem; height: 0.72rem; background: #1f2937; border-radius: 0.3rem; }
-
-.style-preview-style-round { background: #f3f4f6; border-color: #1f2937; border-radius: 0.85rem; }
-.style-preview-style-round span:nth-child(1) { background: #ffffff; border-bottom-color: #1f2937; border-bottom-width: 2px; }
-.style-preview-style-round span:nth-child(2) { background: #fafafa; border-right-color: #1f2937; }
-.style-preview-style-round span:nth-child(3) { width: 0.72rem; height: 0.72rem; background: #1f2937; border-radius: 0.55rem; }
-
-.style-preview-style-rounded { background: #f3f4f6; border-color: #1f2937; border-radius: 1.4rem; }
-.style-preview-style-rounded span:nth-child(1) { background: #ffffff; border-bottom-color: #1f2937; border-bottom-width: 2px; }
-.style-preview-style-rounded span:nth-child(2) { background: #fafafa; border-right-color: #1f2937; }
-.style-preview-style-rounded span:nth-child(3) { width: 0.72rem; height: 0.72rem; background: #1f2937; border-radius: 50%; }
-
 .style-option-check {
     margin-left: auto;
     color: var(--primary);
@@ -553,8 +557,8 @@ body {
     color: var(--text-muted);
 }
 
-/* Styling slider: a continuous track with magnetic detents and tick marks at
-   the five presets. A popover preview rises out of the track while dragging. */
+/* Corner roundness slider: a continuous track with magnetic detents and tick
+   marks at the five presets. Moving it restyles the page's border radii live. */
 .style-section-styling {
     padding: calc(var(--pad-unit) * 3.75) calc(var(--pad-unit) * 4.25);
     border: 1px solid var(--border-light);
@@ -571,7 +575,6 @@ body {
 
 .style-styling-control {
     position: relative;
-    padding-top: calc(var(--pad-unit) * 17);
 }
 
 .style-styling-track {
@@ -638,7 +641,7 @@ body {
     height: 1.1rem;
     margin-top: -0.34rem;
     border: 2px solid var(--background3);
-    border-radius: 50%;
+    border-radius: var(--styling-thumb-radius, 50%);
     background: var(--primary);
     box-shadow: 0 2px 6px rgba(var(--shadow-rgb), 0.24);
 }
@@ -647,7 +650,7 @@ body {
     width: 1.1rem;
     height: 1.1rem;
     border: 2px solid var(--background3);
-    border-radius: 50%;
+    border-radius: var(--styling-thumb-radius, 50%);
     background: var(--primary);
     box-shadow: 0 2px 6px rgba(var(--shadow-rgb), 0.24);
 }
@@ -656,23 +659,6 @@ body {
     outline: 2px solid var(--primary);
     outline-offset: 3px;
     border-radius: var(--radius-sm);
-}
-
-.style-styling-popover {
-    position: absolute;
-    top: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: calc(var(--pad-unit) * 1.25);
-    opacity: 1;
-    pointer-events: none;
-    transform: translate(-50%, 0) scale(1);
-    transition: opacity 0.14s ease, transform 0.14s ease;
-}
-
-.style-styling-popover .style-option-preview {
-    box-shadow: 0 6px 16px rgba(var(--shadow-rgb), 0.16);
 }
 
 .style-styling-scale {
@@ -3246,11 +3232,11 @@ html[data-style] .style-option,
 html[data-style] .style-section-padding,
 html[data-style] .style-section-styling,
 html[data-style] .account-card,
-html[data-style] .style-option-preview:not(.style-preview-style-square):not(.style-preview-style-crisp):not(.style-preview-style-soft):not(.style-preview-style-round):not(.style-preview-style-rounded) {
+html[data-style] .style-option-preview {
     border-radius: var(--card-radius);
 }
 
-html[data-style] .style-option-preview:not(.style-preview-style-square):not(.style-preview-style-crisp):not(.style-preview-style-soft):not(.style-preview-style-round):not(.style-preview-style-rounded) span:nth-child(3) {
+html[data-style] .style-option-preview span:nth-child(3) {
     border-radius: var(--radius-sm);
 }
 
@@ -3551,7 +3537,6 @@ html[data-style] .focused-subtask-entry {
     }
 
     .style-option,
-    .style-styling-popover,
     .style-styling-tick,
     html[data-style] .btn,
     html[data-style] .task,

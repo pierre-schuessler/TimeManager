@@ -4,12 +4,13 @@
 //               the display-name editor. The Friends modal (QR, invite link,
 //               friend cards) is separate and owned by ui/friends.js.
 // Style remains three independent choices stacked in one tab:
-//   1. Colour palette - grey / dark blue / paper orange / ocean blue /
-//                       forest green / plum
-//   2. Styling        - a five-stop slider from square to rounded, with a
-//                       roundness icon that pops out while dragging
-//   3. Padding        - a 70-130% slider that scales all spacing from one unit
-// Colour, styling and padding are saved together as one normalized setting.
+//   1. Colour palette  - grey / dark blue / paper orange / ocean blue /
+//                        forest green / plum
+//   2. Corner roundness - a five-stop slider from square to rounded that
+//                         previews border radii live and saves on release
+//   3. Padding         - a 70-130% slider that scales all spacing from one unit
+// Colour, corner roundness and padding are saved together as one normalized
+// setting.
 
 import {
   PALETTES,
@@ -70,7 +71,7 @@ export function getActiveTheme() {
   return activeTheme;
 }
 
-export function applyTheme(value, { persist = true } = {}) {
+export function applyTheme(value, { persist = true, animate = true } = {}) {
   const theme = normalizeTheme(value);
   const palette = getPalette(theme.color);
   const styling = getStyle(theme.style);
@@ -86,7 +87,7 @@ export function applyTheme(value, { persist = true } = {}) {
       previousStyle !== theme.style ||
       previousPadding !== String(theme.padding)
     );
-    if (changed) beginThemeTransition(root);
+    if (changed && animate) beginThemeTransition(root);
     root.setAttribute("data-color", theme.color);
     root.setAttribute("data-style", theme.style);
     root.setAttribute("data-padding", String(theme.padding));
@@ -104,9 +105,9 @@ export function applyTheme(value, { persist = true } = {}) {
     button.dataset.theme = `${theme.color}:${theme.style}`;
     button.setAttribute(
       "aria-label",
-      `Settings: ${palette.name} colour with ${styling.name} styling, ${theme.padding}% padding`
+      `Settings: ${palette.name} colour with ${styling.name} corners, ${theme.padding}% padding`
     );
-    button.title = `Open settings. Current style: ${palette.name} + ${styling.name}, ${theme.padding}% padding.`;
+    button.title = `Open settings. Current style: ${palette.name} + ${styling.name} corners, ${theme.padding}% padding.`;
   }
 
   if (persist) {
@@ -116,14 +117,13 @@ export function applyTheme(value, { persist = true } = {}) {
   return theme;
 }
 
-function previewMarkup(kind, id) {
-  const cls = kind === "color" ? `style-preview-${id}` : `style-preview-style-${id}`;
-  return `<span class="style-option-preview ${cls}" aria-hidden="true"><span></span><span></span><span></span></span>`;
+function previewMarkup(id) {
+  return `<span class="style-option-preview style-preview-${id}" aria-hidden="true"><span></span><span></span><span></span></span>`;
 }
 
 function colorOptionMarkup({ item, index, selected }) {
   return `<button type="button" class="style-option${selected ? " active" : ""}" data-color-id="${item.id}" role="radio" aria-checked="${selected}">
-    ${previewMarkup("color", item.id)}
+    ${previewMarkup(item.id)}
     <span class="style-option-text"><strong>${index + 1}. ${item.name}</strong></span>
     <span class="style-option-check" aria-hidden="true">${selected ? "V" : ""}</span>
   </button>`;
@@ -168,6 +168,19 @@ function formatSliderValue(value) {
   return String(Math.round(value * 100) / 100);
 }
 
+// The thumb morphs with the slider position: 0% (square) at the Square stop to
+// 50% (circle) at Rounded, so its shape previews the chosen roundness.
+function stylingThumbRadius(position) {
+  const clamped = clampStylingPosition(position);
+  const progress = STYLES.length > 1 ? clamped / (STYLES.length - 1) : 1;
+  return `${Math.round(progress * 50 * 100) / 100}%`;
+}
+
+function paintStylingThumbRadius(slider, position) {
+  if (!slider?.style?.setProperty) return;
+  slider.style.setProperty("--styling-thumb-radius", stylingThumbRadius(position));
+}
+
 function stylingNow() {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
@@ -202,9 +215,8 @@ function startStylingSnap(fromPosition, targetIndex) {
     if (slider) {
       const next = String(target);
       if (String(slider.value) !== next) slider.value = next;
+      paintStylingThumbRadius(slider, target);
     }
-    const popover = document.getElementById("style-styling-popover");
-    if (popover) popover.style.left = `${stylingPosition(target)}%`;
   };
   if (Math.abs(start - target) < 0.005) {
     finish();
@@ -222,9 +234,8 @@ function startStylingSnap(fromPosition, targetIndex) {
     if (slider) {
       const next = formatSliderValue(position);
       if (String(slider.value) !== next) slider.value = next;
+      paintStylingThumbRadius(slider, position);
     }
-    const popover = document.getElementById("style-styling-popover");
-    if (popover) popover.style.left = `${stylingPosition(position)}%`;
     if (progress < 1) {
       token.cancel = scheduleStylingFrame(frame);
     } else {
@@ -248,7 +259,6 @@ export function renderStylePanel() {
   ).join("");
   const currentStyleIndex = styleIndex(activeTheme.style);
   const currentStyling = STYLES[currentStyleIndex];
-  const popoverLeft = stylingPosition(currentStyleIndex);
 
   return `<div class="style-panel" id="style-panel">
     <section class="style-section" aria-labelledby="style-section-colour-title">
@@ -259,16 +269,13 @@ export function renderStylePanel() {
     </section>
     <section class="style-section style-section-styling" aria-labelledby="style-section-styling-title">
       <div class="style-section-head">
-        <h4 class="style-section-title" id="style-section-styling-title">Styling</h4>
+        <h4 class="style-section-title" id="style-section-styling-title">Corner roundness</h4>
         <output class="style-styling-value" id="style-styling-value" for="style-styling-slider">${currentStyling.name}</output>
       </div>
       <div class="style-styling-control">
         <div class="style-styling-track">
-          <input type="range" class="style-styling-slider" id="style-styling-slider" data-styling-slider min="0" max="${STYLES.length - 1}" step="${SLIDER_STEP}" value="${currentStyleIndex}" aria-label="Styling" aria-valuetext="${currentStyling.name} styling">
+          <input type="range" class="style-styling-slider" id="style-styling-slider" data-styling-slider min="0" max="${STYLES.length - 1}" step="${SLIDER_STEP}" value="${currentStyleIndex}" style="--styling-thumb-radius: ${stylingThumbRadius(currentStyleIndex)}" aria-label="Corner roundness" aria-valuetext="${currentStyling.name} corners">
           <div class="style-styling-ticks" aria-hidden="true">${stylingTicksMarkup(currentStyleIndex)}</div>
-        </div>
-        <div class="style-styling-popover" id="style-styling-popover" aria-hidden="true" style="left: ${popoverLeft}%">
-          ${previewMarkup("style", currentStyling.id)}
         </div>
       </div>
       <div class="style-styling-scale" aria-hidden="true"><span>Square</span><span>Rounded</span></div>
@@ -345,6 +352,7 @@ function normalizeSettingsTab(tab) {
 
 function repaintSettingsPanel() {
   cancelStylingSnap();
+  stopStylingDrag();
   stylingDragActive = false;
   paddingDragActive = false;
   if (!styleModalOpen) return;
@@ -357,6 +365,7 @@ function repaintSettingsPanel() {
 
 export function selectSettingsTab(tab) {
   cancelStylingSnap();
+  stopStylingDrag();
   stylingDragActive = false;
   paddingDragActive = false;
   activeSettingsTab = normalizeSettingsTab(tab);
@@ -370,12 +379,24 @@ export function selectSettingsTab(tab) {
   return activeSettingsTab;
 }
 
+function syncPaletteReadout(color) {
+  for (const option of document.querySelectorAll(".style-option[data-color-id]")) {
+    const selected = option.getAttribute("data-color-id") === color;
+    option.classList.toggle("active", selected);
+    option.setAttribute("aria-checked", selected ? "true" : "false");
+    const check = option.querySelector(".style-option-check");
+    if (check) check.textContent = selected ? "V" : "";
+  }
+}
+
 export function selectPalette(id, { persist = true } = {}) {
   const applied = applyTheme(
     { color: normalizePalette(id), style: activeTheme.style, padding: activeTheme.padding },
     { persist }
   );
-  repaintSettingsPanel();
+  // Update the palette cards in place; rebuilding the whole settings panel on
+  // every palette click is unnecessary and causes a visible hitch.
+  syncPaletteReadout(applied.color);
   return applied;
 }
 
@@ -388,17 +409,8 @@ function paintStylingReadout(styling, visualPosition, { updateSlider = true } = 
       const next = formatSliderValue(visualPosition);
       if (String(slider.value) !== next) slider.value = next;
     }
-    slider.setAttribute("aria-valuetext", `${styling.name} styling`);
-  }
-  const popover = document.getElementById("style-styling-popover");
-  if (popover) {
-    popover.style.left = `${stylingPosition(visualPosition)}%`;
-    const preview = popover.querySelector(".style-option-preview");
-    if (preview) {
-      const classes = [...preview.classList].filter((name) => !name.startsWith("style-preview-style-"));
-      classes.push(`style-preview-style-${styling.id}`);
-      preview.setAttribute("class", classes.join(" "));
-    }
+    paintStylingThumbRadius(slider, visualPosition);
+    slider.setAttribute("aria-valuetext", `${styling.name} corners`);
   }
   for (const tick of document.querySelectorAll(".style-styling-tick")) {
     tick.classList.toggle("active", tick.getAttribute("data-style-tick") === styling.id);
@@ -414,12 +426,21 @@ function syncStylingReadout(theme, { sliderPosition = null } = {}) {
   paintStylingReadout(styling, visualPosition, { updateSlider: true });
 }
 
-// Drag preview: updates the readout, popover and ticks only. The actual
-// styling is applied to the page when the slider is released.
+// Drag preview: applies the nearest corner-roundness preset to the page live
+// (without persisting or running the page-wide colour transition) so the
+// registered radius tokens morph smoothly between presets, and updates the
+// readout, ticks and thumb. The release saves the chosen preset once.
 function previewStylingDrag(raw) {
   const index = nearestStyleIndex(raw);
+  const styling = STYLES[index];
+  if (activeTheme.style !== styling.id) {
+    applyTheme(
+      { color: activeTheme.color, style: styling.id, padding: activeTheme.padding },
+      { persist: false, animate: false }
+    );
+  }
   const visualPosition = magneticStylingPosition(raw);
-  paintStylingReadout(STYLES[index], visualPosition, { updateSlider: true });
+  paintStylingReadout(styling, visualPosition, { updateSlider: true });
 }
 
 export function selectStyling(id, { persist = true, repaint = true, sliderPosition = null, paint = true } = {}) {
@@ -492,6 +513,7 @@ export function cycleTheme(step = 1) {
 
 function handleSettingsClosed() {
   cancelStylingSnap();
+  stopStylingDrag();
   stylingDragActive = false;
   paddingDragActive = false;
   styleModalOpen = false;
@@ -501,6 +523,7 @@ function handleSettingsClosed() {
 export function openSettingsPanel(tab = "style", options = {}) {
   const nextTab = normalizeSettingsTab(tab);
   cancelStylingSnap();
+  stopStylingDrag();
   stylingDragActive = false;
   paddingDragActive = false;
   if (isFriendsPanelMounted()) closeModal("modal");
@@ -590,8 +613,8 @@ function handlePanelInput(event) {
   if (stylingSlider) {
     cancelStylingSnap();
     stylingDragActive = true;
-    previewStylingDrag(Number(stylingSlider.value));
     stylingSection()?.classList.add("dragging");
+    previewStylingDrag(Number(stylingSlider.value));
     return;
   }
   const paddingSlider = sliderTarget(event, "data-padding-slider");
@@ -611,11 +634,8 @@ function handlePanelRelease(event) {
     const index = nearestStyleIndex(raw);
     const styleId = STYLES[index].id;
     stopStylingDrag();
-    if (activeTheme.style === styleId && Math.abs(raw - index) < 0.005) {
-      cancelStylingSnap();
-      syncStylingReadout(activeTheme);
-      return;
-    }
+    // The live drag applied the style to the page already, so always persist
+    // here; the release is the only point that saves the choice.
     const fromPosition = clampStylingPosition(raw);
     selectStyling(styleId, { repaint: false, paint: false });
     paintStylingReadout(STYLES[index], fromPosition, { updateSlider: false });
@@ -657,6 +677,7 @@ function handlePanelKeydown(event) {
   if (nextIndex === null) return;
   event.preventDefault?.();
   cancelStylingSnap();
+  stopStylingDrag();
   stylingDragActive = false;
   const clamped = Math.min(STYLES.length - 1, Math.max(0, nextIndex));
   selectStyling(STYLES[clamped].id, { repaint: false });

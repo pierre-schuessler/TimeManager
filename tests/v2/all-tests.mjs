@@ -8885,7 +8885,7 @@ const JSON_PAIR = (color, style, padding = 100) => JSON.stringify({ color, style
 
 __section('theme / core');
 
-test('theme / core', 'defaults are Grey colour with Rounded styling and 100% padding', () => {
+test('theme / core', 'defaults are Grey colour with Rounded corners and 100% padding', () => {
   eq(themeCore.DEFAULT_PALETTE, 'grey');
   eq(themeCore.DEFAULT_STYLE, 'rounded');
   deepEq(themeCore.DEFAULT_THEME, DEFAULT_PAIR);
@@ -9603,8 +9603,8 @@ test('theme / ui', 'fresh boot applies Grey + Rounded without writing anything t
     eq(button.dataset.style, 'rounded');
     eq(button.dataset.padding, '100');
     eq(button.dataset.theme, 'grey:rounded');
-    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded styling, 100% padding');
-    eq(button.title, 'Open settings. Current style: Grey + Rounded, 100% padding.');
+    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded corners, 100% padding');
+    eq(button.title, 'Open settings. Current style: Grey + Rounded corners, 100% padding.');
     deepEq(h.storage.toObject(), {}, 'boot writes nothing');
   });
 });
@@ -9628,8 +9628,8 @@ for (const palette of themeCore.PALETTES) {
         eq(button.dataset.style, styling.id);
         eq(button.dataset.padding, '100');
         eq(button.dataset.theme, `${palette.id}:${styling.id}`);
-        eq(button.getAttribute('aria-label'), `Settings: ${palette.name} colour with ${styling.name} styling, 100% padding`);
-        eq(button.title, `Open settings. Current style: ${palette.name} + ${styling.name}, 100% padding.`);
+        eq(button.getAttribute('aria-label'), `Settings: ${palette.name} colour with ${styling.name} corners, 100% padding`);
+        eq(button.title, `Open settings. Current style: ${palette.name} + ${styling.name} corners, 100% padding.`);
         eq(h.storage.getItem('time-manager:settings:theme'), raw, 'valid JSON pair kept byte-for-byte');
       });
     });
@@ -9654,7 +9654,7 @@ for (const [legacyId, expected] of [
       eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor);
       const button = doc.getElementById('btn-style');
       eq(button.dataset.theme, `${expected.color}:${expected.style}`);
-      includes(button.getAttribute('aria-label'), `${palette.name} colour with ${styling.name} styling`);
+      includes(button.getAttribute('aria-label'), `${palette.name} colour with ${styling.name} corners`);
       eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR(expected.color, expected.style), 'migrated to JSON pair');
     });
   });
@@ -9674,7 +9674,7 @@ test('theme / ui', 'stored old JSON styling ids boot with the new styling and mi
     eq(doc.documentElement.getAttribute('data-color'), 'dark-blue');
     eq(doc.documentElement.getAttribute('data-style'), 'square');
     eq(doc.getElementById('btn-style').dataset.theme, 'dark-blue:square');
-    includes(doc.getElementById('btn-style').getAttribute('aria-label'), 'Dark blue colour with Square styling');
+    includes(doc.getElementById('btn-style').getAttribute('aria-label'), 'Dark blue colour with Square corners');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('dark-blue', 'square'), 'migrated to the new styling id');
   });
 });
@@ -9730,8 +9730,8 @@ test('theme / ui', 'stored JSON triple with padding applies before paint and is 
     eq(root.style.getPropertyValue('--pad-scale'), '1.2');
     const button = doc.getElementById('btn-style');
     eq(button.dataset.padding, '120');
-    eq(button.getAttribute('aria-label'), 'Settings: Paper orange colour with Square styling, 120% padding');
-    eq(button.title, 'Open settings. Current style: Paper orange + Square, 120% padding.');
+    eq(button.getAttribute('aria-label'), 'Settings: Paper orange colour with Square corners, 120% padding');
+    eq(button.title, 'Open settings. Current style: Paper orange + Square corners, 120% padding.');
     eq(h.storage.getItem('time-manager:settings:theme'), raw, 'canonical triple kept byte-for-byte');
   });
 });
@@ -9802,8 +9802,8 @@ test('theme / ui', 'dragging the padding slider previews only; releasing applies
     eq(root.getAttribute('data-padding'), '100', 'not applied while dragging');
     eq(h.storage.getItem('time-manager:settings:theme'), null, 'not persisted while dragging');
     eq(button.dataset.padding, '100', 'button keeps current padding while dragging');
-    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded styling, 100% padding');
-    eq(button.title, 'Open settings. Current style: Grey + Rounded, 100% padding.');
+    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded corners, 100% padding');
+    eq(button.title, 'Open settings. Current style: Grey + Rounded corners, 100% padding.');
     eq(output.textContent, '115%', 'readout previews the dragged value');
     eq(slider.getAttribute('aria-valuetext'), '115% padding');
     eq(doc.querySelector('[data-padding-slider]'), slider, 'slider element kept alive while dragging');
@@ -9814,8 +9814,8 @@ test('theme / ui', 'dragging the padding slider previews only; releasing applies
     eq(root.style.getPropertyValue('--pad-scale'), '1.15');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded', 115));
     eq(button.dataset.padding, '115');
-    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded styling, 115% padding');
-    eq(button.title, 'Open settings. Current style: Grey + Rounded, 115% padding.');
+    eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded corners, 115% padding');
+    eq(button.title, 'Open settings. Current style: Grey + Rounded corners, 115% padding.');
     eq(output.textContent, '115%');
 
     slider.value = '73';
@@ -9928,7 +9928,7 @@ test('theme / ui', 'Style button opens the Settings panel with stacked style con
     eq(qa(doc, '.style-section').length, 3, 'all option sections stack in the same modal');
     const sections = qa(doc, '.style-section');
     includes(sections[0].querySelector('.style-section-title').textContent, 'Colour palette');
-    includes(sections[1].querySelector('.style-section-title').textContent, 'Styling');
+    includes(sections[1].querySelector('.style-section-title').textContent, 'Corner roundness');
     includes(sections[2].querySelector('.style-section-title').textContent, 'Padding');
   });
 });
@@ -10106,23 +10106,23 @@ test('theme / ui', 'each palette option is a radio with numbered name, preview a
   });
 });
 
-test('theme / ui', 'styling section renders a continuous magnetic slider with five preset ticks, readout, scale and drag popover', async () => {
+test('theme / ui', 'corner roundness section renders a continuous magnetic slider with five preset ticks, readout, scale and no popover', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     openStylePickerIn(h);
     const section = doc.querySelector('.style-section-styling');
-    ok(section, 'styling section present');
-    eq(section.querySelector('.style-section-title').textContent, 'Styling');
+    ok(section, 'corner roundness section present');
+    eq(section.querySelector('.style-section-title').textContent, 'Corner roundness');
     const slider = doc.querySelector('[data-styling-slider]');
-    ok(slider, 'styling slider present');
+    ok(slider, 'corner roundness slider present');
     eq(slider.id, 'style-styling-slider');
     eq(slider.getAttribute('type'), 'range');
     eq(slider.getAttribute('min'), '0');
     eq(slider.getAttribute('max'), '4');
     eq(slider.getAttribute('step'), '0.01');
     eq(slider.getAttribute('value'), '4');
-    eq(slider.getAttribute('aria-label'), 'Styling');
-    eq(slider.getAttribute('aria-valuetext'), 'Rounded styling');
+    eq(slider.getAttribute('aria-label'), 'Corner roundness');
+    eq(slider.getAttribute('aria-valuetext'), 'Rounded corners');
     const track = section.querySelector('.style-styling-track');
     ok(track, 'slider and ticks share a track wrapper');
     ok(track.querySelector('[data-styling-slider]'), 'slider sits in the track wrapper');
@@ -10139,12 +10139,8 @@ test('theme / ui', 'styling section renders a continuous magnetic slider with fi
     eq(output.getAttribute('for'), 'style-styling-slider');
     const labels = [...section.querySelectorAll('.style-styling-scale span')].map((s) => s.textContent);
     deepEq(labels, ['Square', 'Rounded']);
-    const popover = doc.getElementById('style-styling-popover');
-    ok(popover, 'roundness popover present');
-    eq(popover.getAttribute('aria-hidden'), 'true');
-    eq(popover.style.left, '100%');
-    ok(popover.querySelector('.style-option-preview.style-preview-style-rounded'), 'popover shows current roundness icon');
-    eq(popover.querySelector('.style-styling-popover-label'), null, 'drag popover shows no text label');
+    eq(doc.getElementById('style-styling-popover'), null, 'no popover over the slider');
+    eq(section.querySelectorAll('.style-option-preview').length, 0, 'no preview icon inside the slider section');
     eq(section.classList.contains('dragging'), false, 'no drag state at rest');
   });
 });
@@ -10165,7 +10161,8 @@ test('theme / ui', 'default picker highlights Grey and Rounded with matching che
     }
     eq(doc.querySelector('[data-styling-slider]').getAttribute('value'), '4', 'slider at Rounded');
     eq(doc.getElementById('style-styling-value').textContent, 'Rounded');
-    ok(doc.querySelector('#style-styling-popover .style-preview-style-rounded'), 'popover icon shows Rounded');
+    eq(doc.querySelector('[data-styling-slider]').style.getPropertyValue('--styling-thumb-radius'), '50%', 'thumb starts circular at Rounded');
+    eq(doc.getElementById('style-styling-popover'), null, 'no popover');
     eq(doc.querySelector('.style-panel-current'), null, 'current summary card removed');
     eq(doc.getElementById('style-panel-current-note'), null, 'no padding summary note');
   });
@@ -10183,20 +10180,52 @@ test('theme / ui', 'palette previews have a distinct swatch class for each palet
   });
 });
 
-test('theme / ui', 'styling slider maps each of its five stops to a progressive popover preview', async () => {
+test('theme / ui', 'styling slider applies each of its five stops live with matching thumb roundness and no popover', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     openStylePickerIn(h);
-    const popover = doc.getElementById('style-styling-popover');
+    const slider = doc.querySelector('[data-styling-slider]');
+    eq(doc.getElementById('style-styling-popover'), null, 'no popover');
     for (const [index, id] of EXPECTED_STYLE_IDS.entries()) {
-      setStylingSlider(doc, id);
-      eq(popover.querySelectorAll('.style-option-preview').length, 1, `${id} single popover icon`);
-      const preview = popover.querySelector('.style-option-preview');
-      const classes = [...preview.classList].filter((c) => c.startsWith('style-preview-style-'));
-      deepEq(classes, [`style-preview-style-${id}`], `${id} popover preview class`);
-      eq(popover.querySelector('.style-styling-popover-label'), null, `${id} popover shows no text label`);
-      eq(popover.style.left, `${(index / 4) * 100}%`);
+      slider.value = String(index);
+      fireEvent(slider, 'input');
+      eq(doc.documentElement.getAttribute('data-style'), id, `${id} border radii target applied live`);
+      eq(doc.documentElement.classList.contains('theme-transition'), false, `${id} drag does not start the page-wide colour transition`);
+      eq(
+        slider.style.getPropertyValue('--styling-thumb-radius'),
+        `${(index / 4) * 50}%`,
+        `${id} thumb roundness matches the stop`,
+      );
+      eq(h.storage.getItem('time-manager:settings:theme'), null, `${id} is not handed to storage until release`);
+      eq(doc.querySelector('.style-option-preview.style-preview-style-' + id), null, `${id} has no preview icon`);
     }
+    fireEvent(slider, 'change');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'), 'release saves the chosen stop');
+  });
+});
+
+test('theme / ui', 'styling slider thumb morphs from square to circle while dragging and during the release snap', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const slider = doc.querySelector('[data-styling-slider]');
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '50%', 'Rounded starts as a circle');
+    slider.value = '0';
+    fireEvent(slider, 'input');
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '0%', 'Square stop is a square thumb');
+    slider.value = '2';
+    fireEvent(slider, 'input');
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '25%', 'Soft stop is half rounded');
+    slider.value = '2.31';
+    fireEvent(slider, 'input');
+    const draggedRadius = parseFloat(slider.style.getPropertyValue('--styling-thumb-radius'));
+    ok(draggedRadius > 25 && draggedRadius < 37.5, 'mid-drag thumb interpolates between stops');
+    fireEvent(slider, 'change');
+    await waitForStylingSnap(h);
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '25%', 'snap settles the thumb on the chosen stop');
+    slider.value = '4';
+    fireEvent(slider, 'input');
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '50%', 'Rounded stop is a circle thumb');
   });
 });
 
@@ -10208,7 +10237,7 @@ test('theme / ui', 'clicking non-option picker content changes nothing and persi
     click(doc.querySelector('.style-section-head'));
     click(doc.querySelector('.style-padding-scale'));
     click(doc.querySelector('.style-styling-scale'));
-    click(doc.getElementById('style-styling-popover'));
+    click(doc.querySelector('.style-styling-control'));
     eq(doc.documentElement.getAttribute('data-color'), 'grey');
     eq(doc.documentElement.getAttribute('data-style'), 'rounded');
     eq(h.storage.toObject()['time-manager:settings:theme'], undefined, 'nothing persisted by background clicks');
@@ -10234,18 +10263,39 @@ test('theme / ui', 'clicking each palette option applies and persists the colour
       eq(activeColor[0].dataset.colorId, id, `${id} highlighted`);
       eq(activeColor[0].getAttribute('aria-checked'), 'true');
       eq(doc.querySelector('[data-styling-slider]').value, '4', 'styling slider stays at Rounded');
+      eq(doc.querySelector('[data-styling-slider]').style.getPropertyValue('--styling-thumb-radius'), '50%', 'thumb roundness retained');
       eq(doc.getElementById('style-styling-value').textContent, 'Rounded');
-      ok(doc.querySelector('#style-styling-popover .style-preview-style-rounded'), 'popover icon retained');
+      eq(doc.getElementById('style-styling-popover'), null, 'no popover');
       eq(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), palette.themeColor);
       eq(doc.documentElement.style.getPropertyValue('color-scheme'), palette.scheme);
       const button = doc.getElementById('btn-style');
       eq(button.dataset.color, id);
       eq(button.dataset.style, 'rounded');
       eq(button.dataset.theme, `${id}:rounded`);
-      eq(button.getAttribute('aria-label'), `Settings: ${palette.name} colour with Rounded styling, 100% padding`);
-      eq(button.title, `Open settings. Current style: ${palette.name} + Rounded, 100% padding.`);
+      eq(button.getAttribute('aria-label'), `Settings: ${palette.name} colour with Rounded corners, 100% padding`);
+      eq(button.title, `Open settings. Current style: ${palette.name} + Rounded corners, 100% padding.`);
       eq(doc.getElementById('modal').classList.contains('active'), true, 'picker stays open');
     }
+  });
+});
+
+test('theme / ui', 'palette clicks update the existing cards in place without rebuilding the settings panel', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    openStylePickerIn(h);
+    const panel = doc.getElementById('style-panel');
+    const slider = doc.querySelector('[data-styling-slider]');
+    const first = doc.querySelector('.style-option[data-color-id="dark-blue"]');
+    click(first);
+    eq(doc.getElementById('style-panel'), panel, 'panel node retained');
+    eq(doc.querySelector('[data-styling-slider]'), slider, 'styling slider node retained');
+    eq(first.classList.contains('active'), true, 'clicked card active');
+    eq(first.getAttribute('aria-checked'), 'true');
+    eq(first.querySelector('.style-option-check').textContent, 'V');
+    const previous = doc.querySelector('.style-option[data-color-id="grey"]');
+    eq(previous.classList.contains('active'), false);
+    eq(previous.getAttribute('aria-checked'), 'false');
+    eq(previous.querySelector('.style-option-check').textContent, '');
   });
 });
 
@@ -10265,13 +10315,13 @@ test('theme / ui', 'clicking palette text child or check slot selects the palett
   });
 });
 
-test('theme / ui', 'dragging the styling slider previews only; releasing applies and persists the styling while keeping the chosen colour', async () => {
+test('theme / ui', 'dragging the styling slider applies radii live but only persists on release while keeping the chosen colour', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     openStylePickerIn(h);
     click(doc.querySelector('.style-option[data-color-id="ocean-blue"]'));
     const slider = doc.querySelector('[data-styling-slider]');
-    let appliedId = 'rounded';
+    let savedId = 'rounded';
     for (const [index, id] of EXPECTED_STYLE_IDS.entries()) {
       const styling = themeCore.getStyle(id);
       const palette = themeCore.getPalette('ocean-blue');
@@ -10279,17 +10329,16 @@ test('theme / ui', 'dragging the styling slider previews only; releasing applies
       fireEvent(slider, 'input');
       eq(doc.querySelector('[data-styling-slider]'), slider, `${id} reuses the slider while dragging`);
       eq(doc.documentElement.getAttribute('data-color'), 'ocean-blue', `${id} keeps colour`);
-      eq(doc.documentElement.getAttribute('data-style'), appliedId, `${id} is not applied yet while dragging`);
-      eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', appliedId), `${id} not persisted while dragging`);
-      eq(slider.getAttribute('aria-valuetext'), `${styling.name} styling`);
+      eq(doc.documentElement.getAttribute('data-style'), id, `${id} is applied live while dragging`);
+      eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', savedId), `${id} not persisted while dragging`);
+      eq(slider.getAttribute('aria-valuetext'), `${styling.name} corners`);
       eq(doc.getElementById('style-styling-value').textContent, styling.name);
-      ok(doc.querySelector(`#style-styling-popover .style-preview-style-${id}`), `${id} popover preview`);
-      eq(doc.getElementById('style-styling-popover').querySelector('.style-styling-popover-label'), null, `${id} popover shows no text label`);
-      eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), id, `${id} tick preview highlighted`);
+      eq(doc.getElementById('style-styling-popover'), null, `${id} has no popover`);
+      eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), id, `${id} tick highlighted`);
 
       fireEvent(slider, 'change');
-      appliedId = id;
-      eq(doc.documentElement.getAttribute('data-style'), id, `${id} applied on release`);
+      savedId = id;
+      eq(doc.documentElement.getAttribute('data-style'), id, `${id} stays applied on release`);
       eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('ocean-blue', id), `${id} persisted on release`);
       eq(slider.value, String(index), `${id} settles on its preset`);
       const activeColor = qa(doc, '.style-option[data-color-id].active');
@@ -10301,57 +10350,54 @@ test('theme / ui', 'dragging the styling slider previews only; releasing applies
       eq(button.dataset.color, 'ocean-blue');
       eq(button.dataset.style, id);
       eq(button.dataset.theme, `ocean-blue:${id}`);
-      eq(button.getAttribute('aria-label'), `Settings: Ocean blue colour with ${styling.name} styling, 100% padding`);
-      eq(button.title, `Open settings. Current style: Ocean blue + ${styling.name}, 100% padding.`);
+      eq(button.getAttribute('aria-label'), `Settings: Ocean blue colour with ${styling.name} corners, 100% padding`);
+      eq(button.title, `Open settings. Current style: Ocean blue + ${styling.name} corners, 100% padding.`);
       eq(doc.getElementById('modal').classList.contains('active'), true, 'picker stays open');
     }
   });
 });
 
-test('theme / ui', 'dragging previews with the roundness popout and releasing eases the thumb onto the nearest preset', async () => {
+test('theme / ui', 'dragging restyles radii live without saving and releasing eases the thumb onto the nearest preset', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     openStylePickerIn(h);
     const section = doc.querySelector('.style-section-styling');
     const slider = doc.querySelector('[data-styling-slider]');
-    const popover = doc.getElementById('style-styling-popover');
+    eq(doc.getElementById('style-styling-popover'), null, 'no popover');
     eq(section.classList.contains('dragging'), false, 'not dragging at rest');
     slider.value = '0';
     fireEvent(slider, 'input');
     eq(section.classList.contains('dragging'), true, 'drag state active while dragging');
-    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'preview does not restyle the page yet');
-    eq(h.storage.getItem('time-manager:settings:theme'), null, 'preview does not persist yet');
+    eq(doc.documentElement.getAttribute('data-style'), 'square', 'square radii target applied live');
+    eq(h.storage.getItem('time-manager:settings:theme'), null, 'live preview does not persist yet');
     eq(slider.value, '0');
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '0%', 'thumb is square at the stop');
     eq(doc.getElementById('style-styling-value').textContent, 'Square');
-    eq(popover.style.left, '0%');
-    ok(popover.querySelector('.style-preview-style-square'), 'popover icon shows square');
-    eq(popover.querySelector('.style-styling-popover-label'), null, 'drag popover shows no text label');
     fireEvent(slider, 'pointerup');
     eq(section.classList.contains('dragging'), false, 'pointer release ends drag state');
-    eq(doc.documentElement.getAttribute('data-style'), 'square', 'release applies square');
+    eq(doc.documentElement.getAttribute('data-style'), 'square', 'release keeps square');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'square'), 'release persists square');
     slider.value = '2.31';
     fireEvent(slider, 'input');
-    eq(section.classList.contains('dragging'), true, 'popover shown again');
-    eq(doc.documentElement.getAttribute('data-style'), 'square', 'still not applied while dragging');
+    eq(section.classList.contains('dragging'), true, 'drag state starts again');
+    eq(doc.documentElement.getAttribute('data-style'), 'soft', 'nearest preset radii applied live');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'square'), 'still not persisted while dragging');
     ok(parseFloat(slider.value) > 2 && parseFloat(slider.value) < 2.31, 'thumb is pulled toward the nearest preset');
-    eq(popover.style.left !== '50%', true, 'popover follows the continuous thumb position');
-    ok(popover.querySelector('.style-preview-style-soft'), 'popover icon shows the nearest preset');
     eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'soft', 'nearest tick is highlighted');
     fireEvent(slider, 'change');
     eq(section.classList.contains('dragging'), false, 'change ends drag state');
-    eq(doc.documentElement.getAttribute('data-style'), 'soft', 'release applies the nearest styling');
+    eq(doc.documentElement.getAttribute('data-style'), 'soft', 'release keeps the nearest styling');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'soft'));
     eq(parseFloat(slider.value) > 2 && parseFloat(slider.value) < 2.31, true, 'snap starts from the pulled position');
-    eq(parseFloat(popover.style.left) > 50 && parseFloat(popover.style.left) < 75, true, 'snap is not instantaneous');
     await waitForStylingSnap(h);
     eq(slider.value, '2', 'release eases onto the closest preset');
-    eq(popover.style.left, '50%', 'popover settles on the snapped preset');
-    ok(popover.querySelector('.style-preview-style-soft'));
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '25%', 'thumb settles on Soft roundness');
 
     slider.value = '2.85';
     fireEvent(slider, 'input');
     eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'round', 'nearest preset switches past the midpoint');
+    eq(doc.documentElement.getAttribute('data-style'), 'round', 'nearest radii applied live');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'soft'), 'round not persisted while dragging');
     fireEvent(slider, 'pointerup');
     eq(doc.documentElement.getAttribute('data-style'), 'round');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'round'));
@@ -10363,11 +10409,11 @@ test('theme / ui', 'dragging previews with the roundness popout and releasing ea
     slider.value = '99';
     fireEvent(slider, 'input');
     eq(slider.value, '4', 'clamped to max stop');
-    eq(popover.style.left, '100%');
-    ok(popover.querySelector('.style-preview-style-rounded'));
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'rounded radii applied live');
+    eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'round'), 'max stop not saved until release');
     fireEvent(slider, 'pointercancel');
     eq(section.classList.contains('dragging'), false, 'pointer cancel ends drag state');
-    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'pointer cancel applies the nearest preset');
+    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'pointer cancel keeps the nearest preset');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'rounded'));
   });
 });
@@ -10377,23 +10423,25 @@ test('theme / ui', 'styling slider magnets the thumb toward presets, eases to th
     const doc = h.document;
     openStylePickerIn(h);
     const slider = doc.querySelector('[data-styling-slider]');
-    const popover = doc.getElementById('style-styling-popover');
     const section = doc.querySelector('.style-section-styling');
+    eq(doc.getElementById('style-styling-popover'), null, 'no popover');
     slider.value = '1.15';
     fireEvent(slider, 'input');
-    eq(doc.documentElement.getAttribute('data-style'), 'rounded', 'dragging does not restyle the page');
-    eq(doc.getElementById('style-styling-value').textContent, 'Crisp', 'readout previews Crisp');
+    eq(doc.documentElement.getAttribute('data-style'), 'crisp', 'crisp radii applied live');
+    eq(h.storage.getItem('time-manager:settings:theme'), null, 'live drag does not persist yet');
+    eq(doc.getElementById('style-styling-value').textContent, 'Crisp', 'readout shows Crisp');
     ok(parseFloat(slider.value) < 1.15 && parseFloat(slider.value) > 1, 'thumb is pulled toward the preset it is near');
-    ok(parseFloat(popover.style.left) > 25 && parseFloat(popover.style.left) < 28.75, 'popover is pulled toward the Crisp tick');
+    const draggedRadius = parseFloat(slider.style.getPropertyValue('--styling-thumb-radius'));
+    ok(draggedRadius > 12.5 && draggedRadius < 14.375, 'thumb roundness is pulled toward the Crisp tick');
     eq(doc.querySelector('.style-styling-tick.active').getAttribute('data-style-tick'), 'crisp');
     fireEvent(slider, 'pointerup');
-    eq(doc.documentElement.getAttribute('data-style'), 'crisp', 'release applies Crisp');
+    eq(doc.documentElement.getAttribute('data-style'), 'crisp', 'release keeps Crisp');
     eq(h.storage.getItem('time-manager:settings:theme'), JSON_PAIR('grey', 'crisp'), 'release persists Crisp');
     eq(section.classList.contains('dragging'), false);
     ok(parseFloat(slider.value) > 1, 'thumb starts easing toward the tick');
     await waitForStylingSnap(h);
     eq(slider.value, '1', 'pointer release eases onto Crisp');
-    eq(popover.style.left, '25%');
+    eq(slider.style.getPropertyValue('--styling-thumb-radius'), '12.5%', 'thumb settles on Crisp roundness');
 
     const next = fireEvent(slider, 'keydown', { key: 'ArrowRight' });
     eq(next.defaultPrevented, true, 'arrow key is handled by the slider');
@@ -10603,8 +10651,8 @@ test('theme / ui', 'applyTheme applies and persists a normalized pair, updating 
     eq(button.dataset.color, 'dark-blue');
     eq(button.dataset.style, 'square');
     eq(button.dataset.theme, 'dark-blue:square');
-    eq(button.getAttribute('aria-label'), 'Settings: Dark blue colour with Square styling, 100% padding');
-    eq(button.title, 'Open settings. Current style: Dark blue + Square, 100% padding.');
+    eq(button.getAttribute('aria-label'), 'Settings: Dark blue colour with Square corners, 100% padding');
+    eq(button.title, 'Open settings. Current style: Dark blue + Square corners, 100% padding.');
   });
 });
 
@@ -10621,8 +10669,8 @@ test('theme / ui', 'applyTheme applies padding hooks, scale and button labels', 
     const button = doc.getElementById('btn-style');
     eq(button.dataset.padding, '120');
     eq(button.dataset.theme, 'paper-orange:square');
-    eq(button.getAttribute('aria-label'), 'Settings: Paper orange colour with Square styling, 120% padding');
-    eq(button.title, 'Open settings. Current style: Paper orange + Square, 120% padding.');
+    eq(button.getAttribute('aria-label'), 'Settings: Paper orange colour with Square corners, 120% padding');
+    eq(button.title, 'Open settings. Current style: Paper orange + Square corners, 120% padding.');
     deepEq(mod.applyTheme({ color: 'dark-blue', style: 'rounded', padding: 73 }, { persist: false }), {
       color: 'dark-blue', style: 'rounded', padding: 75,
     });
@@ -10736,7 +10784,7 @@ test('theme / ui', 'renderStylePanel renders palette cards and the styling slide
     eq(html.includes('data-step='), false, 'no step state on the panel');
     includes(html, 'role="radiogroup"');
     includes(html, 'aria-label="Colour palette"');
-    includes(html, 'aria-label="Styling"');
+    includes(html, 'aria-label="Corner roundness"');
     includes(html, 'Colour palette');
     eq(html.includes('style-panel-current'), false, 'no current-selection summary');
     eq(html.includes('Dark blue + Square'), false, 'no summary text');
@@ -10759,9 +10807,9 @@ test('theme / ui', 'renderStylePanel renders palette cards and the styling slide
     eq((html.match(/class="style-styling-tick(?: active)?"/g) || []).length, 5, 'five preset tick marks');
     for (const id of EXPECTED_STYLE_IDS) includes(html, `data-style-tick="${id}"`);
     eq(html.includes('style-styling-tick active" data-style-tick="square"'), true, 'current preset tick is highlighted');
-    includes(html, 'aria-valuetext="Square styling"');
+    includes(html, 'aria-valuetext="Square corners"');
     includes(html, 'id="style-styling-value"');
-    includes(html, 'id="style-styling-popover"');
+    eq(html.includes('style-styling-popover'), false, 'no popover over the slider');
     includes(html, 'Square');
     includes(html, 'Rounded');
     includes(html, 'id="style-padding-slider"');
@@ -10786,10 +10834,10 @@ test('theme / ui', 'renderStylePanel renders palette cards and the styling slide
     eq((html.match(/role="radio"/g) || []).length, 6);
     eq((html.match(/aria-checked="true"/g) || []).length, 1);
     eq((html.match(/aria-checked="false"/g) || []).length, 5);
-    eq((html.match(/class="style-option-preview/g) || []).length, 7, 'six palette previews + one popover icon');
-    eq((html.match(/<span><\/span><span><\/span><span><\/span>/g) || []).length, 7);
+    eq((html.match(/class="style-option-preview/g) || []).length, 6, 'six palette previews only');
+    eq((html.match(/<span><\/span><span><\/span><span><\/span>/g) || []).length, 6);
     includes(html, 'style-preview-dark-blue');
-    includes(html, 'style-preview-style-square');
+    eq(html.includes('style-preview-style-'), false, 'no roundness preview icon markup');
     ok(html.indexOf('data-color-id=') < html.indexOf('data-styling-slider'), 'palettes section comes before styling section');
     ok(html.indexOf('data-styling-slider') < html.indexOf('data-padding-slider'), 'padding section comes after styling section');
   });
@@ -10838,7 +10886,7 @@ test('theme / ui', 'changing colour and styling leaves local task data untouched
   });
 });
 
-test('theme / ui', 'changing a style setting briefly marks the root for the one-second page transition', async () => {
+test('theme / ui', 'palette changes use the page transition while corner-radius dragging morphs radii without starting it', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     const root = doc.documentElement;
@@ -10850,10 +10898,13 @@ test('theme / ui', 'changing a style setting briefly marks the root for the one-
     eq(root.classList.contains('theme-transition'), true, 'still animating midway');
     h.advance(600);
     eq(root.classList.contains('theme-transition'), false, 'transition class removed after one second');
-    setStylingSlider(doc, 'square');
-    eq(root.classList.contains('theme-transition'), true, 'styling change starts the transition window');
-    h.advance(1200);
-    eq(root.classList.contains('theme-transition'), false, 'transition class removed after styling change');
+    const slider = doc.querySelector('[data-styling-slider]');
+    slider.value = '0';
+    fireEvent(slider, 'input');
+    eq(root.classList.contains('theme-transition'), false, 'live radius drag never starts the page-wide colour transition');
+    eq(root.getAttribute('data-style'), 'square', 'radius tokens retarget live during drag so CSS can morph between steps');
+    fireEvent(slider, 'change');
+    eq(root.classList.contains('theme-transition'), false, 'release after live preview needs no extra transition');
   });
 });
 
@@ -11218,25 +11269,9 @@ test('themes / css', 'each palette has a distinct preview swatch rule', () => {
   }
 });
 
-test('themes / css', 'styling previews share neutral black and step progressively from square to rounded', () => {
-  const expected = {
-    square: ['0', '0'],
-    crisp: ['0.18rem', '0.16rem'],
-    soft: ['0.45rem', '0.3rem'],
-    round: ['0.85rem', '0.55rem'],
-    rounded: ['1.4rem', '50%'],
-  };
-  for (const id of EXPECTED_STYLE_IDS) {
-    const [frameRadius, dotRadius] = expected[id];
-    const rule = cssRule(PICKER_CSS, `.style-preview-style-${id}`);
-    includes(rule, `border-radius: ${frameRadius}`, `${id} frame radius`);
-    includes(rule, 'border-color: #1f2937', `${id} frame is neutral black`);
-    const dot = cssRule(PICKER_CSS, `.style-preview-style-${id} span:nth-child(3)`);
-    includes(dot, 'width: 0.72rem', `${id} dot width`);
-    includes(dot, 'height: 0.72rem', `${id} dot height`);
-    includes(dot, `border-radius: ${dotRadius}`, `${id} dot radius`);
-    includes(dot, 'background: #1f2937', `${id} dot is neutral black`);
-  }
+test('themes / css', 'old roundness preview icon styles are removed now that the popover is gone', () => {
+  eq(/\.style-preview-style-/.test(PICKER_CSS), false, 'no roundness preview swatch rules');
+  eq(/\.style-styling-popover/.test(PICKER_CSS), false, 'no popover rules');
 });
 
 test('themes / css', 'styling slider uses shared tokens, a square-to-rounded track and accessible focus', () => {
@@ -11248,7 +11283,7 @@ test('themes / css', 'styling slider uses shared tokens, a square-to-rounded tra
   includes(cssRule(PICKER_CSS, '.style-styling-value'), 'color: var(--primary)');
   const control = cssRule(PICKER_CSS, '.style-styling-control');
   includes(control, 'position: relative');
-  includes(control, 'padding-top: calc(var(--pad-unit) * 17)');
+  includes(control.includes('padding-top'), false, 'no popover headroom above the slider');
   const slider = cssRule(PICKER_CSS, '.style-styling-slider');
   includes(slider, '-webkit-appearance: none');
   includes(slider, 'appearance: none');
@@ -11259,8 +11294,10 @@ test('themes / css', 'styling slider uses shared tokens, a square-to-rounded tra
   includes(cssRule(PICKER_CSS, '.style-styling-slider::-moz-range-track'), 'background: linear-gradient(90deg, var(--border-light), var(--primary))');
   const thumb = cssRule(PICKER_CSS, '.style-styling-slider::-webkit-slider-thumb');
   includes(thumb, 'background: var(--primary)');
-  includes(thumb, 'border-radius: 50%');
-  includes(cssRule(PICKER_CSS, '.style-styling-slider::-moz-range-thumb'), 'background: var(--primary)');
+  includes(thumb, 'border-radius: var(--styling-thumb-radius, 50%)');
+  const mozThumb = cssRule(PICKER_CSS, '.style-styling-slider::-moz-range-thumb');
+  includes(mozThumb, 'background: var(--primary)');
+  includes(mozThumb, 'border-radius: var(--styling-thumb-radius, 50%)');
   const focus = cssRule(PICKER_CSS, '.style-styling-slider:focus-visible');
   includes(focus, 'outline: 2px solid var(--primary)');
   includes(focus, 'outline-offset: 3px');
@@ -11306,6 +11343,8 @@ test('themes / css', 'registered styling tokens transition smoothly between pres
   includes(transition, '--body-line-height');
   includes(transition, 'transition-duration: 1s');
   includes(transition, 'transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1)');
+  eq(cssRule(THEMES_CSS, 'html[data-style].styling-dragging'), '', 'no rule suppresses the radius morph while dragging');
+  eq(THEMES_CSS.includes('styling-dragging'), false, 'dragging never disables the smooth preset transition');
 });
 
 test('themes / css', 'style changes temporarily ease palette colours and shadows over one second', () => {
@@ -11322,15 +11361,10 @@ test('themes / css', 'style changes temporarily ease palette colours and shadows
   includes(media, 'transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important');
 });
 
-test('themes / css', 'styling popover stays visible at rest showing the current style and previews while dragging', () => {
-  const popover = cssRule(PICKER_CSS, '.style-styling-popover');
-  includes(popover, 'position: absolute');
-  includes(popover, 'top: 0');
-  includes(popover, 'opacity: 1');
-  includes(popover, 'pointer-events: none');
-  includes(popover, 'transform: translate(-50%, 0) scale(1)');
-  includes(cssRule(PICKER_CSS, '.style-styling-popover .style-option-preview'), 'box-shadow: 0 6px 16px rgba(var(--shadow-rgb), 0.16)');
-  eq(cssRule(PICKER_CSS, '.style-styling-popover-label'), '', 'popover has no text label styles');
+test('themes / css', 'the slider popover is fully removed', () => {
+  eq(cssRule(PICKER_CSS, '.style-styling-popover'), '', 'no popover rule');
+  eq(cssRule(PICKER_CSS, '.style-styling-popover-label'), '', 'no popover label rule');
+  eq(THEMES_CSS.includes('style-styling-popover'), false, 'no popover selectors anywhere in the theme stylesheet');
 });
 
 test('themes / css', 'picker chrome is fully separated from palette and styling sections', () => {
@@ -11659,18 +11693,18 @@ test('themes / css', 'settings, account and style picker surfaces follow the sha
   const start = STYLE_RULES_CSS.indexOf('html[data-style] .style-option,');
   ok(start !== -1, 'shared settings radius rule exists');
   const surfaceRule = STYLE_RULES_CSS.slice(start, STYLE_RULES_CSS.indexOf('}', start) + 1);
-  const previewExclusion = 'html[data-style] .style-option-preview:not(.style-preview-style-square):not(.style-preview-style-crisp):not(.style-preview-style-soft):not(.style-preview-style-round):not(.style-preview-style-rounded)';
+  const previewSelector = 'html[data-style] .style-option-preview';
   for (const selector of [
     'html[data-style] .style-option',
     'html[data-style] .style-section-padding',
     'html[data-style] .style-section-styling',
     'html[data-style] .account-card',
-    previewExclusion,
+    previewSelector,
   ]) {
     includes(surfaceRule, selector);
   }
   includes(surfaceRule, 'border-radius: var(--card-radius)');
-  includes(cssRule(STYLE_RULES_CSS, `${previewExclusion} span:nth-child(3)`), 'border-radius: var(--radius-sm)');
+  includes(cssRule(STYLE_RULES_CSS, `${previewSelector} span:nth-child(3)`), 'border-radius: var(--radius-sm)');
   includes(cssRule(PICKER_CSS, '.settings-tab'), 'border-radius: var(--radius-md)');
   const square = cssRule(STYLE_TOKENS_CSS, 'html[data-style="square"]');
   includes(square, '--radius-sm: 0');
@@ -11749,7 +11783,7 @@ test('themes / css', 'no padding, margin or gap is left as a fixed rem or px val
 test('themes / css', 'shared reduced-motion guard disables restyle animations and transitions', () => {
   const media = STYLE_REDUCED_CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/)?.[1] || '';
   includes(media, '.style-option');
-  includes(media, '.style-styling-popover');
+  eq(media.includes('.style-styling-popover'), false, 'popover removed from the guard');
   includes(media, '.style-styling-tick');
   includes(media, 'html[data-style]');
   includes(media, 'html[data-style] .btn');
