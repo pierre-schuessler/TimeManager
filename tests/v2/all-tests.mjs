@@ -11878,6 +11878,24 @@ test('themes / css', 'task progress circles keep the same compact layout in both
   ok(TASK_LAYOUT_CSS.includes('2.55rem'), 'circles keep their compact 2.55rem size');
 });
 
+test('themes / css', 'compact friend task indicators keep circle-width tracks despite the generic themed columns', () => {
+  const friendCompact = cssRule(
+    TASK_LAYOUT_CSS,
+    'html[data-color][data-style] .friend-task .task-progress-list:not(.hover-expanded):not(:has(.expanded))',
+  );
+  ok(friendCompact, 'friend compact indicator grid rule present');
+  includes(friendCompact, 'grid-template-columns: repeat(auto-fit, 2.55rem)');
+  includes(friendCompact, 'grid-auto-rows: 2.55rem');
+  includes(friendCompact, 'gap: calc(var(--pad-unit) * 0.75) !important');
+  includes(friendCompact, 'width: fit-content');
+  includes(friendCompact, 'max-width: 100%');
+  eq(/minmax\(170px/.test(friendCompact), false, 'no wide minimum column for friend tasks');
+  const genericStyle = THEMES_CSS_RAW.indexOf('html[data-style] .task-progress-list');
+  const compactPos = TASK_LAYOUT_CSS.indexOf('html[data-color][data-style] .friend-task .task-progress-list:not(.hover-expanded)');
+  ok(genericStyle !== -1 && compactPos !== -1, 'both generic and friend list rules found');
+  ok(THEMES_CSS_RAW.indexOf('/* --- Task indicator layout') > genericStyle, 'friend compact grid comes after themed columns');
+});
+
 test('themes / css', 'expanded task indicators drop to a full-width row below the title', () => {
   const expanded = cssRule(TASK_LAYOUT_CSS, 'html[data-color][data-style] .task-title-row > .task-progress-list:is(.hover-expanded, :has(.expanded))');
   ok(expanded, 'expanded indicator rule present');

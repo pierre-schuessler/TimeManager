@@ -3575,6 +3575,18 @@ html[data-color][data-style] .task-title-row > .task-progress-list:is(.hover-exp
     order: 2;
 }
 
+/* Friends task indicators sit in narrow grid cells, so keep their track at the
+   circle width instead of letting the generic 170px-min theme columns widen
+   the background pill and push it onto a new line beside long task names. */
+html[data-color][data-style] .friend-task .task-progress-list:not(.hover-expanded):not(:has(.expanded)) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, 2.55rem);
+    grid-auto-rows: 2.55rem;
+    gap: calc(var(--pad-unit) * 0.75) !important;
+    width: fit-content;
+    max-width: 100%;
+}
+
 /* Compact circles must fill their square slot edge to edge. The themed row
    padding and the inner grid column would otherwise push the ring down and
    to the right of its cell. */
