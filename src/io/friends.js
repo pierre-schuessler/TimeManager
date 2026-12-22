@@ -101,17 +101,26 @@ export function createFriendsService({
   };
   const friendUnsubs = new Map(); // friendUid -> unsubscribe[]
   const friendRaw = new Map(); // friendUid -> partial raw remote data
+  let emitScheduled = false;
 
   function emit() {
     if (subscribers.size === 0) return;
-    const snapshot = getState();
-    for (const listener of [...subscribers]) {
-      try {
-        listener(snapshot);
-      } catch (error) {
-        console.error("friends listener failed:", error);
+    // Coalesce bursts (e.g. several friend listeners firing together) into a
+    // single subscriber notification with one state snapshot.
+    if (emitScheduled) return;
+    emitScheduled = true;
+    Promise.resolve().then(() => {
+      emitScheduled = false;
+      if (subscribers.size === 0) return;
+      const snapshot = getState();
+      for (const listener of [...subscribers]) {
+        try {
+          listener(snapshot);
+        } catch (error) {
+          console.error("friends listener failed:", error);
+        }
       }
-    }
+    });
   }
 
   function getState() {
@@ -213,9 +222,11 @@ export function createFriendsService({
 
   async function ensureProfile(uid, email, token) {
     const nowIso = new Date().toISOString();
-    const profileRaw = await getValue(`users/${uid}/profile`);
-    if (token !== seq) return;
-    const settingsNameRaw = await getValue(`users/${uid}/settings/displayName`);
+    // These two reads are independent; issue them together.
+    const [profileRaw, settingsNameRaw] = await Promise.all([
+      getValue(`users/${uid}/profile`),
+      getValue(`users/${uid}/settings/displayName`),
+    ]);
     if (token !== seq) return;
 
     const settingsName = sanitizeDisplayName(settingsNameRaw, "");

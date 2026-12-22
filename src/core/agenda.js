@@ -138,70 +138,80 @@ export function getWorkableTimeBetween(startMs, endMs, agendaData) {
 }
 
 export function simulateWorkAllocation({ tasks, timeScales, agendaData = {}, horizonMs = null, onlyScaleId = null, nowMs = Date.now(), getElapsed = null }) {
-  let allJobs = [];
+  const allJobs = [];
   let maxCycleEndMs = nowMs;
 
-  Object.values(tasks || {}).forEach((task) => {
-    const scales = Object.values(timeScales || {})
-      .filter((s) => !onlyScaleId || s.id === onlyScaleId)
-      .sort((a, b) => Number(a.duration) - Number(b.duration));
-    const allocByDate = {};
+  // Precompute the sorted scales and their relevant cycles once per call;
+  // cycle dates and day keys do not depend on the task.
+  const scales = Object.values(timeScales || {})
+    .filter((s) => !onlyScaleId || s.id === onlyScaleId)
+    .sort((a, b) => Number(a.duration) - Number(b.duration));
+  const scalePlans = [];
+  for (const scale of scales) {
+    const cycleDurationDays = Number(scale.duration) || 0;
+    const scaleStartMs = new Date(scale.start).getTime();
+    if (!Number.isFinite(scaleStartMs) || cycleDurationDays <= 0) continue;
 
-    scales.forEach((scale) => {
-      const scaleStartMs = new Date(scale.start).getTime();
-      const cycleDurationDays = Number(scale.duration) || 0;
-      if (!Number.isFinite(scaleStartMs) || cycleDurationDays <= 0) return;
+    let cycleStartDate = new Date(scaleStartMs);
+    while (getCalendarDurationEnd(cycleStartDate, cycleDurationDays) <= nowMs) {
+      cycleStartDate = addCalendarDays(cycleStartDate, cycleDurationDays);
+    }
 
-      let cycleStartDate = new Date(scaleStartMs);
-      while (getCalendarDurationEnd(cycleStartDate, cycleDurationDays) <= nowMs) {
-        cycleStartDate = addCalendarDays(cycleStartDate, cycleDurationDays);
+    const cycles = [];
+    while (cycleStartDate.getTime() < (Number.isFinite(horizonMs) ? horizonMs : Infinity)) {
+      const cycleEndMs = getCalendarDurationEnd(cycleStartDate, cycleDurationDays);
+      const dayKeys = [];
+      let d = new Date(cycleStartDate);
+      while (d.getTime() < cycleEndMs) {
+        dayKeys.push(getLocalYYYYMMDD(d));
+        d = addCalendarDays(d, 1);
       }
+      const lastDayKey = getLocalYYYYMMDD(addCalendarDays(new Date(cycleEndMs), -1));
+      cycles.push({
+        cycleStartMs: cycleStartDate.getTime(),
+        cycleEndMs,
+        dayKeys,
+        lastDayKey,
+      });
+      cycleStartDate = addCalendarDays(cycleStartDate, cycleDurationDays);
+      if (!Number.isFinite(horizonMs)) break;
+    }
+    scalePlans.push({ scale, cycles });
+  }
 
-      let isCurrentCycle = true;
-      while (cycleStartDate.getTime() < (Number.isFinite(horizonMs) ? horizonMs : Infinity)) {
-        const cycleEndMs = getCalendarDurationEnd(cycleStartDate, cycleDurationDays);
-        if (cycleEndMs > maxCycleEndMs) maxCycleEndMs = cycleEndMs;
-
-        const goal = getProgressGoal(task, scale.id) * 1000;
-        const elapsedSeconds = isCurrentCycle
+  for (const task of Object.values(tasks || {})) {
+    const allocByDate = {};
+    for (const { scale, cycles } of scalePlans) {
+      const goal = getProgressGoal(task, scale.id) * 1000;
+      for (let ci = 0; ci < cycles.length; ci += 1) {
+        const cycle = cycles[ci];
+        if (cycle.cycleEndMs > maxCycleEndMs) maxCycleEndMs = cycle.cycleEndMs;
+        const elapsedSeconds = ci === 0
           ? (getElapsed ? getElapsed(task, scale.id) : getProgressElapsed(task, scale.id))
           : 0;
-        const elapsed = elapsedSeconds * 1000;
-        const req = Math.max(0, goal - elapsed);
+        const req = Math.max(0, goal - elapsedSeconds * 1000);
 
         let covered = 0;
-        let d = new Date(cycleStartDate);
-        while (d.getTime() < cycleEndMs) {
-          const dStr = getLocalYYYYMMDD(d);
-          covered += allocByDate[dStr] || 0;
-          d = addCalendarDays(d, 1);
-        }
+        const dayKeys = cycle.dayKeys;
+        for (let k = 0; k < dayKeys.length; k += 1) covered += allocByDate[dayKeys[k]] || 0;
 
         const deficit = req - covered;
         if (deficit > 0) {
-          const lastDay = addCalendarDays(new Date(cycleEndMs), -1);
-          const lastDayStr = getLocalYYYYMMDD(lastDay);
-          allocByDate[lastDayStr] = (allocByDate[lastDayStr] || 0) + deficit;
-
+          allocByDate[cycle.lastDayKey] = (allocByDate[cycle.lastDayKey] || 0) + deficit;
           allJobs.push({
             taskId: task.id,
             scaleId: scale.id,
             scaleName: scale.name,
-            cycleStartMs: cycleStartDate.getTime(),
-            cycleEndMs,
+            cycleStartMs: cycle.cycleStartMs,
+            cycleEndMs: cycle.cycleEndMs,
             amountMs: deficit,
           });
         }
-
-        cycleStartDate = addCalendarDays(cycleStartDate, cycleDurationDays);
-        isCurrentCycle = false;
-        if (!Number.isFinite(horizonMs)) break;
       }
-    });
-  });
+    }
+  }
 
-  let activeJobs = [];
-  let markers = [];
+  const markers = [];
   let pendingCompletedJobs = [];
   const requiredSlotMs = new Map();
   const requiredWorkTodayByTask = new Map();
@@ -209,6 +219,76 @@ export function simulateWorkAllocation({ tasks, timeScales, agendaData = {}, hor
   let requiredWorkTodayMs = 0;
   const endOfTodayMs = new Date(new Date(nowMs).setHours(23, 59, 59, 999)).getTime();
   const startOfTodayMs = getCalendarDayStart(new Date(nowMs)).getTime();
+
+  // Group jobs by deadline once. Activation order matches the legacy scan:
+  // latest-created job first among jobs that share a deadline. A binary
+  // min-heap keeps allocation O(log jobs) instead of sorting every slot.
+  const jobEntries = [];
+  const jobsByDeadline = new Map();
+  for (let i = 0; i < allJobs.length; i += 1) {
+    const job = allJobs[i];
+    const entry = { job, index: i, activated: false };
+    jobEntries.push(entry);
+    let bucket = jobsByDeadline.get(job.cycleEndMs);
+    if (!bucket) {
+      bucket = [];
+      jobsByDeadline.set(job.cycleEndMs, bucket);
+    }
+    bucket.push(entry);
+  }
+  const deadlinesDesc = [...jobsByDeadline.keys()].sort((a, b) => b - a);
+  let deadlinePointer = 0;
+
+  const heap = [];
+  const heapLess = (a, b) => {
+    if (a.job.cycleEndMs !== b.job.cycleEndMs) return a.job.cycleEndMs < b.job.cycleEndMs;
+    return a.index > b.index;
+  };
+  const heapPush = (entry) => {
+    heap.push(entry);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (!heapLess(heap[i], heap[parent])) break;
+      const tmp = heap[i];
+      heap[i] = heap[parent];
+      heap[parent] = tmp;
+      i = parent;
+    }
+  };
+  const heapPop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const left = i * 2 + 1;
+        const right = left + 1;
+        let smallest = i;
+        if (left < heap.length && heapLess(heap[left], heap[smallest])) smallest = left;
+        if (right < heap.length && heapLess(heap[right], heap[smallest])) smallest = right;
+        if (smallest === i) break;
+        const tmp = heap[i];
+        heap[i] = heap[smallest];
+        heap[smallest] = tmp;
+        i = smallest;
+      }
+    }
+    return top;
+  };
+
+  // Busy slots are looked up by slot start timestamp instead of formatting
+  // an ISO string per slot. Only canonical ISO keys could ever equal the
+  // lookup key the legacy loop built.
+  const busySlotStarts = new Set();
+  for (const [iso, block] of Object.entries(agendaData || {})) {
+    if (!block || !block.busy) continue;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(iso)) {
+      const ms = new Date(iso).getTime();
+      if (Number.isFinite(ms)) busySlotStarts.add(ms);
+    }
+  }
 
   while (timeMarker > nowMs) {
     const markerDate = new Date(timeMarker);
@@ -223,30 +303,28 @@ export function simulateWorkAllocation({ tasks, timeScales, agendaData = {}, hor
 
     const slotEndTime = timeMarker;
     const timeInThisSlot = slotEndTime - Math.max(slotStartTime, nowMs);
+    const inToday = slotStartTime >= startOfTodayMs && slotEndTime <= endOfTodayMs;
 
-    for (let i = allJobs.length - 1; i >= 0; i--) {
-      if (allJobs[i].cycleEndMs >= slotEndTime) {
-        activeJobs.push(allJobs[i]);
-        allJobs.splice(i, 1);
+    while (deadlinePointer < deadlinesDesc.length && deadlinesDesc[deadlinePointer] >= slotEndTime) {
+      for (const entry of jobsByDeadline.get(deadlinesDesc[deadlinePointer])) {
+        entry.activated = true;
+        heapPush(entry);
       }
+      deadlinePointer += 1;
     }
 
-    const currentSlotIso = getSafeIsoString(slotStart);
-    const isBusy = agendaData[currentSlotIso]?.busy;
+    const isBusy = busySlotStarts.has(slotStartTime);
 
     if (!isBusy) {
       let C = timeInThisSlot;
-      while (C > 0 && activeJobs.length > 0) {
-        activeJobs.sort((a, b) => a.cycleEndMs - b.cycleEndMs);
-
-        const primaryJob = activeJobs[0];
+      const limitBefore = C;
+      while (C > 0 && heap.length > 0) {
+        const primaryJob = heap[0].job;
         const alloc = Math.min(C, primaryJob.amountMs);
-
         primaryJob.amountMs -= alloc;
-
         C -= alloc;
 
-        if (slotStartTime >= startOfTodayMs && slotEndTime <= endOfTodayMs) {
+        if (inToday) {
           requiredWorkTodayMs += alloc;
           requiredWorkTodayByTask.set(
             primaryJob.taskId,
@@ -254,27 +332,28 @@ export function simulateWorkAllocation({ tasks, timeScales, agendaData = {}, hor
           );
         }
 
-        const newlyCompleted = activeJobs.filter((j) => j.amountMs <= 0);
-        newlyCompleted.forEach((job) => pendingCompletedJobs.push(job));
-
-        activeJobs = activeJobs.filter((j) => j.amountMs > 0);
+        if (primaryJob.amountMs <= 0) {
+          heapPop();
+          pendingCompletedJobs.push(primaryJob);
+        }
       }
 
-      const allocatedInSlot = timeInThisSlot - C;
+      const allocatedInSlot = limitBefore - C;
       if (allocatedInSlot > 0) {
+        const currentSlotIso = new Date(slotStartTime).toISOString().slice(0, 19) + "Z";
         requiredSlotMs.set(currentSlotIso, allocatedInSlot);
       }
 
       if (C > 0 && pendingCompletedJobs.length > 0) {
-        const limitTimeMs = slotEndTime - (timeInThisSlot - C);
-        pendingCompletedJobs.forEach((job) => {
+        const limitTimeMs = slotEndTime - allocatedInSlot;
+        for (const job of pendingCompletedJobs) {
           markers.push({
             limitTimeMs,
             scaleName: job.scaleName,
             cycleEndMs: job.cycleEndMs,
             impossible: false,
           });
-        });
+        }
         pendingCompletedJobs = [];
       }
     }
@@ -282,21 +361,28 @@ export function simulateWorkAllocation({ tasks, timeScales, agendaData = {}, hor
   }
 
   if (pendingCompletedJobs.length > 0) {
-    pendingCompletedJobs.forEach((job) => {
+    for (const job of pendingCompletedJobs) {
       markers.push({
         limitTimeMs: nowMs,
         scaleName: job.scaleName,
         cycleEndMs: job.cycleEndMs,
         impossible: false,
       });
-    });
+    }
   }
 
   const overflowJobs = [];
-  const remainingJobs = allJobs.concat(activeJobs).filter((j) => j.amountMs > 0);
+  // Unactivated jobs keep creation order; still-active heap jobs come after
+  // them ordered by the legacy (deadline ascending, reverse creation) rule.
+  const remainingJobs = jobEntries
+    .filter((entry) => !entry.activated && entry.job.amountMs > 0)
+    .map((entry) => entry.job);
+  const remainingActiveEntries = heap.filter((entry) => entry.job.amountMs > 0);
+  remainingActiveEntries.sort(heapLess);
+  const remainingAll = remainingJobs.concat(remainingActiveEntries.map((entry) => entry.job));
 
   const taskOverflows = {};
-  for (const job of remainingJobs) {
+  for (const job of remainingAll) {
     markers.push({
       limitTimeMs: nowMs,
       scaleName: job.scaleName,
@@ -321,19 +407,18 @@ export function simulateWorkAllocation({ tasks, timeScales, agendaData = {}, hor
 export function getScaleFreeTimeMs(scale, { tasks, timeScales, agendaData = {}, nowMs = Date.now(), getElapsed = null }) {
   const end = getCalendarDurationEnd(scale.start, scale.duration);
   if (end <= nowMs) return 0;
-
-  const sim = simulateWorkAllocation({ tasks, timeScales, agendaData, horizonMs: null, onlyScaleId: scale.id, nowMs, getElapsed });
-
-  let required = 0;
-  sim.requiredSlotMs.forEach((ms) => { required += ms; });
-
-  const overflowByTask = {};
-  sim.overflowJobs.forEach((j) => {
-    overflowByTask[j.taskId] = Math.max(overflowByTask[j.taskId] || 0, j.amountMs);
-  });
-  required += Object.values(overflowByTask).reduce((a, b) => a + b, 0);
-
   const workable = getWorkableTimeBetween(nowMs, end, agendaData);
+  // For a single scale the simulation schedules one job per task for the
+  // current cycle (elapsed counts only there and nothing can cover it yet),
+  // and free time is workable capacity minus the sum of those deficits.
+  if (!(Number(scale.duration) > 0)) return workable;
+  let required = 0;
+  for (const task of Object.values(tasks || {})) {
+    const goal = getProgressGoal(task, scale.id) * 1000;
+    const elapsedSeconds = getElapsed ? getElapsed(task, scale.id) : getProgressElapsed(task, scale.id);
+    const deficit = goal - elapsedSeconds * 1000;
+    if (deficit > 0) required += deficit;
+  }
   return workable - required;
 }
 

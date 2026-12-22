@@ -154,10 +154,13 @@ async function handleSession(user) {
   syncDebugView(user);
   // Drop any session tied to the previous user/local data before switching.
   resetTimerSession();
+  // Friends activation is independent of the store; start it alongside the
+  // store's listener-backed activation so both settle in parallel.
+  const friendsReady = app.friends?.activate(user);
   await app.store.activate(user);
   syncThemeFromStore();
   await app.store.ensureSection("statistics");
-  await app.friends?.activate(user);
+  await friendsReady;
   renderAll();
   const running = Object.values(tasksMap()).find((t) => t.running);
   if (running) {

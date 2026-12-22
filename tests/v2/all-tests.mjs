@@ -3391,12 +3391,13 @@ check('store.ensureSection rejects unknown sections, serves cache without backen
   await fb.store.ensureSection('tasks');
   await fb.store.ensureSection('timeScales');
   eq(taskGets(), taskGetsBefore, 'cached sections are not reread');
+  ok(fb.sdk.listenerPaths.includes('users/u9/statistics'), 'statistics has a live listener');
   const statsGets = () => fb.sdk.calls.getDetails.filter((c) => c.path === 'users/u9/statistics').length;
   const statsBefore = statsGets();
   deepEq(await fb.store.ensureSection('statistics'), {}, 'missing statistics load as {}');
-  eq(statsGets() - statsBefore, 1, 'statistics read once');
+  eq(statsGets() - statsBefore, 0, 'statistics already cached from the activation snapshot (no get)');
   await fb.store.ensureSection('statistics');
-  eq(statsGets() - statsBefore, 1, 'second ensure uses cache');
+  eq(statsGets() - statsBefore, 0, 'second ensure uses cache');
   await fb.store.activate(null);
 });
 
@@ -3507,6 +3508,7 @@ check('remote snapshots normalize tasks/scales/stats and immediately rewrite mig
   await flushTurns();
   await store.settle();
   const setsBefore = sdk.calls.set.length;
+  const updatesBefore = sdk.calls.update.length;
   sdk.replaceData({
     users: {
       u9: {
@@ -3548,11 +3550,13 @@ check('remote snapshots normalize tasks/scales/stats and immediately rewrite mig
   eq(store.getTask('old').name, 'Old', 'cache tasks normalized');
   eq(store.getSection('statistics').zero, undefined, 'cache stats pruned');
   ok(store.getSection('statistics').work, 'cache stats kept');
-  eq(sdk.calls.set.length - setsBefore, 3, 'each migrated section rewritten');
+  eq(sdk.calls.set.length - setsBefore, 0, 'migrations are batched into one update, not separate sets');
+  eq(sdk.calls.update.length - updatesBefore, 1, 'one multi-section update for all migrated sections');
+  eq(sdk.calls.update[updatesBefore].path, 'users/u9', 'update targets the user node');
   deepEq(
-    sdk.calls.set.slice(setsBefore).map((c) => c.path).sort(),
-    ['users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
-    'rewrites target the section paths',
+    Object.keys(sdk.calls.update[updatesBefore].updates).sort(),
+    ['statistics', 'tasks', 'timeScales'],
+    'update rewrites the migrated section paths',
   );
   await store.activate(null);
 });
@@ -4564,7 +4568,8 @@ test('e2e / boot', 'signed-in boot reads and listens to only the visible agenda 
     ok(!paths.includes('users/u9/agenda/2026/03/11'), 'later day not listened to');
 
     const reads = h.sdk.calls.getDetails;
-    ok(reads.some((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/10'), 'visible day read once');
+    ok(!reads.some((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/10'),
+      'visible day comes from its listener, no duplicate day get');
     ok(!reads.some((c) => !c.isQuery && (c.path === 'users/u9' || c.path === 'users/u9/agenda')),
       'whole user/agenda never read');
     ok(!reads.some((c) => c.path === 'users/u9/agenda/2026/03/09' || c.path === 'users/u9/agenda/2026/03/11'),
@@ -4606,7 +4611,8 @@ test('e2e / boot', 'shifting the agenda window moves live day listeners onto the
     const paths = h.sdk.listenerPaths;
     ok(paths.includes('users/u9/agenda/2026/03/11'), 'newly visible day watched');
     ok(!paths.includes('users/u9/agenda/2026/03/10'), 'day that left the window unwatched');
-    ok(h.sdk.calls.get.includes('users/u9/agenda/2026/03/11'), 'newly visible day read');
+    ok(!h.sdk.calls.get.includes('users/u9/agenda/2026/03/11'),
+      'newly visible day comes from its listener without a duplicate get');
     const nextDay = new Date(NOW);
     nextDay.setDate(nextDay.getDate() + 1);
     nextDay.setHours(10, 0, 0, 0);

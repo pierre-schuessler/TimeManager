@@ -51,6 +51,15 @@ export function createStore({ storage = null, sdk = null } = {}) {
   let remoteGeneration = 0;
   const sectionUnsubs = new Map();
   const agendaDayUnsubs = new Map();
+  // Remote listener callbacks are coalesced into one microtask flush so a
+  // multi-path write (or several listeners firing together) triggers a single
+  // cache update and one subscriber notification.
+  let pendingRemoteSections = new Map();
+  let pendingAgendaDayUpdates = new Map();
+  let remoteFlushScheduled = false;
+  // Watched agenda days awaiting their first listener snapshot:
+  // key -> { promise, resolve }.
+  const agendaDayPending = new Map();
 
   const cache = {
     tasks: null,
@@ -168,6 +177,13 @@ export function createStore({ storage = null, sdk = null } = {}) {
   async function ensureAgendaDay(dayKey) {
     const key = slashKey(dayKey);
     if (cache.agendaDays && key in cache.agendaDays) return cache.agendaDays[key];
+    // A watched day resolves from its listener's first snapshot; wait for it
+    // instead of issuing a duplicate one-shot read.
+    const pendingSnapshot = agendaDayPending.get(key);
+    if (pendingSnapshot) {
+      try { await pendingSnapshot.promise; } catch {}
+      if (cache.agendaDays && key in cache.agendaDays) return cache.agendaDays[key];
+    }
     return enqueue(async () => {
       if (cache.agendaDays && key in cache.agendaDays) return cache.agendaDays[key];
       const day = (await backend.loadAgendaDay(key)) || {};
@@ -188,16 +204,37 @@ export function createStore({ storage = null, sdk = null } = {}) {
       else missing.push(key);
     }
     if (missing.length) {
-      await enqueue(async () => {
-        if (!cache.agendaDays) cache.agendaDays = {};
-        for (const key of missing) {
-          if (key in cache.agendaDays) continue;
-          cache.agendaDays[key] = (await backend.loadAgendaDay(key)) || {};
-        }
-      });
+      const pendingSnapshots = [];
+      for (const key of missing) {
+        const entry = agendaDayPending.get(key);
+        if (entry) pendingSnapshots.push(entry.promise.catch(() => {}));
+      }
+      if (pendingSnapshots.length) await Promise.all(pendingSnapshots);
+      const stillMissing = missing.filter((key) => !(cache.agendaDays && key in cache.agendaDays));
+      if (stillMissing.length) {
+        await enqueue(async () => {
+          if (!cache.agendaDays) cache.agendaDays = {};
+          for (const key of stillMissing) {
+            if (key in cache.agendaDays) continue;
+            cache.agendaDays[key] = (await backend.loadAgendaDay(key)) || {};
+          }
+        });
+      }
       for (const key of missing) result[key] = cache.agendaDays[key];
     }
     return result;
+  }
+
+  function resolveAgendaDayPending(key) {
+    const entry = agendaDayPending.get(key);
+    if (!entry) return;
+    agendaDayPending.delete(key);
+    entry.resolve();
+  }
+
+  function resolveAllAgendaPending() {
+    for (const entry of agendaDayPending.values()) entry.resolve();
+    agendaDayPending.clear();
   }
 
   function stopRemote() {
@@ -210,6 +247,10 @@ export function createStore({ storage = null, sdk = null } = {}) {
       }
       subscriptions.clear();
     }
+    pendingRemoteSections = new Map();
+    pendingAgendaDayUpdates = new Map();
+    remoteFlushScheduled = false;
+    resolveAllAgendaPending();
   }
 
   function tasksStructureEqual(prevTasks, nextTasks) {
@@ -267,23 +308,21 @@ export function createStore({ storage = null, sdk = null } = {}) {
     }
   }
 
-  async function applyRemoteSection(section, value) {
-    if (!session) return;
-    const prevTasks = cache.tasks || {};
-    const prevScales = cache.timeScales || {};
-    const migratedSections = {};
-
+  function applySectionValue(section, value, migratedSections, options = {}) {
+    const initial = Boolean(options.initial);
     if (section === "timeScales") {
       const raw = value && typeof value === "object" && !Array.isArray(value) ? value : null;
       if (raw) {
         const incomingScales = normalizeScales(raw);
-        if (Object.keys(incomingScales).length) cache.timeScales = incomingScales;
-        if (Object.keys(incomingScales).length && scalesNeedNormalization(raw)) {
-          migratedSections.timeScales = cache.timeScales;
+        if (Object.keys(incomingScales).length) {
+          cache.timeScales = incomingScales;
+          if (initial) cache.timeScalesPersisted = true;
+          if (scalesNeedNormalization(raw)) migratedSections.timeScales = cache.timeScales;
         }
       }
       if (!cache.timeScales || Object.keys(cache.timeScales).length === 0) {
         cache.timeScales = defaultTimeScales();
+        if (initial) cache.timeScalesPersisted = false;
       }
     } else if (section === "tasks") {
       const raw = value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -309,7 +348,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
         const pruned = pruneLeadingZeroStats(nextStats);
         cache.statistics = nextStats;
         if (pruned) migratedSections.statistics = nextStats;
-      } else if (cache.statistics !== null) {
+      } else if (initial || cache.statistics !== null) {
         cache.statistics = {};
       }
     } else if (section === "theme") {
@@ -321,40 +360,108 @@ export function createStore({ storage = null, sdk = null } = {}) {
         cache.theme = DEFAULT_THEME;
       }
     }
+  }
 
-    await persistMigratedSections(migratedSections);
-
+  async function applyRemoteChanges(sections, days) {
+    if (!session) return;
+    const prevTasks = cache.tasks || {};
+    const prevScales = cache.timeScales || {};
+    const migratedSections = {};
+    // Apply in dependency order: tasks normalization needs the scales.
+    if (sections.size) {
+      for (const section of ["timeScales", "tasks", "statistics", "theme"]) {
+        if (!sections.has(section)) continue;
+        applySectionValue(section, sections.get(section), migratedSections);
+      }
+    }
+    if (days.size) {
+      if (!cache.agendaDays) cache.agendaDays = {};
+      for (const [key, value] of days) {
+        cache.agendaDays[key] = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+      }
+    }
+    if (Object.keys(migratedSections).length) await persistMigratedSections(migratedSections);
+    if (!session) return;
     notify({
       source: "remote",
       structural: {
-        tasks: section === "tasks" ? !tasksStructureEqual(prevTasks, cache.tasks) : false,
-        timeScales: section === "timeScales" ? !scalesStructureEqual(prevScales, cache.timeScales) : false,
+        tasks: sections.has("tasks") ? !tasksStructureEqual(prevTasks, cache.tasks) : false,
+        timeScales: sections.has("timeScales") ? !scalesStructureEqual(prevScales, cache.timeScales) : false,
       },
     });
   }
 
-  async function applyAgendaDaySnapshot(dayKey, value) {
-    if (!session) return;
-    const key = slashKey(dayKey);
-    if (!cache.agendaDays) cache.agendaDays = {};
-    cache.agendaDays[key] = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-    notify({ source: "remote", structural: { tasks: false, timeScales: false } });
+  function scheduleRemoteFlush() {
+    if (remoteFlushScheduled) return;
+    remoteFlushScheduled = true;
+    Promise.resolve().then(() => {
+      remoteFlushScheduled = false;
+      if (pendingRemoteSections.size === 0 && pendingAgendaDayUpdates.size === 0) return;
+      const generation = remoteGeneration;
+      enqueue(async () => {
+        if (generation !== remoteGeneration || !session) return;
+        const sections = pendingRemoteSections;
+        const days = pendingAgendaDayUpdates;
+        pendingRemoteSections = new Map();
+        pendingAgendaDayUpdates = new Map();
+        if (sections.size === 0 && days.size === 0) return;
+        await applyRemoteChanges(sections, days);
+      }).catch((error) => console.error("store remote apply failed:", error));
+    });
   }
 
-  function startRemote() {
+  /**
+   * Register live section listeners. With `captureInitial`, the first payload
+   * per section resolves that section's `captures[section].promise` instead of
+   * being queued as a remote update (used by signed-in activation).
+   */
+  function startRemote(options = {}) {
     stopRemote();
-    if (!session || !firebaseSdk || typeof backend.watchSection !== "function") return;
+    if (!session || !firebaseSdk || typeof backend.watchSection !== "function") return { captures: null };
     const generation = remoteGeneration;
+    const captureInitial = Boolean(options.captureInitial);
+    let captures = null;
+    if (captureInitial) {
+      captures = {};
+      for (const section of SECTIONS) {
+        const cap = { done: false, value: undefined };
+        cap.promise = new Promise((resolve) => {
+          cap.resolve = () => resolve(cap.value);
+        });
+        captures[section] = cap;
+      }
+    }
     for (const section of SECTIONS) {
-      const unsubscribe = backend.watchSection(section, (value) => {
-        if (generation !== remoteGeneration || !session) return;
-        enqueue(async () => {
+      let initial = captureInitial;
+      const unsubscribe = backend.watchSection(
+        section,
+        (value) => {
           if (generation !== remoteGeneration || !session) return;
-          await applyRemoteSection(section, value);
-        }).catch((error) => console.error("store remote apply failed:", error));
-      });
+          if (initial) {
+            initial = false;
+            const cap = captures[section];
+            cap.value = value;
+            cap.done = true;
+            cap.resolve();
+            return;
+          }
+          pendingRemoteSections.set(section, value);
+          scheduleRemoteFlush();
+        },
+        {
+          onError: () => {
+            const cap = captures?.[section];
+            if (cap && !cap.done) {
+              cap.done = true;
+              cap.value = undefined;
+              cap.resolve();
+            }
+          },
+        },
+      );
       if (typeof unsubscribe === "function") sectionUnsubs.set(section, unsubscribe);
     }
+    return { captures };
   }
 
   /**
@@ -369,18 +476,48 @@ export function createStore({ storage = null, sdk = null } = {}) {
         if (typeof unsubscribe === "function") unsubscribe();
       } catch {}
       agendaDayUnsubs.delete(key);
+      resolveAgendaDayPending(key);
     }
     if (!session || !firebaseSdk || typeof backend.watchAgendaDay !== "function") return;
     const generation = remoteGeneration;
     for (const key of keys) {
       if (agendaDayUnsubs.has(key)) continue;
-      const unsubscribe = backend.watchAgendaDay(key, (value) => {
-        if (generation !== remoteGeneration || !session) return;
-        enqueue(async () => {
-          if (generation !== remoteGeneration || !session) return;
-          await applyAgendaDaySnapshot(key, value);
-        }).catch((error) => console.error("store agenda day apply failed:", error));
+      const entry = { promise: null, resolve: null };
+      entry.promise = new Promise((resolve) => {
+        entry.resolve = resolve;
       });
+      agendaDayPending.set(key, entry);
+      let initial = true;
+      const unsubscribe = backend.watchAgendaDay(
+        key,
+        (value) => {
+          if (generation !== remoteGeneration || !session) return;
+          const dayValue = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+          if (initial) {
+            initial = false;
+            if (!cache.agendaDays) cache.agendaDays = {};
+            cache.agendaDays[key] = dayValue;
+            const pendingEntry = agendaDayPending.get(key);
+            if (pendingEntry) {
+              agendaDayPending.delete(key);
+              pendingEntry.resolve();
+            } else {
+              // The wait was already released (e.g. listener error or an
+              // unsubscribe/re-watch): apply as a normal remote day update.
+              pendingAgendaDayUpdates.set(key, dayValue);
+              scheduleRemoteFlush();
+            }
+            return;
+          }
+          pendingAgendaDayUpdates.set(key, dayValue);
+          scheduleRemoteFlush();
+        },
+        {
+          onError: () => {
+            resolveAgendaDayPending(key);
+          },
+        },
+      );
       if (typeof unsubscribe === "function") agendaDayUnsubs.set(key, unsubscribe);
     }
   }
@@ -396,8 +533,28 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.timeScales = null;
       cache.statistics = null;
       cache.theme = null;
+      cache.timeScalesPersisted = false;
       cache.agendaDays = null;
       cache.agendaLoaded = false;
+      const canWatch = Boolean(
+        session && firebaseSdk &&
+        typeof firebaseSdk.onValue === "function" &&
+        typeof backend.watchSection === "function",
+      );
+      if (canWatch) {
+        // Use the listeners' first snapshots as the initial load: no
+        // duplicate `get` reads for the same sections.
+        const { captures } = startRemote({ captureInitial: true });
+        const values = await Promise.all(SECTIONS.map((section) => captures[section].promise));
+        const migratedSections = {};
+        SECTIONS.forEach((section, index) => {
+          applySectionValue(section, values[index], migratedSections, { initial: true });
+        });
+        await persistMigratedSections(migratedSections);
+        if (!session) return;
+        notify({ source: "session" });
+        return;
+      }
       await loadSectionIntoCache("timeScales");
       await loadSectionIntoCache("tasks");
       await loadSectionIntoCache("theme");

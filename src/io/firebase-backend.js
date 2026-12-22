@@ -175,15 +175,13 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     await sdk.set(refFor(`${base}/tasks/${taskId}/subtasks/${subtask.id}`), clean);
   }
 
-  async function loadAgendaDay(dayKey) {
-    const dayPath = `${base}/agenda/${dayKey}`;
-    const snap = await sdk.get(refFor(dayPath));
-    const value = typeof snap?.val === "function" ? snap.val() : null;
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      // A day node: keys are HH:MM slots.
-      const keys = Object.keys(value);
-      if (keys.length === 0 || keys.every((k) => /^\d{2}:\d{2}$/.test(k))) return value;
-    }
+  function isDayNode(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const keys = Object.keys(value);
+    return keys.length === 0 || keys.every((k) => /^\d{2}:\d{2}$/.test(k));
+  }
+
+  async function recoverLegacyAgendaDay(dayKey) {
     // No day node: only touch the rest of the agenda if a legacy flat map
     // exists, in which case it is converted and rewritten immediately.
     if (await hasLegacyAgenda()) {
@@ -194,11 +192,35 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     return {};
   }
 
+  async function loadAgendaDay(dayKey) {
+    const dayPath = `${base}/agenda/${dayKey}`;
+    const snap = await sdk.get(refFor(dayPath));
+    const value = typeof snap?.val === "function" ? snap.val() : null;
+    if (isDayNode(value)) return value;
+    return recoverLegacyAgendaDay(dayKey);
+  }
+
   async function saveAgendaDays(dayMap) {
+    const updates = {};
     for (const [dayKey, dayNode] of Object.entries(dayMap || {})) {
       const pruned = pruneDayNode(dayNode);
       // Remove the day node entirely when its last slot is cleared.
-      await sdk.set(refFor(`${base}/agenda/${dayKey}`), Object.keys(pruned).length ? pruned : null);
+      updates[`agenda/${dayKey}`] = Object.keys(pruned).length ? pruned : null;
+    }
+    const keys = Object.keys(updates);
+    if (keys.length === 0) return;
+    if (keys.length === 1) {
+      const key = keys[0];
+      await sdk.set(refFor(`${base}/${key}`), updates[key]);
+      return;
+    }
+    if (typeof sdk.update === "function") {
+      // One atomic multi-path write for all touched days.
+      await sdk.update(refFor(base), updates);
+      return;
+    }
+    for (const key of keys) {
+      await sdk.set(refFor(`${base}/${key}`), updates[key]);
     }
   }
 
@@ -224,7 +246,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     }
   }
 
-  function watchSection(section, callback) {
+  function watchSection(section, callback, options = {}) {
     if (typeof sdk.onValue !== "function") return () => {};
     const unsubscribe = sdk.onValue(
       refFor(sectionPath(section)),
@@ -232,22 +254,55 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
         const value = typeof snap?.val === "function" ? snap.val() : null;
         callback(value);
       },
-      (error) => console.error("Firebase listener error:", error),
+      (error) => {
+        console.error("Firebase listener error:", error);
+        if (typeof options.onError === "function") options.onError(error);
+      },
     );
     return typeof unsubscribe === "function" ? unsubscribe : () => {};
   }
 
-  function watchAgendaDay(dayKey, callback) {
+  function watchAgendaDay(dayKey, callback, options = {}) {
     if (typeof sdk.onValue !== "function") return () => {};
-    const unsubscribe = sdk.onValue(
+    let unsubscribed = false;
+    let initial = true;
+    let unsubscribe = () => {};
+    unsubscribe = sdk.onValue(
       refFor(`${base}/agenda/${dayKey}`),
       (snap) => {
         const value = typeof snap?.val === "function" ? snap.val() : null;
-        callback(value && typeof value === "object" && !Array.isArray(value) ? value : {});
+        if (!initial) {
+          callback(value && typeof value === "object" && !Array.isArray(value) ? value : {});
+          return;
+        }
+        initial = false;
+        if (isDayNode(value)) {
+          callback(value);
+          return;
+        }
+        // Missing or legacy-shaped day node: recover from the legacy flat map
+        // (if any) before reporting the day; ignore the result when the
+        // listener was unsubscribed while recovery was in flight.
+        recoverLegacyAgendaDay(dayKey)
+          .then((day) => {
+            if (unsubscribed) return;
+            callback(day && typeof day === "object" && !Array.isArray(day) ? day : {});
+          })
+          .catch((error) => {
+            console.error("Firebase legacy agenda recovery failed:", error);
+            if (unsubscribed) return;
+            callback({});
+          });
       },
-      (error) => console.error("Firebase listener error:", error),
+      (error) => {
+        console.error("Firebase listener error:", error);
+        if (typeof options.onError === "function") options.onError(error);
+      },
     );
-    return typeof unsubscribe === "function" ? unsubscribe : () => {};
+    return () => {
+      unsubscribed = true;
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
   }
 
   async function snapshot() {

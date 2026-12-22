@@ -39,7 +39,7 @@ function visibleDayKeys() {
 
 async function ensureVisibleDays(keys) {
   if (!app.store) return;
-  for (const key of keys) await app.store.ensureAgendaDay(key);
+  await Promise.all(keys.map((key) => app.store.ensureAgendaDay(key)));
 }
 
 function flatLoadedAgenda() {
@@ -310,10 +310,12 @@ export async function renderAgenda() {
   const container = document.getElementById("root-agenda");
   if (!container) return;
   const { baseDate, keys } = visibleDayKeys();
-  await ensureVisibleDays(keys);
   // Subscribe to only the agenda days currently visible; older/newer days
-  // are not watched and not read until the window shifts onto them.
+  // are not watched and not read until the window shifts onto them. Watching
+  // before ensuring lets the first listener snapshots satisfy the ensure
+  // without duplicate one-shot reads.
   app.store?.watchAgendaDays?.(keys);
+  await ensureVisibleDays(keys);
   const days = app.store?.getState?.()?.agendaDays || {};
   const flat = flattenAgendaDays(days);
 
