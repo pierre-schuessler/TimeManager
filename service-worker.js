@@ -1,4 +1,4 @@
-const CACHE_NAME = "time-manager-shell-v41";
+const CACHE_NAME = "time-manager-shell-v51";
 const APP_SHELL = [
   "./",
   "./index.html",

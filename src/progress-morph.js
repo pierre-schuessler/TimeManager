@@ -7,8 +7,12 @@ export const friendTaskProgressGroupKey = (friendUid, taskId) => `friend:${frien
 
 const ITEMS = ".task-progress-row, .time-scale-progress-block";
 const BARS = ".task-progress-bar, .time-scale-progress-bar";
+const SCALE_LABELS = ".time-scale-progress-meta";
+const SUMMARIES = ".task-progress-summary, .time-scale-progress-summary";
+const SUMMARY_PROPERTIES = ["left", "top", "width", "height", "right", "bottom"];
 const GROUPS = ".task-progress-list, .time-scale-progress-section";
 const STAGGER = 55;
+const LABEL_REST_OFFSET = 2.05;
 const DETAIL_OVERLAY_PROPERTIES = ["position", "left", "top", "width", "height", "z-index", "pointer-events"];
 const detailOverlayStyles = new WeakMap();
 const clamp = (v) => Math.max(0, Math.min(1, v));
@@ -24,11 +28,37 @@ const fadeDuration = () => {
   return (parseFloat(v) || 0) * (v.endsWith("ms") ? 1 : 1000);
 };
 
-function box(bar) {
-  const owner = bar.closest(".task, .time-scale, .friend-task") || bar;
+const ownerOf = (el) => el.closest(".task, .time-scale, .friend-task") || el;
+function boxInOwner(el, owner = ownerOf(el)) {
   const card = owner.getBoundingClientRect();
-  const r = bar.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
   return { x: r.left - card.left, y: r.top - card.top, w: r.width, h: r.height };
+}
+function box(bar) {
+  return boxInOwner(bar, ownerOf(bar));
+}
+const scaleLabelOf = (bar) => bar.closest(ITEMS)?.querySelector(SCALE_LABELS) || null;
+function restScaleLabel(label, open) {
+  label.style.removeProperty("transform");
+  label.style.setProperty("--label-offset", `${open ? 0 : LABEL_REST_OFFSET}rem`);
+}
+function captureScaleLabel(bar, open) {
+  const label = scaleLabelOf(bar);
+  if (!label) return;
+  restScaleLabel(label, open);
+  bar[open ? "_labelOpen" : "_labelClosed"] = boxInOwner(label, ownerOf(bar));
+}
+function clearSummaryGeometry(bar) {
+  const summary = bar.querySelector(SUMMARIES);
+  if (!summary) return;
+  SUMMARY_PROPERTIES.forEach((property) => summary.style.removeProperty(property));
+}
+function settleScaleLabel(bar, open) {
+  const label = scaleLabelOf(bar);
+  delete bar._labelClosed;
+  delete bar._labelOpen;
+  if (label) restScaleLabel(label, open);
+  clearSummaryGeometry(bar);
 }
 
 function pinDetailOverlay(item) {
@@ -130,8 +160,35 @@ function draw(bar) {
 
   item.style.setProperty("--t", t);
   item.style.setProperty("--reveal", move);
-  const scaleLabel = item.querySelector(".time-scale-progress-meta");
-  if (scaleLabel) scaleLabel.style.setProperty("--label-offset", `${2.05 * (1 - t)}rem`);
+  const summary = bar.querySelector(SUMMARIES);
+  if (summary) {
+    if (bar._morphing) {
+      // Keep the faded summary pills attached to the morphing bar rather than
+      // their switched layout box, which would flash at the destination.
+      summary.style.left = `${lerp(closed.x, open.x, move) - now.x}px`;
+      summary.style.top = `${lerp(closed.y, open.y, move) - now.y}px`;
+      summary.style.width = `${lerp(closed.w, open.w, move)}px`;
+      summary.style.height = `${lerp(closed.h, open.h, move)}px`;
+      summary.style.right = "auto";
+      summary.style.bottom = "auto";
+    } else {
+      clearSummaryGeometry(bar);
+    }
+  }
+  const scaleLabel = item.querySelector(SCALE_LABELS);
+  if (scaleLabel) {
+    const closedLabel = bar._labelClosed, openLabel = bar._labelOpen;
+    if (closedLabel && openLabel) {
+      // Position the label by its old/new visual boxes so it follows its bar
+      // while the layout switches between the inline and expanded rows.
+      scaleLabel.style.transform = "none";
+      const natural = boxInOwner(scaleLabel, ownerOf(bar));
+      const labelX = lerp(closedLabel.x, openLabel.x, move);
+      const labelY = lerp(closedLabel.y, openLabel.y, move);
+      scaleLabel.style.transform = `translate(${labelX - natural.x}px, ${labelY - natural.y}px)`;
+    }
+    scaleLabel.style.setProperty("--label-offset", `${LABEL_REST_OFFSET * (1 - t)}rem`);
+  }
   const label = bar.querySelector(".progress-indicator-value");
   if (label) {
     const circleSize = parseFloat(getComputedStyle(bar).getPropertyValue("--circle-size"));
@@ -155,14 +212,23 @@ function run(bar, target, delay) {
   const from = bar._t ?? target;
   const time = reduced() ? 0 : duration() * Math.abs(target - from);
   const begin = performance.now() + (time ? delay : 0);
+  bar._morphing = true;
   return new Promise((done) => {
     const step = (now) => {
-      if (!bar.isConnected) return done();
+      if (!bar.isConnected) {
+        bar._morphing = false;
+        clearSummaryGeometry(bar);
+        return done();
+      }
       const k = time ? clamp((now - begin) / time) : 1;
       bar._t = lerp(from, target, k);
       bar._frame = k < 1 ? requestAnimationFrame(step) : 0;
       draw(bar);
-      if (k === 1) done();
+      if (k === 1) {
+        bar._morphing = false;
+        settleScaleLabel(bar, target >= 0.5);
+        done();
+      }
     };
     step(performance.now());
   });
@@ -170,7 +236,9 @@ function run(bar, target, delay) {
 
 const shellOf = (group) => group.matches(".task-progress-list")
   ? group.closest(".task-title-row") || group.closest(".friend-task") || group
-  : group;
+  : group.matches(".time-scale-progress-section")
+    ? group.closest(".time-scale") || group
+    : group;
 const groupKey = (group) => {
   const friendTaskKey = group.dataset.friendTaskKey;
   if (friendTaskKey) return friendTaskKey;
@@ -195,14 +263,28 @@ export function setGroup(group, open, hover = false) {
   });
 }
 
+function markMorphing(groups) {
+  groups.forEach((group) => {
+    group._morphCount = (group._morphCount || 0) + 1;
+    group.classList.add("morphing");
+  });
+  return () => groups.forEach((group) => {
+    group._morphCount = Math.max(0, (group._morphCount || 0) - 1);
+    if (!group._morphCount) group.classList.remove("morphing");
+  });
+}
+
 function morph(groups, mutate, initialLayout = null) {
   const shells = groups.map(shellOf);
   const heights = initialLayout?.heights || shells.map((s) => s.getBoundingClientRect().height);
   shells.forEach((s) => s._resize?.cancel());
+  const doneMorphing = markMorphing(groups);
   const bars = groups.flatMap((g) => [...g.querySelectorAll(BARS)]);
   bars.forEach((bar) => {
     if (!bar._frame && bar.offsetWidth) {
-      bar[bar._t >= 0.5 ? "_open" : "_closed"] = initialLayout?.boxes?.get(bar) || box(bar);
+      const open = bar._t >= 0.5;
+      bar[open ? "_open" : "_closed"] = initialLayout?.boxes?.get(bar) || box(bar);
+      captureScaleLabel(bar, open);
     }
   });
   mutate();
@@ -212,7 +294,10 @@ function morph(groups, mutate, initialLayout = null) {
   const groupTargets = groups.map((group) => {
     const open = isOpen(group);
     const list = [...group.querySelectorAll(BARS)].filter((bar) => bar.offsetWidth);
-    list.forEach((bar) => { bar[open ? "_open" : "_closed"] = box(bar); });
+    list.forEach((bar) => {
+      bar[open ? "_open" : "_closed"] = box(bar);
+      captureScaleLabel(bar, open);
+    });
     return list;
   });
   shells.forEach((shell, i) => {
@@ -226,7 +311,7 @@ function morph(groups, mutate, initialLayout = null) {
     const open = isOpen(group);
     const list = groupTargets[index];
     return list.map((bar, i) => run(bar, open ? 1 : 0, STAGGER * (open ? i : list.length - 1 - i)));
-  }));
+  })).finally(doneMorphing);
 }
 
 export function updateProgressIndicator(bar, percentage, color, labelText = null) {
@@ -253,27 +338,95 @@ export function attachProgressHover(container, groupSelector, rootSelector) {
       updateProgressIndicator(bar, bar.dataset.progress * 100, color);
     });
     const root = (rootSelector && group.closest(rootSelector)) || group;
-    let openTimer, closeTimer, hoverOpened = false;
-    group.addEventListener("click", () => { hoverOpened = false; });
+    const doc = group.ownerDocument || (typeof document !== "undefined" ? document : null);
+    let openTimer, closeTimer = 0, hoverOpened = false, hoverRect = null, pointer = null, moveListener = null;
+    const contains = (rect, point) => !!rect && !!point &&
+      point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+    const setPointer = (e) => {
+      if (Number.isFinite(e?.clientX) && Number.isFinite(e?.clientY)) {
+        pointer = { x: e.clientX, y: e.clientY };
+      }
+    };
+    const stillHovering = () =>
+      contains(group.getBoundingClientRect(), pointer) ||
+      (root !== group && contains(root.getBoundingClientRect(), pointer)) ||
+      contains(hoverRect, pointer);
+    const cancelClose = () => {
+      clearTimeout(closeTimer);
+      closeTimer = 0;
+    };
+    const clearMoveListener = () => {
+      if (moveListener && doc?.removeEventListener) doc.removeEventListener("pointermove", moveListener);
+      moveListener = null;
+    };
+    const closeHover = () => {
+      cancelClose();
+      clearMoveListener();
+      hoverRect = null;
+      if (hoverOpened && isOpen(group)) {
+        hoverOpened = false;
+        morph([group], () => setGroup(group, false));
+      }
+    };
+    const scheduleClose = (delay = 350) => {
+      if (closeTimer) return;
+      closeTimer = setTimeout(() => {
+        closeTimer = 0;
+        if (!hoverOpened || !isOpen(group)) return;
+        if (stillHovering()) return;
+        closeHover();
+      }, delay);
+    };
+    const onPointerMove = (e) => {
+      if (!group.isConnected) {
+        clearMoveListener();
+        return;
+      }
+      setPointer(e);
+      if (!hoverOpened || !isOpen(group)) {
+        clearMoveListener();
+        return;
+      }
+      if (stillHovering()) cancelClose();
+      else scheduleClose();
+    };
+    group.addEventListener("click", () => {
+      hoverOpened = false;
+      hoverRect = null;
+      cancelClose();
+      clearMoveListener();
+    });
     group.addEventListener("pointerenter", (e) => {
       if (e.pointerType === "touch") return;
+      setPointer(e);
+      if (!isOpen(group)) hoverRect = group.getBoundingClientRect();
+      cancelClose();
+      clearTimeout(openTimer);
       openTimer = setTimeout(() => {
         if (!isOpen(group)) {
           // Hover uses the exact same expanded state as a click.
+          if (!hoverRect) hoverRect = group.getBoundingClientRect();
           hoverOpened = true;
+          if (doc?.addEventListener && !moveListener) {
+            moveListener = onPointerMove;
+            doc.addEventListener("pointermove", moveListener);
+          }
           morph([group], () => setGroup(group, true));
         }
       }, 800);
     });
-    group.addEventListener("pointerleave", () => clearTimeout(openTimer));
-    root.addEventListener("pointerenter", () => clearTimeout(closeTimer));
-    root.addEventListener("pointerleave", () => {
-      closeTimer = setTimeout(() => {
-        if (hoverOpened && isOpen(group)) {
-          hoverOpened = false;
-          morph([group], () => setGroup(group, false));
-        }
-      }, 350);
+    group.addEventListener("pointerleave", (e) => {
+      setPointer(e);
+      clearTimeout(openTimer);
+      if (!isOpen(group)) hoverRect = null;
+    });
+    root.addEventListener("pointerenter", (e) => {
+      setPointer(e);
+      cancelClose();
+    });
+    root.addEventListener("pointerleave", (e) => {
+      setPointer(e);
+      scheduleClose();
     });
   });
 }

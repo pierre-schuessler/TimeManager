@@ -134,23 +134,23 @@ export function renderTimeScales() {
           : `${startDateLabel} – ${endDateLabel}`;
         return `
           <div class="time-scale" data-scale-id="${escapeHtml(scale.id)}">
-            <div class="time-scale-header" style="display: flex; align-items: center; gap: 8px;">
+            <div class="time-scale-header" style="display: flex; align-items: center;">
               <h3 style="margin: 0;">${escapeHtml(scale.name)}</h3>
               <div class="time-scale-period">
                 <span class="time-scale-duration-badge">${escapeHtml(scale.duration)} day${Number(scale.duration) !== 1 ? "s" : ""}</span>
                 <span class="time-scale-period-range">${escapeHtml(periodLabel)}</span>
               </div>
-              <div class="streak-badge ${streakClass}" style="margin-right: auto; transform: scale(0.75); transform-origin: left center;">
+              <div class="streak-badge ${streakClass}" style="transform: scale(0.75); transform-origin: left center;">
                 <svg class="flame-icon" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
                   <path d="M12 24C17.5228 24 22 19.5228 22 14C22 8 15 2 13 0C13 0 13.5 3 12 5C10.5 7 2 9 2 15C2 19.9706 6.47715 24 12 24Z"/>
                 </svg>
                 <span class="streak-number">${streakCount}</span>
               </div>
+              <div class="time-scale-progress-section${hoverOnlyProgressGroups.has(timeScaleProgressGroupKey(scale.id)) ? " hover-expanded" : ""}">
+                ${renderProgressBlocks(scale.id)}
+              </div>
               <div class="stats-icon" data-action="statistics" style="cursor: pointer;">📊</div>
               <div class="edit-icon" data-action="edit" style="cursor: pointer;">⚙</div>
-            </div>
-            <div class="time-scale-progress-section${hoverOnlyProgressGroups.has(timeScaleProgressGroupKey(scale.id)) ? " hover-expanded" : ""}">
-              ${renderProgressBlocks(scale.id)}
             </div>
           </div>`;
       }).join("")}

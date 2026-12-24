@@ -1455,6 +1455,75 @@ check('updateProgressIndicator clamps, labels, colours, and draws safely without
   eq(bar.querySelector('.progress-indicator-value').textContent, '0%');
 });
 
+check('time-scale indicator labels interpolate between their closed and open boxes', async () => {
+  const { FakeDocument } = await import('./fake-dom.mjs');
+  const m = await v2mod('src/progress-morph.js', 'updateProgressIndicator');
+  const doc = new FakeDocument(`<div class="time-scale" data-scale-id="s1">
+    <div class="time-scale-progress-section">
+      <div class="time-scale-progress-block">
+        <span class="time-scale-progress-meta">Tasks</span>
+        <div class="time-scale-progress-bar" data-progress="0">
+          <svg class="progress-morph-shape">
+            <path class="progress-morph-track"></path>
+            <path class="progress-morph-fill"></path>
+          </svg>
+          <span class="progress-indicator-value">0%</span>
+          <span class="time-scale-progress-summary">
+            <span class="time-scale-progress-value">50%</span>
+            <span class="time-scale-progress-remaining">1h left</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>`);
+  const card = doc.querySelector('.time-scale');
+  card._rect = { left: 100, top: 50, width: 400, height: 300 };
+  const label = doc.querySelector('.time-scale-progress-meta');
+  const summary = doc.querySelector('.time-scale-progress-summary');
+  const bar = doc.querySelector('.time-scale-progress-bar');
+  bar.offsetWidth = 32;
+  bar._rect = { left: 200, top: 100, width: 32, height: 32 };
+  label._rect = { left: 190, top: 120, width: 48, height: 12 };
+  bar._closed = { x: 0, y: 0, w: 32, h: 32 };
+  bar._open = { x: 0, y: 20, w: 300, h: 22 };
+  bar._labelClosed = { x: 80, y: 70, w: 48, h: 12 };
+  bar._labelOpen = { x: 20, y: 10, w: 300, h: 18 };
+  const savedDocument = globalThis.document;
+  const savedComputedStyle = globalThis.getComputedStyle;
+  globalThis.document = doc;
+  globalThis.getComputedStyle = () => ({ fontSize: '16px', getPropertyValue: () => '' });
+  try {
+    bar._t = 0;
+    m.updateProgressIndicator(bar, 50, '');
+    includes(label.style.transform, 'translate(-10px, 0px)', 'label starts at its compact visual box');
+    bar._t = 0.5;
+    m.updateProgressIndicator(bar, 50, '');
+    includes(label.style.transform, 'translate(-40px, -30px)', 'label midpoint follows the bar between layout states');
+    bar._t = 1;
+    m.updateProgressIndicator(bar, 50, '');
+    includes(label.style.transform, 'translate(-70px, -60px)', 'label reaches its expanded visual box');
+
+    bar._morphing = true;
+    bar._t = 0.5;
+    m.updateProgressIndicator(bar, 50, '');
+    eq(summary.style.left, '-100px', 'summary follows the morphing bar horizontally');
+    eq(summary.style.top, '-40px', 'summary follows the morphing bar vertically');
+    eq(summary.style.width, '166px', 'summary width tracks the morphing bar');
+    eq(summary.style.height, '27px', 'summary height tracks the morphing bar');
+    eq(summary.style.right, 'auto', 'summary inset does not fight animated geometry');
+    eq(summary.style.bottom, 'auto', 'summary inset does not fight animated geometry');
+    bar._morphing = false;
+    m.updateProgressIndicator(bar, 50, '');
+    eq(summary.style.getPropertyValue('left'), '', 'settled summary clears the animated geometry');
+    eq(summary.style.getPropertyValue('width'), '', 'settled summary returns to its CSS box');
+  } finally {
+    if (savedDocument === undefined) delete globalThis.document;
+    else globalThis.document = savedDocument;
+    if (savedComputedStyle === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = savedComputedStyle;
+  }
+});
+
 check('flyProgress resolves immediately for missing card boxes and settles in-place for present cards', async () => {
   const { FakeDocument } = await import('./fake-dom.mjs');
   const m = await v2mod('src/progress-morph.js', 'flyProgress');
@@ -8835,6 +8904,10 @@ test('ui / time scales', 'Show/Hide Details toggles the detail blocks and a prog
     await h.settle(3);
     const blocks = () => qa(doc, '.time-scale[data-scale-id="s1"] .time-scale-progress-block');
     const details = () => blocks().filter((b) => b.classList.contains('detail'));
+    const scaleCard = doc.querySelector('.time-scale[data-scale-id="s1"]');
+    const scaleHeader = scaleCard.querySelector('.time-scale-header');
+    const progressSection = scaleCard.querySelector('.time-scale-progress-section');
+    eq(progressSection.parentElement, scaleHeader, 'progress circles live inside the scale header row');
     eq(blocks().length, 5, 'five progress blocks');
     eq(details().length, 2, 'two detail blocks');
     ok(details().every((b) => b.style.display === 'none'), 'detail blocks hidden initially');
@@ -8866,6 +8939,35 @@ test('ui / time scales', 'Show/Hide Details toggles the detail blocks and a prog
     eq(tasksBlock.getAttribute('aria-expanded'), 'false');
     eq(morph.expandedProgressGroups.has('time-scale:s1'), false, 'group key removed');
     void ctx;
+  });
+});
+
+test('ui / time scales', 'hover expansion stays open while the pointer remains over the original circle spot', async () => {
+  await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'T', 1800, 3600) } }) }, async (h) => {
+    const doc = h.document;
+    await h.settle(3);
+    const card = doc.querySelector('.time-scale[data-scale-id="s1"]');
+    const section = card.querySelector('.time-scale-progress-section');
+    const block = section.querySelector('.time-scale-progress-block');
+    const compactRect = { left: 100, top: 50, width: 150, height: 54, right: 250, bottom: 104 };
+    const expandedRect = { left: 20, top: 150, width: 400, height: 100, right: 420, bottom: 250 };
+    section.getBoundingClientRect = () =>
+      (section.classList.contains('hover-expanded') || block.classList.contains('expanded')) ? expandedRect : compactRect;
+
+    fireEvent(section, 'pointerenter', { pointerType: 'mouse', clientX: 140, clientY: 70 });
+    await h.advance(850);
+    await h.settle(6);
+    eq(block.classList.contains('expanded'), true, 'hover opens the indicators');
+
+    fireEvent(section, 'pointerleave', { pointerType: 'mouse', clientX: 140, clientY: 70 });
+    await h.advance(450);
+    await h.settle(6);
+    eq(block.classList.contains('expanded'), true, 'stationary pointer retains hover after layout moves away');
+
+    fireEvent(doc, 'pointermove', { pointerType: 'mouse', clientX: 10, clientY: 10 });
+    await h.advance(450);
+    await h.settle(6);
+    eq(block.classList.contains('expanded'), false, 'moving away from both regions collapses');
   });
 });
 
@@ -13968,6 +14070,32 @@ test('themes / css', 'agenda event tooltip centers the summary, pill-styles the 
   eq(STYLE_CSS.includes('.tt-event-label'), false, 'no key-label styling remains');
   eq(STYLE_CSS.includes('.tt-event-value'), false, 'no key/value split styling remains');
   eq(STYLE_CSS.includes('.tt-event-notes-label'), false, 'no Notes label styling remains');
+});
+
+test('themes / css', 'compact time-scale progress circles sit inline with the scale header', () => {
+  const compact = cssRule(STYLE_CSS, '.time-scale-header > .time-scale-progress-section');
+  includes(compact, 'flex: 0 0 auto', 'compact progress section does not stretch the header row');
+  includes(compact, 'margin-left: auto', 'compact progress section centers within its available space');
+  includes(compact, 'margin-right: auto', 'compact progress section centers within its available space');
+  includes(compact, 'width: max-content', 'compact progress section takes only its circle width');
+  includes(compact, 'grid-template-columns: repeat(3, 3.4rem)', 'three circles share one row beside the title');
+  includes(cssRule(STYLE_CSS, '.time-scale-header'), 'flex-wrap: nowrap', 'compact scale header never wraps the circles onto a new row');
+  includes(STYLE_CSS, '.time-scale-header:has(> .time-scale-progress-section.hover-expanded)', 'hover expansion wraps the header');
+  includes(STYLE_CSS, '.time-scale-header:has(> .time-scale-progress-section > .expanded)', 'clicked/details expansion wraps the header');
+  eq(STYLE_CSS.includes(':has(> .time-scale-progress-section:is('), false, 'no nested :has() selectors that browsers would drop');
+  includes(cssRule(STYLE_CSS, '.time-scale-header > h3'), 'text-overflow: ellipsis', 'long scale titles truncate instead of pushing the circles down');
+  includes(cssRule(STYLE_CSS, '.time-scale-header > .time-scale-period .time-scale-period-range'), 'text-overflow: ellipsis', 'date range truncates when space is tight');
+  const expanded = cssRule(STYLE_CSS, '.time-scale-header > .time-scale-progress-section:is(.hover-expanded, :has(> .expanded))');
+  includes(expanded, 'flex-basis: 100%', 'expanded indicators drop onto their own full-width row');
+  includes(expanded, 'margin-left: 0', 'expanded indicators return to the old left-aligned placement');
+  includes(expanded, 'margin-right: 0', 'expanded indicators span the old full width');
+  includes(expanded, 'order: 10', 'expanded row stays below the title and action icons');
+  includes(cssRule(STYLE_CSS, '.time-scale-header'), 'row-gap: calc(var(--pad-unit, 0.15rem) * 1.75)', 'expanded row keeps the old spacing below the header');
+  const morphing = cssRule(STYLE_CSS, '.time-scale-header > .time-scale-progress-section.morphing');
+  includes(morphing, 'align-self: flex-start', 'morphing circles stay anchored inline without shifting the title row');
+  eq(STYLE_CSS.includes('.time-scale-header:has(> .time-scale-progress-section.morphing)'), false,
+    'morphing does not force the circles onto a second row');
+  includes(cssRule(STYLE_CSS, '.time-scale-header'), 'height: 3.4rem', 'compact header keeps a stable height while circles animate');
 });
 
 test('themes / css', 'event subtask picker expands to fit every subtask without squishing items', () => {
