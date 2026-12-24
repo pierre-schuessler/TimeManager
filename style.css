@@ -609,24 +609,69 @@ h3 {
 
 /* Event tooltip */
 .tt-event-title {
-    font-size: 1.05em;
+    color: var(--text-strong, #0f172a);
+    font-size: 1.16rem;
     font-weight: 700;
-    margin-bottom: calc(var(--pad-unit, 0.15rem) * 2);
-    border-bottom: 1px solid #eee;
-    padding-bottom: calc(var(--pad-unit, 0.15rem) * 1.7);
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    margin-bottom: calc(var(--pad-unit, 0.15rem) * 3);
+    padding-bottom: calc(var(--pad-unit, 0.15rem) * 2.5);
+    border-bottom: 1px solid var(--border-light, #e5e7eb);
 }
 
 .tt-event-row {
-    font-size: 0.9em;
+    color: var(--text-label, #334155);
+    font-size: 0.84rem;
+    font-weight: 600;
     line-height: 1.4;
-    color: #333;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.tt-event-row + .tt-event-row {
+    margin-top: calc(var(--pad-unit, 0.15rem) * 1.75);
+}
+
+.tt-event-when {
+    letter-spacing: 0.005em;
+    text-wrap: balance;
+}
+
+.tt-event-row.tt-event-task {
+    margin-top: calc(var(--pad-unit, 0.15rem) * 2.25);
+    font-size: 0.8rem;
+    letter-spacing: 0.01em;
+    text-wrap: balance;
+}
+
+.tt-event-row.tt-event-duration {
+    width: fit-content;
+    margin: calc(var(--pad-unit, 0.15rem) * 2.25) auto 0;
+    padding: calc(var(--pad-unit, 0.15rem) * 1.15) calc(var(--pad-unit, 0.15rem) * 2.5);
+    border: 1px solid var(--border-light, #e5e7eb);
+    border-radius: 999px;
+    background: var(--surface-button-secondary, #f1f5f9);
+    color: var(--text-muted, #64748b);
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0.03em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .tt-event-notes {
-    font-size: 0.9em;
-    line-height: 1.4;
-    color: #333;
-    margin-top: calc(var(--pad-unit, 0.15rem) * 2);
+    margin-top: calc(var(--pad-unit, 0.15rem) * 3.25);
+    padding-top: calc(var(--pad-unit, 0.15rem) * 2.75);
+    border-top: 1px solid var(--border-light, #e5e7eb);
+    color: var(--text-label, #334155);
+    font-size: 0.82rem;
+    line-height: 1.55;
+    text-align: left;
+    overflow-wrap: anywhere;
     white-space: normal;
 }
 
@@ -1263,9 +1308,8 @@ h3 {
     flex-direction: column;
     gap: calc(var(--pad-unit, 0.15rem) * 1);
     min-width: 0;
-    max-height: 11rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    max-height: none;
+    overflow-y: visible;
     padding: calc(var(--pad-unit, 0.15rem) * 1.5);
     border: 1px solid var(--border-light);
     border-radius: var(--radius-md);
@@ -1274,6 +1318,7 @@ h3 {
 
 .event-picker-item {
     display: block;
+    flex: 0 0 auto;
     width: 100%;
     min-width: 0;
     padding: calc(var(--pad-unit, 0.15rem) * 2) calc(var(--pad-unit, 0.15rem) * 2.5);

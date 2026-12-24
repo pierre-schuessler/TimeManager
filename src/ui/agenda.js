@@ -404,21 +404,51 @@ function eventSegmentMeta(segment, dayStartMs) {
   return parts.join(" · ");
 }
 
+function formatTooltipWhen(startMs, endMs, allDay, isDeadline = false) {
+  const start = new Date(startMs);
+  const end = new Date(endMs);
+  const dateOptions = { weekday: "short", day: "2-digit", month: "short", year: "numeric" };
+  const timeOptions = { hour: "2-digit", minute: "2-digit" };
+  const startDate = start.toLocaleDateString("en-GB", dateOptions);
+  if (allDay) {
+    const lastDay = addCalendarDays(end, -1);
+    const dates = isSameCalendarDay(start, lastDay)
+      ? startDate
+      : `${startDate} → ${lastDay.toLocaleDateString("en-GB", dateOptions)}`;
+    return isDeadline ? dates : `All day · ${dates}`;
+  }
+  const startTime = start.toLocaleTimeString("en-GB", timeOptions);
+  const endTime = end.toLocaleTimeString("en-GB", timeOptions);
+  if (isSameCalendarDay(start, end)) {
+    return `${startDate}, ${startTime} – ${endTime}`;
+  }
+  const endDate = end.toLocaleDateString("en-GB", dateOptions);
+  return `${startDate}, ${startTime} → ${endDate}, ${endTime}`;
+}
+
 function buildEventTooltip(event) {
   const task = event.taskId ? tasksMap()[event.taskId] : null;
   const subtask = task?.subtasks?.[event.subtaskId] || null;
   const startMs = new Date(event.start).getTime();
   const endMs = new Date(event.end).getTime();
+  const allDay = event.allDay === true;
+  const isDeadline = typeof event.id === "string" && event.id.startsWith(SUBTASK_DUE_EVENT_PREFIX);
+  const displayEnd = allDay ? addCalendarDays(new Date(endMs), -1) : new Date(endMs);
+  const oneDay = isSameCalendarDay(new Date(startMs), displayEnd);
   const parts = [
     `<div class="tt-event-title">${escapeHtml(event.title)}</div>`,
-    `<div class="tt-event-row"><strong>When:</strong> ${escapeHtml(formatEventRange(startMs, endMs))}</div>`,
-    `<div class="tt-event-row"><strong>Duration:</strong> ${escapeHtml(formatDuration(endMs - startMs))}</div>`,
+    `<div class="tt-event-row tt-event-when">${escapeHtml(formatTooltipWhen(startMs, endMs, allDay, isDeadline))}</div>`,
   ];
-  if (task) parts.push(`<div class="tt-event-row"><strong>Task:</strong> ${escapeHtml(task.name)}</div>`);
-  if (subtask) parts.push(`<div class="tt-event-row"><strong>Subtask:</strong> ${escapeHtml(subtask.name)}</div>`);
+  if (!oneDay) {
+    parts.push(`<div class="tt-event-row tt-event-duration">${escapeHtml(formatDuration(endMs - startMs))}</div>`);
+  }
+  if (task) {
+    const taskLabel = subtask ? `${task.name} › ${subtask.name}` : task.name;
+    parts.push(`<div class="tt-event-row tt-event-task">${escapeHtml(taskLabel)}</div>`);
+  }
   if (typeof event.notes === "string" && event.notes.trim()) {
     const notes = escapeHtml(event.notes).replace(/\n/g, "<br>");
-    parts.push(`<div class="tt-event-notes"><strong>Notes:</strong><br>${notes}</div>`);
+    parts.push(`<div class="tt-event-notes">${notes}</div>`);
   }
   return parts.join("");
 }

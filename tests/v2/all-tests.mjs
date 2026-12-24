@@ -6153,14 +6153,25 @@ test('e2e / agenda', 'seeded multi-day events render with continuation sides, a 
     eq(tooltip.innerHTML.includes('Work block'), false, 'legacy kind produces no tooltip label');
     eq(tooltip.innerHTML.includes('tt-event-kind'), false, 'no event-kind badge rendered');
     includes(tooltip.innerHTML, 'Study', 'tooltip title');
-    includes(tooltip.innerHTML, 'When:', 'tooltip has when row');
-    includes(tooltip.innerHTML, 'Duration:', 'tooltip has duration row');
-    includes(tooltip.innerHTML, 'Task:', 'tooltip has task row');
-    includes(tooltip.innerHTML, 'Thesis', 'tooltip task name');
-    includes(tooltip.innerHTML, 'Subtask:', 'tooltip has subtask row');
-    includes(tooltip.innerHTML, 'Chapter 1', 'tooltip subtask name');
-    includes(tooltip.innerHTML, 'Bring notes', 'tooltip notes');
-    includes(tooltip.innerHTML, '<br>and pen', 'tooltip preserves newlines');
+    eq(tooltip.textContent.includes('When:'), false, 'tooltip has no When label');
+    eq(tooltip.textContent.includes('Duration:'), false, 'tooltip has no Duration label');
+    eq(tooltip.textContent.includes('Task:'), false, 'tooltip has no Task label');
+    eq(tooltip.textContent.includes('Subtask:'), false, 'tooltip has no Subtask label');
+    eq(tooltip.textContent.includes('Notes:'), false, 'tooltip has no Notes label');
+    eq(tooltip.querySelector('.tt-event-title')?.textContent, 'Study', 'tooltip title is its own block');
+    const tipRows = qa(tooltip, '.tt-event-row');
+    eq(tipRows.length, 3, 'multi-day metadata renders schedule, duration and task lines');
+    eq(tipRows.every((row) => row.querySelector('.tt-event-label') === null), true,
+      'metadata lines carry no key labels');
+    includes(tipRows[0].textContent, 'Tue, 10 Mar 2026, 09:00 → Wed, 11 Mar 2026, 10:30',
+      'multi-day schedule shows both dates and times');
+    eq(tipRows[0].classList.contains('tt-event-when'), true, 'schedule line is marked');
+    eq(tipRows[1].textContent, '01:01:30:00', 'multi-day duration is shown without a label');
+    eq(tipRows[1].classList.contains('tt-event-duration'), true, 'duration line is marked');
+    eq(tipRows[2].textContent, 'Thesis › Chapter 1', 'task and subtask share one labelled-by-content line');
+    eq(tipRows[2].classList.contains('tt-event-task'), true, 'task line is marked');
+    eq(tooltip.querySelector('.tt-event-notes')?.innerHTML, 'Bring notes<br>and pen',
+      'notes keep their text and line breaks without a label');
     btn.dispatchEvent({ type: 'mouseleave' });
     eq(tooltip.style.opacity, '0', 'tooltip hidden on leave');
 
@@ -6177,6 +6188,86 @@ test('e2e / agenda', 'seeded multi-day events render with continuation sides, a 
     click(next);
     await h.settle(6);
     eq(qa(h.document, '#agenda-events-layer .agenda-event').length, 0, 'event gone after its end day');
+  });
+});
+
+test('ui / agenda', 'agenda event tooltips omit one-day durations and repeated dates, and never show times for full-day events', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Extracurricular work', 0, 3600, {
+      subtasks: { sub1: { id: 'sub1', name: 'CS50ai', done: false } },
+    }),
+  };
+  const startSingle = new Date(2026, 2, 10, 14, 0);
+  const endSingle = new Date(2026, 2, 10, 15, 0);
+  const startAllDay = new Date(2026, 2, 10, 0, 0);
+  const endAllDay = new Date(2026, 2, 11, 0, 0);
+  const endAllDayMulti = new Date(2026, 2, 12, 0, 0);
+  const storage = {
+    ...seedLocal({ tasks }),
+    'time-manager:v2:events': JSON.stringify({
+      single: mkEvent('single', {
+        title: 'Study',
+        start: startSingle.toISOString(),
+        end: endSingle.toISOString(),
+        taskId: 't1',
+        subtaskId: 'sub1',
+      }),
+      fullday: mkEvent('fullday', {
+        title: 'Conference',
+        start: startAllDay.toISOString(),
+        end: endAllDay.toISOString(),
+        allDay: true,
+        taskId: 't1',
+      }),
+      multiday: mkEvent('multiday', {
+        title: 'Retreat',
+        start: startAllDay.toISOString(),
+        end: endAllDayMulti.toISOString(),
+        allDay: true,
+      }),
+    }),
+  };
+  await withApp({ now: NOW, storage }, async (h) => {
+    const doc = h.document;
+    const tooltip = () => doc.getElementById('shared-tooltip');
+    const hover = (id) => {
+      const btn = doc.querySelector(`#agenda-events-layer .agenda-event[data-event-id="${id}"]`);
+      ok(btn, `${id} event rendered`);
+      fireEvent(btn, 'mouseenter', { clientX: 120, clientY: 160 });
+      return btn;
+    };
+    const dateOccurrences = (text, date) => (text.match(new RegExp(date, 'g')) || []).length;
+
+    let btn = hover('single');
+    let tip = tooltip();
+    const singleWhen = tip.querySelector('.tt-event-when')?.textContent || '';
+    includes(singleWhen, 'Tue, 10 Mar 2026, 14:00 – 15:00', 'single-day timed event shows its date once with times');
+    eq(dateOccurrences(singleWhen, '10 Mar 2026'), 1, 'single-day timed event does not repeat its date');
+    eq(tip.querySelector('.tt-event-duration'), null, 'single-day timed event omits duration');
+    eq(tip.querySelector('.tt-event-task')?.textContent, 'Extracurricular work › CS50ai',
+      'task and subtask use the agenda event separator');
+    fireEvent(btn, 'mouseleave');
+
+    btn = hover('fullday');
+    tip = tooltip();
+    const fullWhen = tip.querySelector('.tt-event-when')?.textContent || '';
+    includes(fullWhen, 'Tue, 10 Mar 2026', 'single-day full-day event shows its date');
+    eq(fullWhen.includes('00:00'), false, 'full-day event has no start or end clock time');
+    eq(fullWhen.includes('24:00'), false, 'full-day event has no end-of-day clock time');
+    eq(dateOccurrences(fullWhen, '10 Mar 2026'), 1, 'single-day full-day event does not repeat its date');
+    eq(tip.querySelector('.tt-event-duration'), null, 'single-day full-day event omits duration');
+    eq(tip.querySelector('.tt-event-task')?.textContent, 'Extracurricular work',
+      'task without a subtask uses just the task name');
+    fireEvent(btn, 'mouseleave');
+
+    btn = hover('multiday');
+    tip = tooltip();
+    const multiWhen = tip.querySelector('.tt-event-when')?.textContent || '';
+    includes(multiWhen, 'Tue, 10 Mar 2026 → Wed, 11 Mar 2026', 'multi-day full-day event shows the inclusive date range');
+    eq(multiWhen.includes('00:00'), false, 'multi-day full-day event has no clock times');
+    includes(tip.querySelector('.tt-event-duration')?.textContent || '', '02:00:00:00',
+      'multi-day event keeps its duration');
+    fireEvent(btn, 'mouseleave');
   });
 });
 
@@ -6229,6 +6320,14 @@ test('e2e / agenda', 'subtask deadlines render as full-day calendar events and c
 
     const persisted = h.storage.json('time-manager:v2:events');
     eq(persisted === null || Object.keys(persisted).length === 0, true, 'deadline is not persisted as a stored event');
+
+    fireEvent(btn, 'mouseenter', { clientX: 120, clientY: 160 });
+    const dueTip = h.document.getElementById('shared-tooltip');
+    const dueWhen = dueTip.querySelector('.tt-event-when')?.textContent || '';
+    includes(dueWhen, 'Tue, 10 Mar 2026', 'due tooltip shows the due date');
+    eq(dueWhen.includes('All day'), false, 'due tooltip omits the All day label');
+    eq(dueWhen.includes('00:00'), false, 'due tooltip omits clock times');
+    fireEvent(btn, 'mouseleave');
 
     click(btn);
     await h.settle(2);
@@ -13830,6 +13929,55 @@ test('themes / css', 'grey header color only targets non-primary buttons so Save
   eq(PALETTE_CSS.includes('html[data-color="grey"] header .btn {'), false,
     'header selector does not override the primary button text color');
   includes(cssRule(PALETTE_CSS, 'html[data-color="grey"] .btn-primary'), 'color: #ffffff');
+});
+
+test('themes / css', 'agenda event tooltip centers the summary, pill-styles the duration, and keeps notes left aligned', () => {
+  const title = cssRule(STYLE_CSS, '.tt-event-title');
+  includes(title, 'color: var(--text-strong, #0f172a)', 'title uses the strongest theme text token');
+  includes(title, 'font-size: 1.16rem', 'title is larger than metadata');
+  includes(title, 'font-weight: 700', 'title is bold');
+  includes(title, 'text-align: center', 'title is centered');
+  includes(title, 'text-wrap: balance', 'wrapped titles stay balanced');
+  includes(title, 'border-bottom: 1px solid var(--border-light, #e5e7eb)', 'title divider follows the palette');
+  const row = cssRule(STYLE_CSS, '.tt-event-row');
+  includes(row, 'color: var(--text-label, #334155)', 'lines follow the active palette');
+  includes(row, 'font-size: 0.84rem', 'detail lines use the base tooltip size');
+  includes(row, 'font-weight: 600', 'detail lines sit below the title');
+  includes(row, 'text-align: center', 'summary lines are centered');
+  includes(row, 'overflow-wrap: anywhere', 'long lines cannot overflow the tooltip');
+  includes(cssRule(STYLE_CSS, '.tt-event-row + .tt-event-row'), 'margin-top:', 'lines have consistent separation');
+  const task = cssRule(STYLE_CSS, '.tt-event-row.tt-event-task');
+  includes(task, 'font-size: 0.8rem', 'task line is smaller than the schedule');
+  includes(task, 'margin-top:', 'task line gets extra separation');
+  const duration = cssRule(STYLE_CSS, '.tt-event-row.tt-event-duration');
+  includes(duration, 'width: fit-content', 'duration pill does not stretch across the tooltip');
+  includes(duration, 'margin: calc(var(--pad-unit, 0.15rem) * 2.25) auto 0', 'duration pill is centered');
+  includes(duration, 'padding: calc(var(--pad-unit, 0.15rem) * 1.15) calc(var(--pad-unit, 0.15rem) * 2.5)', 'pill padding stays on the spacing scale');
+  includes(duration, 'border-radius: 999px', 'duration uses pill styling');
+  includes(duration, 'background: var(--surface-button-secondary, #f1f5f9)', 'duration pill follows the palette');
+  includes(duration, 'color: var(--text-muted, #64748b)', 'duration is visually secondary');
+  includes(duration, 'font-size: 0.7rem', 'duration is smaller than schedule and task lines');
+  includes(duration, 'font-weight: 700');
+  includes(duration, 'font-variant-numeric: tabular-nums', 'duration digits align');
+  const notes = cssRule(STYLE_CSS, '.tt-event-notes');
+  includes(notes, 'border-top: 1px solid var(--border-light, #e5e7eb)', 'notes are separated from metadata');
+  includes(notes, 'color: var(--text-label, #334155)', 'notes follow the active palette');
+  includes(notes, 'font-size: 0.82rem', 'notes have their own reading size');
+  includes(notes, 'line-height: 1.55', 'notes use a relaxed line height');
+  includes(notes, 'text-align: left', 'notes stay left aligned for readability');
+  eq(STYLE_CSS.includes('.tt-event-label'), false, 'no key-label styling remains');
+  eq(STYLE_CSS.includes('.tt-event-value'), false, 'no key/value split styling remains');
+  eq(STYLE_CSS.includes('.tt-event-notes-label'), false, 'no Notes label styling remains');
+});
+
+test('themes / css', 'event subtask picker expands to fit every subtask without squishing items', () => {
+  const item = cssRule(STYLE_CSS, '.event-picker-item');
+  includes(item, 'flex: 0 0 auto', 'picker items never shrink when the list grows');
+  const list = cssRule(STYLE_CSS, '.event-picker-list');
+  includes(list, 'max-height: none', 'picker lists are not capped at a fixed height');
+  includes(list, 'overflow-y: visible', 'picker lists expand to show every item without a scrollbar');
+  const body = cssRule(STYLE_CSS, '.modal-body');
+  includes(body, 'overflow-y: auto', 'modal body handles the taller content');
 });
 
 test('themes / css', 'Dark blue palette root defines the navy surfaces and blue accent', () => {
