@@ -64,7 +64,10 @@ export const Tooltip = {
   },
 };
 
+let modalPressOrigin = null;
+
 export function openModal(id = "modal") {
+  modalPressOrigin = null;
   document.getElementById(id)?.classList.add("active");
 }
 
@@ -73,6 +76,7 @@ let modalOnClose = null;
 export function closeModal(id = "modal") {
   const onClose = modalOnClose;
   modalOnClose = null;
+  modalPressOrigin = null;
   document.getElementById("delete-button")?.remove();
   document.getElementById("move-up-button")?.remove();
   const submitButton = document.getElementById("btn-submit");
@@ -108,8 +112,21 @@ export function hideLoading() {
 /** Wire the static modal chrome (backdrop click, cancel, close button). */
 export function initModalChrome() {
   const modal = document.getElementById("modal");
+  // A press that starts inside the dialog and is released on the backdrop
+  // still dispatches a click whose target is the backdrop. Only treat a
+  // backdrop click as a dismissal when the press also started there.
+  modal?.addEventListener("pointerdown", (event) => {
+    modalPressOrigin = event.target === modal ? "backdrop" : "content";
+  });
+  modal?.addEventListener("pointercancel", () => {
+    modalPressOrigin = null;
+  });
   modal?.addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeModal("modal");
+    const origin = modalPressOrigin;
+    modalPressOrigin = null;
+    if (event.target !== event.currentTarget) return;
+    if (origin === "content") return;
+    closeModal("modal");
   });
   document.getElementById("modal-cancel")?.addEventListener("click", () => closeModal("modal"));
   document.querySelector(".close-btn")?.addEventListener("click", () => closeModal("modal"));

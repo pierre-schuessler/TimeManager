@@ -6,6 +6,7 @@
 
 import { cleanTask, cleanTasks, pruneDayNode, migrateAgendaValue, isLegacyAgendaKey } from "./local-backend.js";
 import { normalizeTheme } from "../core/theme.js";
+import { normalizeEvent, normalizeEvents, eventDayKeys, eventIndexTree } from "../core/events.js";
 
 /**
  * Accept either the real SDK bag from io/firebase.js ({auth, db, ...}) or a
@@ -46,6 +47,63 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     section === "theme" ? `${base}/settings/theme` : `${base}/${section}`;
   const sectionUpdateKey = (section) =>
     section === "theme" ? "settings/theme" : section;
+  const EVENT_INDEX_FLAG = "settings/eventsIndexed";
+  const eventIndexPath = (dayKey, id) => `eventDays/${dayKey}/${id}`;
+
+  /**
+   * Apply a set of paths relative to `users/{uid}` in one atomic write.
+   * `sdk.update` keeps multi-path changes (canonical event + day index +
+   * deletions) all-or-nothing; minimal SDKs without update fall back to
+   * sequential sets.
+   */
+  async function writeUpdates(updates) {
+    const keys = Object.keys(updates);
+    if (keys.length === 0) return;
+    if (typeof sdk.update === "function") {
+      await sdk.update(refFor(base), updates);
+      return;
+    }
+    for (const key of keys) {
+      await sdk.set(refFor(`${base}/${key}`), updates[key]);
+    }
+  }
+
+  function buildEventUpdates(events) {
+    const normalized = normalizeEvents(events);
+    const tree = eventIndexTree(normalized);
+    return {
+      events: normalized,
+      eventDays: Object.keys(tree).length ? tree : null,
+      [EVENT_INDEX_FLAG]: true,
+    };
+  }
+
+  async function readEvent(id) {
+    if (!id) return null;
+    const snap = await sdk.get(refFor(`${base}/events/${id}`));
+    const value = typeof snap?.val === "function" ? snap.val() : null;
+    return normalizeEvent(value, id);
+  }
+
+  /**
+   * One-time (idempotent) migration from the legacy whole-events layout to
+   * the per-day index. Reads the full old events node once, then writes the
+   * complete index tree and marker together in one atomic update.
+   */
+  async function ensureEventIndex() {
+    const markerSnap = await sdk.get(refFor(`${base}/${EVENT_INDEX_FLAG}`));
+    const marker = typeof markerSnap?.val === "function" ? markerSnap.val() : null;
+    if (marker === true) return false;
+    const eventsSnap = await sdk.get(refFor(`${base}/events`));
+    const raw = typeof eventsSnap?.val === "function" ? eventsSnap.val() : null;
+    const normalized = normalizeEvents(raw);
+    const tree = eventIndexTree(normalized);
+    await writeUpdates({
+      eventDays: Object.keys(tree).length ? tree : null,
+      [EVENT_INDEX_FLAG]: true,
+    });
+    return true;
+  }
 
   // Whether the database may still hold a legacy flat agenda is checked once
   // with a one-child key peek (no full agenda download) before any day is
@@ -119,11 +177,18 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       legacyAgendaCheck = Promise.resolve(false);
       return tree;
     }
+    if (section === "events") return normalizeEvents(value);
     return value ?? {};
   }
 
   async function saveSection(section, data) {
     let payload = data ?? {};
+    if (section === "events") {
+      // Full replacement: canonical events, the complete day index, and the
+      // migration marker land together atomically.
+      await writeUpdates(buildEventUpdates(payload));
+      return;
+    }
     if (section === "tasks") payload = cleanTasks(payload);
     if (section === "agenda") {
       payload = agendaToTree(payload);
@@ -135,8 +200,12 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
 
   async function saveAll(data = {}) {
     const updates = {};
-    for (const section of ["timeScales", "tasks", "statistics", "agenda", "theme"]) {
+    for (const section of ["timeScales", "tasks", "statistics", "agenda", "events", "theme"]) {
       if (section in data && data[section] !== undefined) {
+        if (section === "events") {
+          Object.assign(updates, buildEventUpdates(data[section]));
+          continue;
+        }
         let payload = data[section] ?? {};
         if (section === "tasks") payload = cleanTasks(payload);
         if (section === "agenda") payload = agendaToTree(payload);
@@ -173,6 +242,46 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     delete clean.deleteTimeout;
     clean.done = pendingDelete ? false : !!clean.done;
     await sdk.set(refFor(`${base}/tasks/${taskId}/subtasks/${subtask.id}`), clean);
+  }
+
+  async function saveEvent(event, previousEvent = undefined) {
+    const normalized = normalizeEvent(event);
+    if (!normalized) return;
+    // Use the cached previous event when supplied; otherwise read the
+    // canonical node so moved events always clean up their old day entries.
+    let previous = normalizeEvent(previousEvent, normalized.id);
+    if (!previous) previous = await readEvent(normalized.id);
+    const oldKeys = previous ? eventDayKeys(previous) : [];
+    const newKeys = eventDayKeys(normalized);
+    const newKeySet = new Set(newKeys);
+    const updates = {
+      [`events/${normalized.id}`]: normalized,
+    };
+    for (const key of oldKeys) {
+      if (!newKeySet.has(key)) updates[eventIndexPath(key, normalized.id)] = null;
+    }
+    for (const key of newKeys) {
+      updates[eventIndexPath(key, normalized.id)] = true;
+    }
+    // One atomic multi-path update: canonical event plus every added/removed
+    // day entry (including old-day cleanup) commit together.
+    await writeUpdates(updates);
+  }
+
+  async function deleteEvent(id, previousEvent = undefined) {
+    if (!id) return;
+    let previous = normalizeEvent(previousEvent, id);
+    if (!previous) previous = await readEvent(id);
+    // Nothing known to remove: avoid a pointless write.
+    if (!previous && !previousEvent) return;
+    const oldKeys = previous ? eventDayKeys(previous) : [];
+    const updates = {
+      [`events/${id}`]: null,
+    };
+    for (const key of oldKeys) {
+      updates[eventIndexPath(key, id)] = null;
+    }
+    await writeUpdates(updates);
   }
 
   function isDayNode(value) {
@@ -262,6 +371,39 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     return typeof unsubscribe === "function" ? unsubscribe : () => {};
   }
 
+  function watchEventDay(dayKey, callback, options = {}) {
+    if (typeof sdk.onValue !== "function") return () => {};
+    const cleanKey = String(dayKey ?? "").split("/").map((part) => part.trim()).filter(Boolean).join("/");
+    const unsubscribe = sdk.onValue(
+      refFor(`${base}/eventDays/${cleanKey}`),
+      (snap) => {
+        const value = typeof snap?.val === "function" ? snap.val() : null;
+        callback(value && typeof value === "object" && !Array.isArray(value) ? value : {});
+      },
+      (error) => {
+        console.error("Firebase listener error:", error);
+        if (typeof options.onError === "function") options.onError(error);
+      },
+    );
+    return typeof unsubscribe === "function" ? unsubscribe : () => {};
+  }
+
+  function watchEvent(id, callback, options = {}) {
+    if (!id || typeof sdk.onValue !== "function") return () => {};
+    const unsubscribe = sdk.onValue(
+      refFor(`${base}/events/${id}`),
+      (snap) => {
+        const value = typeof snap?.val === "function" ? snap.val() : null;
+        callback(value ?? null);
+      },
+      (error) => {
+        console.error("Firebase listener error:", error);
+        if (typeof options.onError === "function") options.onError(error);
+      },
+    );
+    return typeof unsubscribe === "function" ? unsubscribe : () => {};
+  }
+
   function watchAgendaDay(dayKey, callback, options = {}) {
     if (typeof sdk.onValue !== "function") return () => {};
     let unsubscribed = false;
@@ -311,6 +453,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       tasks: (await loadSection("tasks")) || {},
       statistics: (await loadSection("statistics")) || {},
       agenda: await loadSection("agenda"),
+      events: (await loadSection("events")) || {},
       theme: (await loadSection("theme")) || {},
     };
   }
@@ -328,7 +471,12 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
     loadAgendaDay,
     saveAgendaDays,
     saveTaskAndAgendaDays,
+    saveEvent,
+    deleteEvent,
+    ensureEventIndex,
     watchSection,
+    watchEventDay,
+    watchEvent,
     watchAgendaDay,
     snapshot,
     wipe,

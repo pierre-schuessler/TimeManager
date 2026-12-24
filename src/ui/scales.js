@@ -3,7 +3,12 @@
 
 import { app, tasksMap, scalesMap, statisticsMap, sortedScales } from "./context.js";
 import { escapeHtml, getProgressElapsed, getProgressGoal } from "../core/tasks.js";
-import { addCalendarDays, getCalendarDurationEnd, getLocalYYYYMMDD } from "../core/dates.js";
+import { addCalendarDays, getCalendarDurationEnd } from "../core/dates.js";
+import {
+  attachDateInput,
+  dateInputHtml,
+  parseDateInput,
+} from "./inputs.js";
 import { formatDuration } from "../core/duration.js";
 import { getTimeScaleStreak, hasRecordedScaleWork } from "../core/stats.js";
 import {
@@ -36,6 +41,7 @@ const PROGRESS_BLOCKS = [
 ];
 
 function loadedAgendaFlat() {
+  if (app.previewAgenda) return app.previewAgenda;
   const days = app.store?.getState?.()?.agendaDays;
   return days ? flattenAgendaDays(days) : {};
 }
@@ -408,7 +414,7 @@ export async function editTimeScale(id) {
       </div>
       <div class="form-group">
         <label>Start Date <span style="color:red">*</span></label>
-        <input type="date" id="modal-timeScaleStart" value="${getLocalYYYYMMDD(new Date(scale.start))}">
+        ${dateInputHtml({ id: "modal-timeScaleStart", date: new Date(scale.start), ariaLabel: "Start date (DD/MM/YYYY)" })}
       </div>`,
     submitLabel: "Save Changes",
     extraButtonsHtml: `<button type="button" class="btn btn-danger" id="delete-button">Delete</button>`,
@@ -416,10 +422,11 @@ export async function editTimeScale(id) {
       const newName = document.getElementById("modal-timeScaleName").value;
       const newDuration = parseInt(document.getElementById("modal-timeScaleDuration").value, 10);
       const newStart = document.getElementById("modal-timeScaleStart").value;
-      if (newName && !Number.isNaN(newDuration) && newStart) {
+      const startDate = parseDateInput(newStart);
+      if (newName && !Number.isNaN(newDuration) && startDate) {
         scale.name = newName;
         scale.duration = newDuration;
-        scale.start = new Date(`${newStart}T00:00:00`).toISOString();
+        scale.start = startDate.toISOString();
         await app.store.saveAll({ timeScales: scalesMap() });
         renderTimeScales();
         app.render.tasks?.();
@@ -430,6 +437,7 @@ export async function editTimeScale(id) {
       }
     },
     onOpen: () => {
+      attachDateInput(document.getElementById("modal-timeScaleStart"));
       document.getElementById("delete-button")?.addEventListener("click", async () => {
         await deleteTimeScale(id);
       });

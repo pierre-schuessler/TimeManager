@@ -5,10 +5,14 @@
 // still read and are reported as legacy so the caller can migrate them once.
 
 import {
+  DEFAULT_AGENDA_MIN_DAYS,
+  DEFAULT_AGENDA_WEEK_START,
   DEFAULT_THEME,
   LEGACY_THEME_MAP,
   isPaletteId,
   isStyleId,
+  normalizeAgendaMinDays,
+  normalizeAgendaWeekStart,
   normalizeTheme,
 } from "../core/theme.js";
 
@@ -16,6 +20,7 @@ export const THEME_STORAGE_KEY = "time-manager:settings:theme";
 // Older builds stored the theme directly under time-manager:theme; values
 // found there are still read and move to THEME_STORAGE_KEY on first load.
 export const LEGACY_THEME_STORAGE_KEY = "time-manager:theme";
+export const AGENDA_SETTINGS_STORAGE_KEY = "time-manager:settings:agenda";
 
 function defaultStorage() {
   try {
@@ -131,4 +136,63 @@ export function saveTheme(value, storage = defaultStorage()) {
     // Private mode / full storage: the look still applies for this session.
   }
   return theme;
+}
+
+function readAgendaSettings(storage) {
+  const settings = {
+    minDays: DEFAULT_AGENDA_MIN_DAYS,
+    weekStart: DEFAULT_AGENDA_WEEK_START,
+  };
+  try {
+    const raw = storage?.getItem(AGENDA_SETTINGS_STORAGE_KEY);
+    if (raw === null || raw === undefined || raw === "") return settings;
+    const text = String(raw).trim();
+    if (text.startsWith("{")) {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        settings.minDays = normalizeAgendaMinDays(parsed.minDays ?? parsed.agendaMinDays);
+        settings.weekStart = normalizeAgendaWeekStart(
+          parsed.weekStart ?? parsed.startOfWeek ?? parsed.agendaWeekStart
+        );
+      }
+      return settings;
+    }
+    settings.minDays = normalizeAgendaMinDays(text);
+    return settings;
+  } catch {
+    return settings;
+  }
+}
+
+function writeAgendaSettings(settings, storage) {
+  try {
+    storage?.setItem(
+      AGENDA_SETTINGS_STORAGE_KEY,
+      JSON.stringify({ minDays: settings.minDays, weekStart: settings.weekStart })
+    );
+  } catch {
+    // Private mode / full storage: the setting still applies for this session.
+  }
+}
+
+export function readStoredAgendaMinDays(storage = defaultStorage()) {
+  return readAgendaSettings(storage).minDays;
+}
+
+export function readStoredAgendaWeekStart(storage = defaultStorage()) {
+  return readAgendaSettings(storage).weekStart;
+}
+
+export function saveAgendaMinDays(value, storage = defaultStorage()) {
+  const settings = readAgendaSettings(storage);
+  settings.minDays = normalizeAgendaMinDays(value);
+  writeAgendaSettings(settings, storage);
+  return settings.minDays;
+}
+
+export function saveAgendaWeekStart(value, storage = defaultStorage()) {
+  const settings = readAgendaSettings(storage);
+  settings.weekStart = normalizeAgendaWeekStart(value);
+  writeAgendaSettings(settings, storage);
+  return settings.weekStart;
 }

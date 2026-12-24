@@ -10,6 +10,12 @@ import {
 } from "../core/duration.js";
 import { getLocalYYYYMMDD } from "../core/dates.js";
 import {
+  attachDateInput,
+  dateInputHtml,
+  formatDateDDMMYYYY,
+  parseDateInput,
+} from "./inputs.js";
+import {
   expandedProgressGroups,
   hoverOnlyProgressGroups,
   taskProgressGroupKey,
@@ -478,6 +484,7 @@ export function scheduleSubtaskCompletion(taskId, subtaskId) {
       await app.store.saveSubtask(taskId, current);
       renderTasks();
       app.render.focused?.();
+      app.render.agenda?.();
     } else {
       await deleteSubtask(taskId, subtaskId);
     }
@@ -511,6 +518,7 @@ export async function deleteSubtask(taskId, subtaskId) {
   await app.store.saveTask(task);
   renderTasks();
   app.render.focused?.();
+  app.render.agenda?.();
 }
 
 export async function createNewSubtask(taskId) {
@@ -541,6 +549,15 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
   const subtask = task.subtasks[subtaskId];
   if (!subtask) return;
 
+  const storedDeadline = subtask.deadline ? new Date(subtask.deadline) : null;
+  const deadlineDisplay = storedDeadline && Number.isFinite(storedDeadline.getTime())
+    ? formatDateDDMMYYYY(new Date(
+      storedDeadline.getUTCFullYear(),
+      storedDeadline.getUTCMonth(),
+      storedDeadline.getUTCDate(),
+    ))
+    : "";
+
   const bodyHtml = `
     <div class="form-group">
       <label for="modal-subtaskName">Subtask Name <span style="color:red">*</span></label>
@@ -552,7 +569,7 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
     </div>
     <div class="form-group">
       <label for="modal-subtaskDeadline">Deadline</label>
-      <input type="date" id="modal-subtaskDeadline" value="${subtask.deadline ? getLocalYYYYMMDD(new Date(subtask.deadline)) : ""}">
+      ${dateInputHtml({ id: "modal-subtaskDeadline", value: deadlineDisplay, ariaLabel: "Deadline (DD/MM/YYYY)" })}
     </div>
     <div class="form-group">
       <label>Cycle</label>
@@ -578,14 +595,18 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
       return;
     }
     container.style.display = "";
-    const deadlineValue = document.getElementById("modal-subtaskDeadline")?.value;
+    const deadlineValue = String(document.getElementById("modal-subtaskDeadline")?.value || "").trim();
     if (!deadlineValue) {
       container.innerHTML = "<p style='color: #666; font-size: 0.9em;'>Please set a deadline to schedule study days.</p>";
       return;
     }
+    const deadline = parseDateInput(deadlineValue);
+    if (!deadline) {
+      container.innerHTML = "<p style='color: #666; font-size: 0.9em;'>Please enter a valid deadline (DD/MM/YYYY) to schedule study days.</p>";
+      return;
+    }
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const deadline = new Date(`${deadlineValue}T00:00:00`);
     const diffDays = Math.ceil((deadline.getTime() - today.getTime()) / 86400000);
     if (diffDays <= 0) {
       container.innerHTML = "<p style='color: #666; font-size: 0.9em;'>Deadline is too soon to schedule upcoming study days.</p>";
@@ -647,7 +668,8 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
     onSubmit: async () => {
       const name = document.getElementById("modal-subtaskName").value;
       const description = document.getElementById("modal-subtaskDescription").value;
-      const deadlineValue = document.getElementById("modal-subtaskDeadline").value;
+      const deadlineValue = String(document.getElementById("modal-subtaskDeadline").value || "").trim();
+      const deadlineDate = deadlineValue ? parseDateInput(deadlineValue) : null;
       const cycleChecked = document.getElementById("modal-subtaskCycle").checked;
       const cycleDays = parseInt(document.getElementById("modal-subtaskCycleDays").value, 10);
       const studyChecked = document.getElementById("modal-subtaskStudy").checked;
@@ -659,13 +681,17 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
         if (warningField) warningField.style.display = "";
       };
 
-      if (cycleChecked && !deadlineValue) {
+      if (deadlineValue && !deadlineDate) {
+        showWarning("Please enter the deadline in DD/MM/YYYY format.");
+        return;
+      }
+      if (cycleChecked && !deadlineDate) {
         showWarning("Deadline is required for repeating subtasks.");
         return;
       }
 
       let newStudyDays = [];
-      if (studyChecked && deadlineValue) {
+      if (studyChecked && deadlineDate) {
         newStudyDays = [...document.querySelectorAll(".study-day-cb")]
           .filter((cb) => cb.checked)
           .map((cb) => ({ date: cb.value, completed: cb.getAttribute("data-completed") === "true" }))
@@ -674,16 +700,24 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
 
       subtask.name = name;
       subtask.description = description;
-      subtask.deadline = deadlineValue ? new Date(deadlineValue).toISOString() : null;
+      subtask.deadline = deadlineDate
+        ? new Date(Date.UTC(
+          deadlineDate.getFullYear(),
+          deadlineDate.getMonth(),
+          deadlineDate.getDate(),
+        )).toISOString()
+        : null;
       subtask.cycle = cycleChecked ? (Number.isNaN(cycleDays) ? 1 : cycleDays) : null;
       subtask.study = studyChecked;
       subtask.studyDays = studyChecked ? newStudyDays : null;
       await app.store.saveSubtask(taskId, subtask);
       renderTasks();
       app.render.focused?.();
+      app.render.agenda?.();
       closeModal("modal");
     },
     onOpen: () => {
+      attachDateInput(document.getElementById("modal-subtaskDeadline"));
       document.getElementById("modal-subtaskCycle")?.addEventListener("change", (e) => {
         const label = document.getElementById("modal-subtaskCycleLabel");
         if (label) label.style.display = e.target.checked ? "" : "none";

@@ -20,11 +20,15 @@ import {
 import { pruneLeadingZeroStats } from "../core/stats.js";
 import { dashKey, slashKey } from "../core/dates.js";
 import { normalizeTheme, DEFAULT_THEME } from "../core/theme.js";
+import { normalizeEvent, normalizeEvents } from "../core/events.js";
 import { decodeTheme } from "./theme.js";
 import { createLocalBackend, cleanTask, cleanTasks, migrateAgendaValue } from "./local-backend.js";
 import { createFirebaseBackend, normalizeSdk } from "./firebase-backend.js";
 
-const SECTIONS = ["timeScales", "tasks", "statistics", "theme"];
+const SECTIONS = ["timeScales", "tasks", "statistics", "theme", "events"];
+// Events are loaded through the visible-day index rather than a whole-section
+// listener, so the eager boot listeners cover only the remaining sections.
+const REMOTE_SECTIONS = ["timeScales", "tasks", "statistics", "theme"];
 
 function defaultTimeScales() {
   const id = crypto.randomUUID();
@@ -51,21 +55,35 @@ export function createStore({ storage = null, sdk = null } = {}) {
   let remoteGeneration = 0;
   const sectionUnsubs = new Map();
   const agendaDayUnsubs = new Map();
+  // Visible-window event scoping: day-index listeners feed a union of event
+  // ids, and detail listeners exist only for those visible ids.
+  const eventDayUnsubs = new Map();
+  const eventDetailUnsubs = new Map();
+  const watchedEventDays = new Set();
+  const eventDayIndexIds = new Map();
   // Remote listener callbacks are coalesced into one microtask flush so a
   // multi-path write (or several listeners firing together) triggers a single
   // cache update and one subscriber notification.
   let pendingRemoteSections = new Map();
   let pendingAgendaDayUpdates = new Map();
+  let pendingEventDayUpdates = new Map();
+  let pendingEventDetailUpdates = new Map();
   let remoteFlushScheduled = false;
-  // Watched agenda days awaiting their first listener snapshot:
-  // key -> { promise, resolve }.
+  // Watched agenda days / event day indexes / visible event details awaiting
+  // their first listener snapshot: key -> { promise, resolve }.
   const agendaDayPending = new Map();
+  const eventDayPending = new Map();
+  const eventDetailPending = new Map();
+  // Serializes visible-window event watcher changes so overlapping renders
+  // cannot race subscription setup and teardown.
+  let eventWatchChain = Promise.resolve();
 
   const cache = {
     tasks: null,
     timeScales: null,
     statistics: null,
     theme: null,
+    events: null,
     agendaDays: null,
     agendaLoaded: false,
   };
@@ -139,6 +157,8 @@ export function createStore({ storage = null, sdk = null } = {}) {
     } else if (section === "theme") {
       const decoded = decodeTheme(value);
       cache.theme = decoded.valid ? decoded.theme : DEFAULT_THEME;
+    } else if (section === "events") {
+      cache.events = normalizeEvents(value);
     }
     return cache[section];
   }
@@ -149,6 +169,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       timeScales: cache.timeScales,
       statistics: cache.statistics,
       theme: cache.theme,
+      events: cache.events,
       agenda: cache.agendaLoaded ? cache.agendaDays : null,
       agendaDays: cache.agendaDays,
     };
@@ -237,9 +258,30 @@ export function createStore({ storage = null, sdk = null } = {}) {
     agendaDayPending.clear();
   }
 
+  function resolveEventDayPending(key) {
+    const entry = eventDayPending.get(key);
+    if (!entry) return;
+    eventDayPending.delete(key);
+    entry.resolve();
+  }
+
+  function resolveEventDetailPending(id) {
+    const entry = eventDetailPending.get(id);
+    if (!entry) return;
+    eventDetailPending.delete(id);
+    entry.resolve();
+  }
+
+  function resolveAllEventPending() {
+    for (const entry of eventDayPending.values()) entry.resolve();
+    eventDayPending.clear();
+    for (const entry of eventDetailPending.values()) entry.resolve();
+    eventDetailPending.clear();
+  }
+
   function stopRemote() {
     remoteGeneration += 1;
-    for (const subscriptions of [sectionUnsubs, agendaDayUnsubs]) {
+    for (const subscriptions of [sectionUnsubs, agendaDayUnsubs, eventDayUnsubs, eventDetailUnsubs]) {
       for (const unsubscribe of subscriptions.values()) {
         try {
           if (typeof unsubscribe === "function") unsubscribe();
@@ -247,10 +289,15 @@ export function createStore({ storage = null, sdk = null } = {}) {
       }
       subscriptions.clear();
     }
+    watchedEventDays.clear();
+    eventDayIndexIds.clear();
     pendingRemoteSections = new Map();
     pendingAgendaDayUpdates = new Map();
+    pendingEventDayUpdates = new Map();
+    pendingEventDetailUpdates = new Map();
     remoteFlushScheduled = false;
     resolveAllAgendaPending();
+    resolveAllEventPending();
   }
 
   function tasksStructureEqual(prevTasks, nextTasks) {
@@ -290,6 +337,20 @@ export function createStore({ storage = null, sdk = null } = {}) {
       if (String(a.name ?? "") !== String(b.name ?? "")) return false;
       if (Number(a.duration) !== Number(b.duration)) return false;
       if (String(a.start ?? "") !== String(b.start ?? "")) return false;
+    }
+    return true;
+  }
+
+  function eventsEqual(prevEvents, nextEvents) {
+    const prevIds = Object.keys(prevEvents || {}).sort();
+    const nextIds = Object.keys(nextEvents || {}).sort();
+    if (prevIds.length !== nextIds.length || prevIds.some((id, i) => id !== nextIds[i])) return false;
+    for (const id of prevIds) {
+      const a = prevEvents[id] || {};
+      const b = nextEvents[id] || {};
+      for (const key of ["title", "start", "end", "taskId", "subtaskId", "notes", "createdAt", "updatedAt", "allDay"]) {
+        if (String(a[key] ?? "") !== String(b[key] ?? "")) return false;
+      }
     }
     return true;
   }
@@ -359,17 +420,103 @@ export function createStore({ storage = null, sdk = null } = {}) {
       } else {
         cache.theme = DEFAULT_THEME;
       }
+    } else if (section === "events") {
+      cache.events = normalizeEvents(value);
     }
   }
 
-  async function applyRemoteChanges(sections, days) {
+  function eventIdSetFromIndex(value) {
+    const ids = new Set();
+    if (!value || typeof value !== "object" || Array.isArray(value)) return ids;
+    for (const [id, flag] of Object.entries(value)) {
+      if (id && flag) ids.add(id);
+    }
+    return ids;
+  }
+
+  function watchedEventIds() {
+    const ids = new Set();
+    for (const key of watchedEventDays) {
+      const dayIds = eventDayIndexIds.get(key);
+      if (!dayIds) continue;
+      for (const id of dayIds) ids.add(id);
+    }
+    return ids;
+  }
+
+  /**
+   * Add detail listeners for ids that entered the visible window and tear
+   * down listeners/cache entries for ids that left it. With `awaitInitial`,
+   * new detail listeners get a pending entry whose promise resolves after the
+   * first snapshot so callers can render loaded events without waiting on a
+   * separate flush.
+   */
+  function reconcileEventDetails(generation, { awaitInitial = false } = {}) {
+    const promises = [];
+    if (generation !== remoteGeneration || !session) return promises;
+    if (!cache.events) cache.events = {};
+    const visibleIds = watchedEventIds();
+    for (const [id, unsubscribe] of [...eventDetailUnsubs.entries()]) {
+      if (visibleIds.has(id)) continue;
+      try {
+        if (typeof unsubscribe === "function") unsubscribe();
+      } catch {}
+      eventDetailUnsubs.delete(id);
+      resolveEventDetailPending(id);
+      if (cache.events && id in cache.events) delete cache.events[id];
+    }
+    for (const id of visibleIds) {
+      if (eventDetailUnsubs.has(id)) continue;
+      let entry = null;
+      if (awaitInitial) {
+        entry = { promise: null, resolve: null };
+        entry.promise = new Promise((resolve) => {
+          entry.resolve = resolve;
+        });
+        eventDetailPending.set(id, entry);
+        promises.push(entry.promise);
+      }
+      let initial = true;
+      const unsubscribe = backend.watchEvent(
+        id,
+        (value) => {
+          if (generation !== remoteGeneration || !session) return;
+          const normalized = normalizeEvent(value, id);
+          if (initial) {
+            initial = false;
+            if (!watchedEventIds().has(id)) {
+              resolveEventDetailPending(id);
+              return;
+            }
+            // Every detail snapshot, including the first, goes through the
+            // remote flush so cache mutation, structural diffing, and pending
+            // resolution happen together.
+          }
+          pendingEventDetailUpdates.set(id, normalized || null);
+          scheduleRemoteFlush();
+        },
+        {
+          onError: () => {
+            resolveEventDetailPending(id);
+          },
+        },
+      );
+      if (typeof unsubscribe === "function") eventDetailUnsubs.set(id, unsubscribe);
+    }
+    return promises;
+  }
+
+  async function applyRemoteChanges(sections, days, eventDays = new Map(), eventDetails = new Map()) {
     if (!session) return;
     const prevTasks = cache.tasks || {};
     const prevScales = cache.timeScales || {};
+    // Event visibility changes mutate the cache map in place, so snapshot it
+    // before removals/additions or structural comparison sees the new state.
+    const prevEvents = { ...(cache.events || {}) };
     const migratedSections = {};
     // Apply in dependency order: tasks normalization needs the scales.
     if (sections.size) {
-      for (const section of ["timeScales", "tasks", "statistics", "theme"]) {
+      for (const section of ["timeScales", "tasks", "statistics", "theme", "events"]) {
         if (!sections.has(section)) continue;
         applySectionValue(section, sections.get(section), migratedSections);
       }
@@ -380,13 +527,34 @@ export function createStore({ storage = null, sdk = null } = {}) {
         cache.agendaDays[key] = value && typeof value === "object" && !Array.isArray(value) ? value : {};
       }
     }
+    if (eventDays.size) {
+      for (const [key, ids] of eventDays) {
+        if (watchedEventDays.has(key)) eventDayIndexIds.set(key, ids);
+      }
+      // New/removed ids update detail listeners; newly added listeners fetch
+      // their first snapshot through the normal remote flush path.
+      reconcileEventDetails(remoteGeneration);
+    }
+    if (eventDetails.size) {
+      if (!cache.events) cache.events = {};
+      const visibleIds = watchedEventIds();
+      for (const [id, value] of eventDetails) {
+        if (visibleIds.has(id)) {
+          if (value) cache.events[id] = value;
+          else delete cache.events[id];
+        }
+        resolveEventDetailPending(id);
+      }
+    }
     if (Object.keys(migratedSections).length) await persistMigratedSections(migratedSections);
     if (!session) return;
+    const eventsTouched = sections.has("events") || eventDays.size > 0 || eventDetails.size > 0;
     notify({
       source: "remote",
       structural: {
         tasks: sections.has("tasks") ? !tasksStructureEqual(prevTasks, cache.tasks) : false,
         timeScales: sections.has("timeScales") ? !scalesStructureEqual(prevScales, cache.timeScales) : false,
+        events: eventsTouched ? !eventsEqual(prevEvents, cache.events) : false,
       },
     });
   }
@@ -396,16 +564,25 @@ export function createStore({ storage = null, sdk = null } = {}) {
     remoteFlushScheduled = true;
     Promise.resolve().then(() => {
       remoteFlushScheduled = false;
-      if (pendingRemoteSections.size === 0 && pendingAgendaDayUpdates.size === 0) return;
+      if (
+        pendingRemoteSections.size === 0 &&
+        pendingAgendaDayUpdates.size === 0 &&
+        pendingEventDayUpdates.size === 0 &&
+        pendingEventDetailUpdates.size === 0
+      ) return;
       const generation = remoteGeneration;
       enqueue(async () => {
         if (generation !== remoteGeneration || !session) return;
         const sections = pendingRemoteSections;
         const days = pendingAgendaDayUpdates;
+        const eventDays = pendingEventDayUpdates;
+        const eventDetails = pendingEventDetailUpdates;
         pendingRemoteSections = new Map();
         pendingAgendaDayUpdates = new Map();
-        if (sections.size === 0 && days.size === 0) return;
-        await applyRemoteChanges(sections, days);
+        pendingEventDayUpdates = new Map();
+        pendingEventDetailUpdates = new Map();
+        if (sections.size === 0 && days.size === 0 && eventDays.size === 0 && eventDetails.size === 0) return;
+        await applyRemoteChanges(sections, days, eventDays, eventDetails);
       }).catch((error) => console.error("store remote apply failed:", error));
     });
   }
@@ -423,7 +600,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     let captures = null;
     if (captureInitial) {
       captures = {};
-      for (const section of SECTIONS) {
+      for (const section of REMOTE_SECTIONS) {
         const cap = { done: false, value: undefined };
         cap.promise = new Promise((resolve) => {
           cap.resolve = () => resolve(cap.value);
@@ -431,7 +608,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
         captures[section] = cap;
       }
     }
-    for (const section of SECTIONS) {
+    for (const section of REMOTE_SECTIONS) {
       let initial = captureInitial;
       const unsubscribe = backend.watchSection(
         section,
@@ -522,6 +699,93 @@ export function createStore({ storage = null, sdk = null } = {}) {
     }
   }
 
+  async function watchEventDaysNow(keys) {
+    const canWatchEvents = Boolean(
+      session && firebaseSdk &&
+      typeof firebaseSdk.onValue === "function" &&
+      typeof backend.watchEventDay === "function" &&
+      typeof backend.watchEvent === "function",
+    );
+    if (!canWatchEvents) {
+      // Signed out (or a backend without live listeners): keep the lazy
+      // whole-map load path.
+      return ensureSection("events");
+    }
+    const generation = remoteGeneration;
+    const keySet = new Set(keys);
+    // Detach day listeners whose day left the visible window.
+    for (const key of [...watchedEventDays]) {
+      if (keySet.has(key)) continue;
+      const unsubscribe = eventDayUnsubs.get(key);
+      try {
+        if (typeof unsubscribe === "function") unsubscribe();
+      } catch {}
+      eventDayUnsubs.delete(key);
+      watchedEventDays.delete(key);
+      eventDayIndexIds.delete(key);
+      resolveEventDayPending(key);
+    }
+    const waitPromises = [];
+    for (const key of keys) {
+      if (watchedEventDays.has(key)) continue;
+      watchedEventDays.add(key);
+      eventDayIndexIds.set(key, new Set());
+      const entry = { promise: null, resolve: null };
+      entry.promise = new Promise((resolve) => {
+        entry.resolve = resolve;
+      });
+      eventDayPending.set(key, entry);
+      waitPromises.push(entry.promise);
+      let initial = true;
+      const unsubscribe = backend.watchEventDay(
+        key,
+        (value) => {
+          if (generation !== remoteGeneration || !session) return;
+          const ids = eventIdSetFromIndex(value);
+          if (initial) {
+            initial = false;
+            if (watchedEventDays.has(key)) eventDayIndexIds.set(key, ids);
+            if (eventDayPending.has(key)) {
+              resolveEventDayPending(key);
+              return;
+            }
+            pendingEventDayUpdates.set(key, ids);
+            scheduleRemoteFlush();
+            return;
+          }
+          pendingEventDayUpdates.set(key, ids);
+          scheduleRemoteFlush();
+        },
+        {
+          onError: () => {
+            resolveEventDayPending(key);
+          },
+        },
+      );
+      if (typeof unsubscribe === "function") eventDayUnsubs.set(key, unsubscribe);
+    }
+    if (waitPromises.length) await Promise.all(waitPromises);
+    if (generation !== remoteGeneration || !session) return;
+    // Subscribe to details only for ids in the visible day indexes and wait
+    // for their first snapshots so the caller can render loaded events.
+    const detailPromises = reconcileEventDetails(generation, { awaitInitial: true });
+    if (detailPromises.length) await Promise.all(detailPromises);
+  }
+
+  /**
+   * Keep live event listeners scoped to the visible agenda window: one small
+   * day-index listener per visible day plus detail listeners for the union of
+   * visible event ids. Days and events outside the window are unwatched and
+   * evicted from the cache.
+   */
+  function watchEventDays(dayKeys) {
+    const keys = [...new Set((dayKeys || []).map((key) => slashKey(key)))];
+    const run = () => watchEventDaysNow(keys);
+    const result = eventWatchChain.then(run, run);
+    eventWatchChain = result.then(() => {}, () => {});
+    return result;
+  }
+
   async function activate(nextSession) {
     return enqueue(async () => {
       stopRemote();
@@ -533,6 +797,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.timeScales = null;
       cache.statistics = null;
       cache.theme = null;
+      cache.events = null;
       cache.timeScalesPersisted = false;
       cache.agendaDays = null;
       cache.agendaLoaded = false;
@@ -545,13 +810,22 @@ export function createStore({ storage = null, sdk = null } = {}) {
         // Use the listeners' first snapshots as the initial load: no
         // duplicate `get` reads for the same sections.
         const { captures } = startRemote({ captureInitial: true });
-        const values = await Promise.all(SECTIONS.map((section) => captures[section].promise));
+        const values = await Promise.all(REMOTE_SECTIONS.map((section) => captures[section].promise));
         const migratedSections = {};
-        SECTIONS.forEach((section, index) => {
+        REMOTE_SECTIONS.forEach((section, index) => {
           applySectionValue(section, values[index], migratedSections, { initial: true });
         });
         await persistMigratedSections(migratedSections);
         if (!session) return;
+        // One-time idempotent migration builds the day index from legacy
+        // events before visible-day listeners replace the whole-events watch.
+        try {
+          if (typeof backend.ensureEventIndex === "function") await backend.ensureEventIndex();
+        } catch (error) {
+          console.error("store event index migration failed:", error);
+        }
+        if (!session) return;
+        cache.events = {};
         notify({ source: "session" });
         return;
       }
@@ -578,6 +852,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     if (data.tasks !== undefined) cache.tasks = normalizeTasks(data.tasks, cache.timeScales);
     if (data.statistics !== undefined) cache.statistics = data.statistics;
     if (data.theme !== undefined) cache.theme = normalizeTheme(data.theme);
+    if (data.events !== undefined) cache.events = normalizeEvents(data.events);
     if (data.agenda !== undefined && data.agenda && typeof data.agenda === "object") {
       const days = {};
       for (const [y, months] of Object.entries(data.agenda)) {
@@ -596,6 +871,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       if (data.tasks !== undefined) payload.tasks = cleanTasks(cache.tasks || {});
       if (data.statistics !== undefined) payload.statistics = cache.statistics;
       if (data.theme !== undefined) payload.theme = cache.theme;
+      if (data.events !== undefined) payload.events = cache.events;
       if (data.agendaDays !== undefined) payload.agenda = data.agendaDays;
       await backend.saveAll(payload);
       if (payload.timeScales !== undefined) cache.timeScalesPersisted = true;
@@ -656,6 +932,36 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.agendaDays[slashKey(key)] = dayNode;
     }
     await enqueue(() => backend.saveAgendaDays(dayMap));
+    notify();
+  }
+
+  async function saveEvent(event) {
+    const normalized = normalizeEvent(event);
+    if (!normalized) return;
+    const scopedSignedIn = Boolean(session && firebaseSdk);
+    if (cache.events === null || cache.events === undefined) {
+      if (scopedSignedIn) cache.events = {};
+      else await ensureSection("events");
+    }
+    if (!cache.events) cache.events = {};
+    // Pass the cached previous event so Firebase can atomically remove old
+    // day-index entries when the event moves (or was never visible before).
+    const previous = cache.events[normalized.id] || null;
+    cache.events[normalized.id] = normalized;
+    await enqueue(() => backend.saveEvent(normalized, previous || undefined));
+    notify();
+  }
+
+  async function deleteEvent(id) {
+    if (!id) return;
+    const scopedSignedIn = Boolean(session && firebaseSdk);
+    if (cache.events === null || cache.events === undefined) {
+      if (scopedSignedIn) cache.events = {};
+      else await ensureSection("events");
+    }
+    const previous = cache.events?.[id] || null;
+    if (cache.events) delete cache.events[id];
+    await enqueue(() => backend.deleteEvent(id, previous || undefined));
     notify();
   }
 
@@ -733,6 +1039,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
         tasks: cleanTasks(snapshot.tasks || {}),
         statistics: snapshot.statistics || {},
         agenda: treeForDays(snapshot.agendaDays || unnestTree(snapshot.agenda)),
+        events: normalizeEvents(snapshot.events),
         theme: normalizeTheme(snapshot.theme),
       };
       if (Object.keys(payload.timeScales).length === 0) payload.timeScales = defaultTimeScales();
@@ -749,6 +1056,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.tasks = normalizeTasks(payload.tasks, payload.timeScales);
       cache.statistics = payload.statistics;
       cache.theme = payload.theme;
+      cache.events = normalizeEvents(payload.events);
       cache.timeScalesPersisted = true;
       cache.agendaDays = unnestTree(payload.agenda);
       cache.agendaLoaded = true;
@@ -782,9 +1090,12 @@ export function createStore({ storage = null, sdk = null } = {}) {
     saveTask,
     saveSubtask,
     saveAgendaDays,
+    saveEvent,
+    deleteEvent,
     stageAgendaDays,
     saveTaskAndAgendaDays,
     watchAgendaDays,
+    watchEventDays,
     activate,
     onChange,
     migrateAndWipe,

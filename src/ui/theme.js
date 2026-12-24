@@ -10,7 +10,7 @@
 //                         previews border radii live and saves on release
 //   3. Padding         - a 70-130% slider that scales all spacing from one unit
 // Colour, corner roundness and padding are saved together as one normalized
-// setting.
+// setting. The minimum number of agenda days is a separate display preference.
 
 import {
   PALETTES,
@@ -19,17 +19,31 @@ import {
   PADDING_MIN,
   PADDING_MAX,
   PADDING_STEP,
+  DEFAULT_AGENDA_MIN_DAYS,
+  AGENDA_MIN_DAYS_OPTIONS,
+  DEFAULT_AGENDA_WEEK_START,
+  AGENDA_WEEK_START_OPTIONS,
   normalizeTheme,
   normalizePalette,
   normalizeStyle,
   normalizePadding,
+  normalizeAgendaMinDays,
+  normalizeAgendaWeekStart,
+  agendaWeekStartName,
   getPalette,
   getStyle,
   styleIndex,
   nextPalette,
   nextStyle,
 } from "../core/theme.js";
-import { readStoredTheme, saveTheme } from "../io/theme.js";
+import {
+  readStoredTheme,
+  saveTheme,
+  readStoredAgendaMinDays,
+  saveAgendaMinDays,
+  readStoredAgendaWeekStart,
+  saveAgendaWeekStart,
+} from "../io/theme.js";
 import { escapeHtml } from "../core/tasks.js";
 import { app } from "./context.js";
 import { showModal, closeModal } from "./modal.js";
@@ -46,6 +60,8 @@ const THEME_TRANSITION_CLASS = "theme-transition";
 const THEME_TRANSITION_MS = 1050;
 
 let activeTheme = DEFAULT_THEME;
+let activeAgendaMinDays = DEFAULT_AGENDA_MIN_DAYS;
+let activeAgendaWeekStart = DEFAULT_AGENDA_WEEK_START;
 let activeSettingsTab = "style";
 let styleModalOpen = false;
 let initialized = false;
@@ -69,6 +85,18 @@ function beginThemeTransition(root) {
 
 export function getActiveTheme() {
   return activeTheme;
+}
+
+export function getAgendaMinDays() {
+  return activeAgendaMinDays;
+}
+
+export function getAgendaWeekStart() {
+  return activeAgendaWeekStart;
+}
+
+function agendaDaysLabel(days) {
+  return `${days} ${days === 1 ? "day" : "days"}`;
 }
 
 export function applyTheme(value, { persist = true, animate = true } = {}) {
@@ -259,6 +287,12 @@ export function renderStylePanel() {
   ).join("");
   const currentStyleIndex = styleIndex(activeTheme.style);
   const currentStyling = STYLES[currentStyleIndex];
+  const agendaDayOptions = AGENDA_MIN_DAYS_OPTIONS.map((days) =>
+    `<option value="${days}"${days === activeAgendaMinDays ? " selected" : ""}>${agendaDaysLabel(days)}</option>`
+  ).join("");
+  const agendaWeekStartOptions = AGENDA_WEEK_START_OPTIONS.map((option) =>
+    `<option value="${option.value}"${option.value === activeAgendaWeekStart ? " selected" : ""}>${option.name}</option>`
+  ).join("");
 
   return `<div class="style-panel" id="style-panel">
     <section class="style-section" aria-labelledby="style-section-colour-title">
@@ -287,6 +321,18 @@ export function renderStylePanel() {
       </div>
       <input type="range" class="style-padding-slider" id="style-padding-slider" data-padding-slider min="${PADDING_MIN}" max="${PADDING_MAX}" step="${PADDING_STEP}" value="${activeTheme.padding}" aria-label="Padding" aria-valuetext="${activeTheme.padding}% padding">
       <div class="style-padding-scale" aria-hidden="true"><span>Compact</span><span>Balanced</span><span>Roomy</span></div>
+    </section>
+    <section class="style-section style-section-agenda" aria-labelledby="style-section-agenda-title">
+      <div class="style-section-head">
+        <h4 class="style-section-title" id="style-section-agenda-title">Minimum agenda days</h4>
+        <output class="style-agenda-days-value" id="style-agenda-days-value" for="style-agenda-days-select">${agendaDaysLabel(activeAgendaMinDays)}</output>
+      </div>
+      <select class="style-agenda-days-select" id="style-agenda-days-select" data-agenda-days-select aria-label="Minimum agenda days">${agendaDayOptions}</select>
+      <div class="style-section-head style-week-start-head">
+        <h4 class="style-section-title" id="style-section-week-start-title">Start of the week</h4>
+        <output class="style-agenda-week-start-value" id="style-agenda-week-start-value" for="style-agenda-week-start-select">${agendaWeekStartName(activeAgendaWeekStart)}</output>
+      </div>
+      <select class="style-agenda-week-start-select" id="style-agenda-week-start-select" data-agenda-week-start-select aria-label="Start of the week">${agendaWeekStartOptions}</select>
     </section>
   </div>`;
 }
@@ -498,6 +544,47 @@ export function selectTheme(value, { persist = true } = {}) {
   return applied;
 }
 
+function syncAgendaDaysReadout(days) {
+  const value = document.getElementById("style-agenda-days-value");
+  if (value) value.textContent = agendaDaysLabel(days);
+  const select = document.getElementById("style-agenda-days-select");
+  if (select) {
+    const next = String(days);
+    if (String(select.value) !== next) select.value = next;
+    select.setAttribute("aria-valuetext", agendaDaysLabel(days));
+  }
+}
+
+export function selectAgendaMinDays(value, { persist = true } = {}) {
+  const minDays = normalizeAgendaMinDays(value);
+  activeAgendaMinDays = minDays;
+  syncAgendaDaysReadout(minDays);
+  if (persist) saveAgendaMinDays(minDays);
+  app.render?.agenda?.();
+  return minDays;
+}
+
+function syncAgendaWeekStartReadout(weekStart) {
+  const value = document.getElementById("style-agenda-week-start-value");
+  if (value) value.textContent = agendaWeekStartName(weekStart);
+  const select = document.getElementById("style-agenda-week-start-select");
+  if (select) {
+    const next = String(weekStart);
+    if (String(select.value) !== next) select.value = next;
+    select.setAttribute("aria-valuetext", agendaWeekStartName(weekStart));
+  }
+}
+
+export function selectAgendaWeekStart(value, { persist = true } = {}) {
+  const weekStart = normalizeAgendaWeekStart(value);
+  activeAgendaWeekStart = weekStart;
+  app.agendaWeekStart = weekStart;
+  syncAgendaWeekStartReadout(weekStart);
+  if (persist) saveAgendaWeekStart(weekStart);
+  app.render?.agenda?.();
+  return weekStart;
+}
+
 export function cyclePalette(step = 1) {
   return selectPalette(nextPalette(activeTheme.color, step));
 }
@@ -642,6 +729,20 @@ function handlePanelRelease(event) {
     startStylingSnap(fromPosition, index);
     return;
   }
+  const agendaDaysSelect = sliderTarget(event, "data-agenda-days-select");
+  if (agendaDaysSelect) {
+    const next = normalizeAgendaMinDays(agendaDaysSelect.value);
+    if (next !== activeAgendaMinDays) selectAgendaMinDays(next);
+    else syncAgendaDaysReadout(next);
+    return;
+  }
+  const agendaWeekStartSelect = sliderTarget(event, "data-agenda-week-start-select");
+  if (agendaWeekStartSelect) {
+    const next = normalizeAgendaWeekStart(agendaWeekStartSelect.value);
+    if (next !== activeAgendaWeekStart) selectAgendaWeekStart(next);
+    else syncAgendaWeekStartReadout(next);
+    return;
+  }
   const paddingSlider = sliderTarget(event, "data-padding-slider");
   if (!paddingSlider) return;
   if (!paddingDragActive && event?.type !== "change") return;
@@ -687,6 +788,9 @@ export function initTheme() {
   if (initialized) return activeTheme;
   initialized = true;
   const stored = readStoredTheme();
+  activeAgendaMinDays = readStoredAgendaMinDays();
+  activeAgendaWeekStart = readStoredAgendaWeekStart();
+  app.agendaWeekStart = activeAgendaWeekStart;
   // Boot only paints the stored preference; the store's local backend (or
   // Firebase when signed in) owns persistence and one-time legacy migration.
   applyTheme(stored.theme, { persist: false });

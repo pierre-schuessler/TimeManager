@@ -19,10 +19,28 @@ import {
   simulateWorkAllocation,
 } from "../core/agenda.js";
 import { isRealProgressStat } from "../core/stats.js";
+import { layoutDayEvents, subtaskDueEvents, SUBTASK_DUE_EVENT_PREFIX } from "../core/events.js";
+import {
+  attachDateInput,
+  attachTimeField,
+  combineDateAndTime,
+  dateInputHtml,
+  formatDateDDMMYYYY,
+  formatTimeHHMM,
+  parseDateInput,
+  readTimeSelector,
+  timeFieldHtml,
+} from "./inputs.js";
 import { showModal, closeModal, Tooltip } from "./modal.js";
 import { updateTimeScalesRender } from "./scales.js";
+import { getAgendaMinDays, getAgendaWeekStart } from "./theme.js";
 
 const SLOT_SECONDS = 15 * 60;
+const EVENT_ZONE_START = 0.5;
+const EVENT_ZONE_COMPACT = `${EVENT_ZONE_START * 100}%`;
+const EVENT_BAR_WIDTH = 14;
+const EVENT_DAY_BAR_HEIGHT = 20;
+const EVENT_DAY_BAR_GAP = 2;
 
 function earliestScaleStartMs() {
   const starts = Object.values(scalesMap()).map((s) => new Date(s.start).getTime()).filter(Number.isFinite);
@@ -30,10 +48,11 @@ function earliestScaleStartMs() {
 }
 
 function visibleDayKeys() {
-  const longest = Object.values(scalesMap()).reduce((max, s) => Math.max(max, Number(s.duration) || 0), 0) || 1;
+  const longest = Object.values(scalesMap()).reduce((max, s) => Math.max(max, Number(s.duration) || 0), 0);
+  const dayCount = Math.max(getAgendaMinDays(), longest || 1);
   const baseDate = addCalendarDays(getCalendarDayStart(new Date(earliestScaleStartMs())), app.agendaOffsetDays || 0);
   const keys = [];
-  for (let j = 0; j < longest; j++) keys.push(dayKeyForDate(addCalendarDays(baseDate, j)));
+  for (let j = 0; j < dayCount; j++) keys.push(dayKeyForDate(addCalendarDays(baseDate, j)));
   return { baseDate, keys };
 }
 
@@ -47,28 +66,60 @@ function flatLoadedAgenda() {
   return days ? flattenAgendaDays(days) : {};
 }
 
-const getCellBgStyles = (busy, totalSecondsWorked, requiredMs = 0) => {
+function loadedEvents() {
+  return app.store?.getState?.()?.events || {};
+}
+
+// Stored events plus virtual full-day entries for subtask deadlines. Returns
+// the merged map for layout and a lookup from event id to the parent task so
+// clicks can open the focused task instead of the event editor.
+function agendaDisplayEvents() {
+  const stored = loadedEvents();
+  const events = { ...stored };
+  const dueTaskByEventId = {};
+  for (const [id, event] of Object.entries(subtaskDueEvents(tasksMap()))) {
+    let finalId = id;
+    let suffix = 1;
+    while (Object.prototype.hasOwnProperty.call(stored, finalId)) finalId = `${id}#${suffix++}`;
+    events[finalId] = finalId === id ? event : { ...event, id: finalId };
+    dueTaskByEventId[finalId] = event.taskId;
+  }
+  return { events, dueTaskByEventId };
+}
+
+const getCellBgStyles = (busy, totalSecondsWorked, requiredMs = 0, compactLeft = false) => {
   const hasWork = totalSecondsWorked > 0;
   const percent = hasWork ? Math.min(1, totalSecondsWorked / 900) : 0;
   const requiredPercent = Math.min(100, Math.max(0, (requiredMs / 900000) * 100));
   const greenColor = `rgb(76, 255, 80)`;
   const requiredColor = `hsla(30, 100%, 50%, 0.51)`;
+  // When a calendar event overlays the cell, keep busy/work visuals in the
+  // left half so they stay readable beside (not under) the opaque event block.
+  const area = (layer) => (compactLeft ? `${layer} left top / ${EVENT_ZONE_COMPACT} 100% no-repeat` : layer);
   const requiredBackground = requiredPercent > 0
-    ? `linear-gradient(to top, ${requiredColor} 0%, ${requiredColor} ${requiredPercent}%, transparent ${requiredPercent}%, transparent 100%)`
+    ? area(`linear-gradient(to top, ${requiredColor} 0%, ${requiredColor} ${requiredPercent}%, transparent ${requiredPercent}%, transparent 100%)`)
     : "";
   if (busy && hasWork) {
     const workPercentage = percent * 100;
     const sidePercentage = (100 - workPercentage) / 2;
+    const stripes = area(`repeating-linear-gradient(45deg, rgba(240, 128, 128, 0.8) 0px, rgba(240, 128, 128, 0.8) 8px, transparent 8px, transparent 16px)`);
+    const workLayer = area(`linear-gradient(90deg, lightcoral 0%, lightcoral ${sidePercentage}%, ${greenColor} ${sidePercentage}%, ${greenColor} ${sidePercentage + workPercentage}%, lightcoral ${sidePercentage + workPercentage}%, lightcoral 100%)`);
     return {
-      background: `
-        repeating-linear-gradient(45deg, rgba(240, 128, 128, 0.8) 0px, rgba(240, 128, 128, 0.8) 8px, transparent 8px, transparent 16px),
-        linear-gradient(90deg, lightcoral 0%, lightcoral ${sidePercentage}%, ${greenColor} ${sidePercentage}%, ${greenColor} ${sidePercentage + workPercentage}%, lightcoral ${sidePercentage + workPercentage}%, lightcoral 100%)`,
+      background: `${stripes}, ${workLayer}`,
       backgroundColor: "",
     };
   }
-  if (busy) return { background: "", backgroundColor: "lightcoral" };
+  if (busy) {
+    if (compactLeft) {
+      return {
+        background: area("linear-gradient(90deg, lightcoral 0%, lightcoral 100%)"),
+        backgroundColor: "transparent",
+      };
+    }
+    return { background: "", backgroundColor: "lightcoral" };
+  }
   if (hasWork) {
-    const workBackground = `linear-gradient(90deg, transparent 0%, transparent calc(50% - ${percent * 50}%), ${greenColor} calc(50% - ${percent * 50}%), ${greenColor} calc(50% + ${percent * 50}%), transparent calc(50% + ${percent * 50}%), transparent 100%)`;
+    const workBackground = area(`linear-gradient(90deg, transparent 0%, transparent calc(50% - ${percent * 50}%), ${greenColor} calc(50% - ${percent * 50}%), ${greenColor} calc(50% + ${percent * 50}%), transparent calc(50% + ${percent * 50}%), transparent 100%)`);
     return { background: requiredBackground ? `${requiredBackground}, ${workBackground}` : workBackground, backgroundColor: "transparent" };
   }
   return { background: requiredBackground, backgroundColor: "transparent" };
@@ -120,7 +171,9 @@ function updateCurrentTimeLine(agendaData = null) {
   const container = document.getElementById("root-agenda");
   const table = document.getElementById("agenda-table");
   if (!container || !table) return;
-  const flat = agendaData || flatLoadedAgenda();
+  // Background refreshes (the 1s line interval, etc.) must keep an active
+  // brush preview visible instead of repainting from stored agenda data.
+  const flat = agendaData || app.previewAgenda || flatLoadedAgenda();
 
   let line = document.getElementById("current-time-line");
   if (!line) {
@@ -181,7 +234,12 @@ function updateCurrentTimeLine(agendaData = null) {
     const totalSecondsWorked = item?.tasksWorked
       ? Object.values(item.tasksWorked).reduce((sum, v) => sum + v, 0)
       : 0;
-    const bg = getCellBgStyles(busy, totalSecondsWorked, simResult.requiredSlotMs.get(iso) || 0);
+    const bg = getCellBgStyles(
+      busy,
+      totalSecondsWorked,
+      simResult.requiredSlotMs.get(iso) || 0,
+      cell.dataset.eventCovered === "1",
+    );
     if (cell.style.background !== bg.background) cell.style.background = bg.background;
     if (cell.style.backgroundColor !== bg.backgroundColor) cell.style.backgroundColor = bg.backgroundColor;
   });
@@ -264,6 +322,7 @@ function updateCurrentTimeLine(agendaData = null) {
   container.querySelectorAll(".zero-free-time-line").forEach((el) => {
     if (!renderedLineKeys.has(el.dataset.freeTimeKey)) el.remove();
   });
+  positionAgendaEvents();
 }
 
 function attachAgendaSlotTooltipHandlers() {
@@ -302,6 +361,527 @@ function attachAgendaSlotTooltipHandlers() {
   });
 }
 
+function isSameCalendarDay(a, b) {
+  return a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+}
+
+function formatEventRange(startMs, endMs) {
+  const start = new Date(startMs);
+  const end = new Date(endMs);
+  const dateOptions = { weekday: "short", day: "2-digit", month: "short", year: "numeric" };
+  const timeOptions = { hour: "2-digit", minute: "2-digit" };
+  const startDate = start.toLocaleDateString("en-GB", dateOptions);
+  const startTime = start.toLocaleTimeString("en-GB", timeOptions);
+  const endTime = end.toLocaleTimeString("en-GB", timeOptions);
+  if (start.toDateString() === end.toDateString()) {
+    return `${startDate}, ${startTime} – ${endTime}`;
+  }
+  const endDate = end.toLocaleDateString("en-GB", dateOptions);
+  return `${startDate}, ${startTime} → ${endDate}, ${endTime}`;
+}
+
+function eventSegmentMeta(segment, dayStartMs) {
+  const dayEndMs = addCalendarDays(new Date(dayStartMs), 1).getTime();
+  const timeOptions = { hour: "2-digit", minute: "2-digit" };
+  const startLabel = segment.continuesBefore || segment.startMs <= dayStartMs
+    ? "00:00"
+    : new Date(segment.startMs).toLocaleTimeString("en-GB", timeOptions);
+  const endLabel = segment.continuesAfter || segment.endMs >= dayEndMs
+    ? "24:00"
+    : new Date(segment.endMs).toLocaleTimeString("en-GB", timeOptions);
+  const event = segment.event;
+  const isDeadlineEntry = typeof event.id === "string" && event.id.startsWith(SUBTASK_DUE_EVENT_PREFIX);
+  const parts = [event.allDay === true
+    ? (isDeadlineEntry ? "" : "All day")
+    : `${segment.continuesBefore ? "← " : ""}${startLabel}–${endLabel}${segment.continuesAfter ? " →" : ""}`].filter(Boolean);
+  const task = event.taskId ? tasksMap()[event.taskId] : null;
+  if (task) {
+    const subtask = event.subtaskId ? task.subtasks?.[event.subtaskId] : null;
+    parts.push(subtask ? `${task.name} › ${subtask.name}` : task.name);
+  }
+  return parts.join(" · ");
+}
+
+function buildEventTooltip(event) {
+  const task = event.taskId ? tasksMap()[event.taskId] : null;
+  const subtask = task?.subtasks?.[event.subtaskId] || null;
+  const startMs = new Date(event.start).getTime();
+  const endMs = new Date(event.end).getTime();
+  const parts = [
+    `<div class="tt-event-title">${escapeHtml(event.title)}</div>`,
+    `<div class="tt-event-row"><strong>When:</strong> ${escapeHtml(formatEventRange(startMs, endMs))}</div>`,
+    `<div class="tt-event-row"><strong>Duration:</strong> ${escapeHtml(formatDuration(endMs - startMs))}</div>`,
+  ];
+  if (task) parts.push(`<div class="tt-event-row"><strong>Task:</strong> ${escapeHtml(task.name)}</div>`);
+  if (subtask) parts.push(`<div class="tt-event-row"><strong>Subtask:</strong> ${escapeHtml(subtask.name)}</div>`);
+  if (typeof event.notes === "string" && event.notes.trim()) {
+    const notes = escapeHtml(event.notes).replace(/\n/g, "<br>");
+    parts.push(`<div class="tt-event-notes"><strong>Notes:</strong><br>${notes}</div>`);
+  }
+  return parts.join("");
+}
+
+function yForDayMinute(table, minute) {
+  const clamped = Math.max(0, Math.min(1440, minute));
+  const slotIndex = Math.min(95, Math.floor(clamped / 15));
+  const row = table.rows?.[slotIndex + 1];
+  if (!row) return 0;
+  const fraction = (clamped - slotIndex * 15) / 15;
+  return (table.offsetTop || 0) + (row.offsetTop || 0) + (row.offsetHeight || 0) * fraction;
+}
+
+function positionAgendaEvents() {
+  const table = document.getElementById("agenda-table");
+  const layer = document.getElementById("agenda-events-layer");
+  if (!table || !layer) return;
+  const buttons = layer.querySelectorAll(".agenda-event");
+  if (!buttons.length) return;
+  const firstDataRow = table.rows?.[1];
+  const tableLeft = table.offsetLeft || 0;
+  buttons.forEach((button) => {
+    const dayIndex = Number(button.dataset.dayIndex);
+    const dayCell = firstDataRow?.cells?.[dayIndex + 1];
+    if (!dayCell) return;
+    const dayStartMs = Number(button.dataset.dayStartMs);
+    const startMs = Number(button.dataset.startMs);
+    const endMs = Number(button.dataset.endMs);
+    if (![dayStartMs, startMs, endMs].every(Number.isFinite)) return;
+    const lane = Math.max(0, Number(button.dataset.lane) || 0);
+    const laneCount = Math.max(1, Number(button.dataset.laneCount) || 1);
+    const isAllDay = button.classList.contains("agenda-event--allday");
+    const isBar = button.classList.contains("agenda-event--bar");
+    const dayLeft = tableLeft + (dayCell.offsetLeft || 0);
+    const dayWidth = dayCell.offsetWidth || 0;
+    if (isAllDay) {
+      const top = yForDayMinute(table, 0) + 1 + lane * (EVENT_DAY_BAR_HEIGHT + EVENT_DAY_BAR_GAP);
+      button.style.left = `${dayLeft + 2}px`;
+      button.style.width = `${Math.max(0, dayWidth - 4)}px`;
+      button.style.top = `${top}px`;
+      button.style.height = `${EVENT_DAY_BAR_HEIGHT}px`;
+      return;
+    }
+    const zoneLeft = dayLeft + dayWidth * EVENT_ZONE_START;
+    const zoneWidth = dayWidth * (1 - EVENT_ZONE_START);
+    const fullLeft = zoneLeft + 1;
+    const fullWidth = Math.max(0, zoneWidth - 2);
+    const top = yForDayMinute(table, (startMs - dayStartMs) / 60000);
+    const bottom = yForDayMinute(table, (endMs - dayStartMs) / 60000);
+    if (isBar) {
+      const barWidth = Math.min(EVENT_BAR_WIDTH, laneCount > 0 ? zoneWidth / laneCount : zoneWidth);
+      button.style.left = `${zoneLeft + lane * barWidth + 1}px`;
+      button.style.width = `${Math.max(2, barWidth - 2)}px`;
+      button.style.setProperty("--event-expand-left", `${fullLeft}px`);
+      button.style.setProperty("--event-expand-width", `${fullWidth}px`);
+    } else {
+      button.style.left = `${fullLeft}px`;
+      button.style.width = `${fullWidth}px`;
+    }
+    button.style.top = `${top + 1}px`;
+    button.style.height = `${Math.max(0, bottom - top - 2)}px`;
+  });
+}
+
+function renderAgendaEvents(dayLayouts, dueTaskByEventId = {}) {
+  const container = document.getElementById("root-agenda");
+  if (!container) return;
+  let layer = document.getElementById("agenda-events-layer");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "agenda-events-layer";
+    container.appendChild(layer);
+  }
+  layer.innerHTML = "";
+  dayLayouts.forEach(({ dayIndex, dayStartMs, segments }) => {
+    const multipleEvents = segments.filter((segment) => segment.event.allDay !== true).length > 1;
+    segments.forEach((segment) => {
+      const { event } = segment;
+      const isAllDay = event.allDay === true;
+      const button = document.createElement("button");
+      button.type = "button";
+      const classes = ["agenda-event"];
+      if (isAllDay) classes.push("agenda-event--allday");
+      else if (multipleEvents) classes.push("agenda-event--bar");
+      if (segment.continuesBefore) classes.push("continues-before");
+      if (segment.continuesAfter) classes.push("continues-after");
+      if (!isAllDay && segment.endMs - segment.startMs < 30 * 60 * 1000) classes.push("agenda-event-short");
+      const dueTaskId = dueTaskByEventId[event.id];
+      if (dueTaskId) classes.push("agenda-event--due");
+      button.className = classes.join(" ");
+      button.dataset.eventId = event.id;
+      if (dueTaskId) button.dataset.dueTaskId = dueTaskId;
+      button.dataset.allDay = isAllDay ? "1" : "0";
+      button.dataset.eventBar = !isAllDay && multipleEvents ? "1" : "0";
+      button.dataset.dayIndex = String(dayIndex);
+      button.dataset.dayStartMs = String(dayStartMs);
+      button.dataset.startMs = String(segment.startMs);
+      button.dataset.endMs = String(segment.endMs);
+      button.dataset.lane = String(segment.lane || 0);
+      button.dataset.laneCount = String(segment.laneCount || 1);
+      const meta = eventSegmentMeta(segment, dayStartMs);
+      button.innerHTML = `<span class="agenda-event-title">${escapeHtml(event.title)}</span><span class="agenda-event-meta">${escapeHtml(meta)}</span>`;
+      const startMs = new Date(event.start).getTime();
+      const endMs = new Date(event.end).getTime();
+      button.setAttribute(
+        "aria-label",
+        `${event.title}, ${formatEventRange(startMs, endMs)}`,
+      );
+      layer.appendChild(button);
+      Tooltip.bind(button, () => buildEventTooltip(event));
+    });
+  });
+  positionAgendaEvents();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => positionAgendaEvents());
+  }
+}
+
+function eventTaskPickerHtml(tasks, selectedTaskId) {
+  if (!tasks.length) return `<div class="event-picker-empty">No tasks yet</div>`;
+  return tasks.map((task) => {
+    const selected = task.id === selectedTaskId;
+    return `<button type="button" class="event-picker-item${selected ? " selected" : ""}" data-task-id="${escapeHtml(task.id)}" role="option" aria-selected="${selected}">${escapeHtml(task.name || "Untitled task")}</button>`;
+  }).join("");
+}
+
+function eventSubtaskPickerHtml(task, selectedSubtaskId) {
+  if (!task) return `<div class="event-picker-empty">Choose a task first</div>`;
+  const subtasks = Object.values(task.subtasks || {});
+  if (!subtasks.length) return `<div class="event-picker-empty">No subtasks</div>`;
+  const selectedId = subtasks.some((sub) => sub.id === selectedSubtaskId) ? selectedSubtaskId : "";
+  return subtasks.map((sub) => {
+    const selected = sub.id === selectedId;
+    return `<button type="button" class="event-picker-item${selected ? " selected" : ""}" data-subtask-id="${escapeHtml(sub.id)}" role="option" aria-selected="${selected}">${escapeHtml(sub.name || "Untitled subtask")}</button>`;
+  }).join("");
+}
+
+function openEventModal(existing = null, prefill = null) {
+  const now = new Date();
+  const defaultStart = new Date(now);
+  defaultStart.setSeconds(0, 0);
+  defaultStart.setMinutes(Math.ceil(defaultStart.getMinutes() / 30) * 30, 0, 0);
+  const rawStart = existing ? new Date(existing.start) : prefill?.start ? new Date(prefill.start) : defaultStart;
+  const startDate = Number.isFinite(rawStart.getTime()) ? rawStart : defaultStart;
+  const rawEnd = existing ? new Date(existing.end) : prefill?.end ? new Date(prefill.end) : new Date(startDate.getTime() + 60 * 60 * 1000);
+  const endDate = Number.isFinite(rawEnd.getTime()) ? rawEnd : new Date(startDate.getTime() + 60 * 60 * 1000);
+  const allDay = existing?.allDay === true || prefill?.allDay === true;
+  // Full-day events store an exclusive next-midnight end; the modal shows the
+  // inclusive last day instead.
+  const endDisplayDate = allDay ? addCalendarDays(endDate, -1) : endDate;
+  const multiDay = allDay
+    ? !isSameCalendarDay(startDate, endDisplayDate)
+    : !isSameCalendarDay(startDate, endDate);
+  const startTimeDisplay = allDay ? "00:00" : formatTimeHHMM(startDate);
+  const endTimeDisplay = allDay ? "23:59" : formatTimeHHMM(endDate);
+
+  const tasks = sortedTasks();
+  let selectedTaskId = existing?.taskId && tasksMap()[existing.taskId] ? existing.taskId : "";
+  let selectedSubtaskId = selectedTaskId && existing?.subtaskId && tasksMap()[selectedTaskId]?.subtasks?.[existing.subtaskId]
+    ? existing.subtaskId
+    : "";
+  const initialTask = selectedTaskId ? tasksMap()[selectedTaskId] : null;
+
+  const bodyHtml = `
+    <div class="form-group">
+      <label for="event-title">Title <span style="color:red">*</span></label>
+      <input type="text" id="event-title" value="${escapeHtml(existing?.title || "")}" placeholder="e.g. Dentist appointment">
+    </div>
+    <div class="form-group event-schedule-group">
+      <div class="event-schedule-toggles" role="group" aria-label="Event options">
+        <div class="event-full-day-group">
+          <button type="button" class="event-toggle-btn${allDay ? " selected" : ""}" id="event-full-day" aria-pressed="${allDay}">Full day</button>
+        </div>
+        <div class="event-multiday-group">
+          <button type="button" class="event-toggle-btn${multiDay ? " selected" : ""}" id="event-multiday" aria-pressed="${multiDay}">Ends on another day</button>
+        </div>
+      </div>
+      <div class="event-date-row${multiDay || allDay ? " event-date-row--range" : ""}">
+        <div class="event-start-date-field">
+          <label for="event-start-date"><span class="event-start-date-label">${multiDay || allDay ? "Start date" : "Date"}</span> <span style="color:red">*</span></label>
+          ${dateInputHtml({ id: "event-start-date", date: startDate, ariaLabel: "Start date (DD/MM/YYYY)" })}
+        </div>
+        <div class="event-end-date-field" id="event-end-date-field"${multiDay || allDay ? "" : ' aria-hidden="true" inert'}>
+          <label for="event-end-date">End date <span style="color:red">*</span></label>
+          ${dateInputHtml({ id: "event-end-date", date: endDisplayDate, ariaLabel: "End date (DD/MM/YYYY)" })}
+        </div>
+      </div>
+    </div>
+    <div class="form-group event-time-group">
+      <div class="event-time-row">
+        ${timeFieldHtml({ id: "event-start-time", value: startTimeDisplay, label: "Start time" })}
+        <div class="event-time-bridge">
+          <span class="event-time-bridge-line" aria-hidden="true"></span>
+          <div class="event-duration-preview" id="event-duration-preview" aria-live="polite"></div>
+          <span class="event-time-bridge-line" aria-hidden="true"></span>
+        </div>
+        ${timeFieldHtml({ id: "event-end-time", value: endTimeDisplay, label: "End time" })}
+      </div>
+    </div>
+    <div class="form-group event-link-group">
+      <div class="event-link-picker">
+        <div class="event-picker-column">
+          <span class="event-picker-heading">Task <span class="event-optional">(optional)</span></span>
+          <div class="event-picker-list" id="event-task-list" role="listbox" aria-label="Link to task">${eventTaskPickerHtml(tasks, selectedTaskId)}</div>
+        </div>
+        <div class="event-picker-column">
+          <span class="event-picker-heading event-picker-heading--spacer" aria-hidden="true">&nbsp;</span>
+          <div class="event-picker-list" id="event-subtask-list" role="listbox" aria-label="Link to subtask">${eventSubtaskPickerHtml(initialTask, selectedSubtaskId)}</div>
+        </div>
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="event-notes">Notes</label>
+      <textarea id="event-notes" rows="3" placeholder="Optional details">${escapeHtml(existing?.notes || "")}</textarea>
+    </div>
+    <div class="form-group event-warning" id="event-warning-field" style="display:none;">
+      <p style="color: red; margin: 0;" id="event-warning"></p>
+    </div>`;
+
+  const extraButtonsHtml = existing
+    ? `<button type="button" class="btn btn-danger" id="delete-button" style="margin-right: 5px;">Delete</button>`
+    : "";
+
+  showModal({
+    title: existing ? "Edit Event" : "New Event",
+    bodyHtml,
+    submitLabel: existing ? "Save Changes" : "Create Event",
+    extraButtonsHtml,
+    onSubmit: async () => {
+      const warn = (message) => {
+        const warning = document.getElementById("event-warning");
+        const field = document.getElementById("event-warning-field");
+        if (warning) warning.innerText = message;
+        if (field) field.style.display = "block";
+      };
+      const title = (document.getElementById("event-title")?.value || "").trim();
+      if (!title) { warn("Please enter a title."); return; }
+      const startDateValue = document.getElementById("event-start-date")?.value || "";
+      const fullDay = document.getElementById("event-full-day")?.getAttribute("aria-pressed") === "true";
+      const holdsAnotherDay = document.getElementById("event-multiday")?.getAttribute("aria-pressed") === "true";
+      const endDateValue = fullDay || holdsAnotherDay
+        ? (document.getElementById("event-end-date")?.value || "")
+        : startDateValue;
+      let startDateObj;
+      let endDateObj;
+      if (fullDay) {
+        const startDay = parseDateInput(startDateValue);
+        const endDay = parseDateInput(endDateValue);
+        if (!startDay || !endDay) {
+          warn("Please enter valid dates (DD/MM/YYYY).");
+          return;
+        }
+        if (endDay.getTime() < startDay.getTime()) {
+          warn("End date must be on or after the start date.");
+          return;
+        }
+        startDateObj = startDay;
+        endDateObj = addCalendarDays(endDay, 1);
+      } else {
+        const startTimeValue = readTimeSelector("event-start-time");
+        const endTimeValue = readTimeSelector("event-end-time");
+        startDateObj = combineDateAndTime(parseDateInput(startDateValue), startTimeValue);
+        endDateObj = combineDateAndTime(parseDateInput(endDateValue), endTimeValue);
+        if (!startDateObj || !endDateObj) {
+          warn("Please enter valid dates (DD/MM/YYYY) and times.");
+          return;
+        }
+        if (endDateObj.getTime() <= startDateObj.getTime()) {
+          warn("End time must be after the start time.");
+          return;
+        }
+      }
+      const task = selectedTaskId ? tasksMap()[selectedTaskId] : null;
+      const taskId = task ? task.id : null;
+      const subtaskId = taskId && selectedSubtaskId && task.subtasks?.[selectedSubtaskId] ? selectedSubtaskId : null;
+      const notes = document.getElementById("event-notes")?.value || "";
+      const timestamp = getSafeIsoString(new Date());
+      const event = {
+        id: existing?.id || crypto.randomUUID(),
+        title,
+        start: getSafeIsoString(startDateObj),
+        end: getSafeIsoString(endDateObj),
+        taskId,
+        subtaskId,
+        notes,
+        createdAt: existing?.createdAt || timestamp,
+        updatedAt: timestamp,
+      };
+      if (fullDay) event.allDay = true;
+      await app.store.saveEvent(event);
+      closeModal("modal");
+      await renderAgenda();
+    },
+    onOpen: () => {
+      const taskList = document.getElementById("event-task-list");
+      const subtaskList = document.getElementById("event-subtask-list");
+      const renderTaskPicker = () => {
+        if (taskList) taskList.innerHTML = eventTaskPickerHtml(tasks, selectedTaskId);
+      };
+      const renderSubtaskPicker = () => {
+        if (!subtaskList) return;
+        const task = selectedTaskId ? tasksMap()[selectedTaskId] : null;
+        subtaskList.innerHTML = eventSubtaskPickerHtml(task, selectedSubtaskId);
+      };
+      taskList?.addEventListener("click", (event) => {
+        const item = event.target?.closest?.(".event-picker-item");
+        if (!item) return;
+        const nextTaskId = item.dataset.taskId || "";
+        if (nextTaskId === selectedTaskId) {
+          selectedTaskId = "";
+          selectedSubtaskId = "";
+        } else {
+          if (nextTaskId !== selectedTaskId) selectedSubtaskId = "";
+          selectedTaskId = nextTaskId;
+        }
+        renderTaskPicker();
+        renderSubtaskPicker();
+      });
+      subtaskList?.addEventListener("click", (event) => {
+        const item = event.target?.closest?.(".event-picker-item");
+        if (!item) return;
+        const task = selectedTaskId ? tasksMap()[selectedTaskId] : null;
+        const nextSubtaskId = item.dataset.subtaskId || "";
+        if (nextSubtaskId && nextSubtaskId === selectedSubtaskId) {
+          selectedSubtaskId = "";
+        } else {
+          selectedSubtaskId = nextSubtaskId && task?.subtasks?.[nextSubtaskId] ? nextSubtaskId : "";
+        }
+        renderSubtaskPicker();
+      });
+
+      attachTimeField("event-start-time");
+      attachTimeField("event-end-time");
+
+      const startDateInput = document.getElementById("event-start-date");
+      const endDateInput = document.getElementById("event-end-date");
+      const multiDayButton = document.getElementById("event-multiday");
+      const fullDayButton = document.getElementById("event-full-day");
+      const endDateField = document.getElementById("event-end-date-field");
+      const multiDayGroup = document.querySelector(".event-multiday-group");
+      const timeGroup = document.querySelector(".event-time-group");
+      const dateRow = document.querySelector(".event-date-row");
+      const startDateLabel = document.querySelector(".event-start-date-label");
+      attachDateInput(startDateInput);
+      attachDateInput(endDateInput);
+      const isPressed = (button) => button?.getAttribute?.("aria-pressed") === "true";
+      const setPressed = (button, pressed) => {
+        if (!button) return;
+        button.setAttribute("aria-pressed", pressed ? "true" : "false");
+        button.classList.toggle("selected", pressed);
+      };
+      const syncScheduleFields = () => {
+        const fullDay = isPressed(fullDayButton);
+        const showEndDate = fullDay || isPressed(multiDayButton);
+        if (startDateLabel) startDateLabel.textContent = showEndDate ? "Start date" : "Date";
+        if (endDateField) {
+          endDateField.setAttribute("aria-hidden", showEndDate ? "false" : "true");
+          if (showEndDate) endDateField.removeAttribute("inert");
+          else endDateField.setAttribute("inert", "");
+        }
+        if (multiDayGroup) multiDayGroup.style.display = fullDay ? "none" : "";
+        if (timeGroup) timeGroup.style.display = fullDay ? "none" : "";
+        dateRow?.classList.toggle("event-date-row--range", showEndDate);
+      };
+      let lastStartDateValue = startDateInput?.value || "";
+      fullDayButton?.addEventListener("click", () => {
+        const fullDay = !isPressed(fullDayButton);
+        setPressed(fullDayButton, fullDay);
+        const start = parseDateInput(startDateInput?.value || "");
+        const end = parseDateInput(endDateInput?.value || "");
+        if (fullDay) {
+          if (start && (!end || end.getTime() < start.getTime())) {
+            if (endDateInput) endDateInput.value = formatDateDDMMYYYY(start);
+          }
+        } else if (isPressed(multiDayButton)) {
+          if (start && (!end || end.getTime() <= start.getTime())) {
+            if (endDateInput) endDateInput.value = formatDateDDMMYYYY(addCalendarDays(start, 1));
+          }
+        }
+        syncScheduleFields();
+        updateDurationPreview();
+      });
+      multiDayButton?.addEventListener("click", () => {
+        const multiDay = !isPressed(multiDayButton);
+        setPressed(multiDayButton, multiDay);
+        syncScheduleFields();
+        const start = parseDateInput(startDateInput?.value || "");
+        if (multiDay) {
+          const end = parseDateInput(endDateInput?.value || "");
+          if (start && (!end || end.getTime() <= start.getTime())) {
+            if (endDateInput) endDateInput.value = formatDateDDMMYYYY(addCalendarDays(start, 1));
+          }
+        } else if (start && endDateInput) {
+          endDateInput.value = formatDateDDMMYYYY(start);
+        }
+        updateDurationPreview();
+      });
+      startDateInput?.addEventListener("change", () => {
+        const start = parseDateInput(startDateInput.value);
+        const previousStart = parseDateInput(lastStartDateValue);
+        const end = parseDateInput(endDateInput?.value || "");
+        if (isPressed(fullDayButton)) {
+          if (start && end && previousStart && end.getTime() === previousStart.getTime()) {
+            endDateInput.value = formatDateDDMMYYYY(start);
+          } else if (start && (!end || end.getTime() < start.getTime())) {
+            endDateInput.value = formatDateDDMMYYYY(start);
+          }
+        } else if (!isPressed(multiDayButton)) {
+          if (start && endDateInput) endDateInput.value = formatDateDDMMYYYY(start);
+        }
+        lastStartDateValue = startDateInput.value;
+      });
+      syncScheduleFields();
+
+      const durationPreview = document.getElementById("event-duration-preview");
+      const updateDurationPreview = () => {
+        if (!durationPreview) return;
+        if (isPressed(fullDayButton)) {
+          durationPreview.textContent = "";
+          durationPreview.removeAttribute("aria-label");
+          return;
+        }
+        const start = combineDateAndTime(
+          parseDateInput(startDateInput?.value || ""),
+          readTimeSelector("event-start-time"),
+        );
+        const endDayValue = isPressed(multiDayButton)
+          ? (endDateInput?.value || "")
+          : (startDateInput?.value || "");
+        const end = combineDateAndTime(
+          parseDateInput(endDayValue),
+          readTimeSelector("event-end-time"),
+        );
+        if (!start || !end || end.getTime() <= start.getTime()) {
+          durationPreview.textContent = "";
+          durationPreview.removeAttribute("aria-label");
+          return;
+        }
+        const seconds = Math.round((end.getTime() - start.getTime()) / 1000);
+        const label = formatDurationInput(seconds);
+        durationPreview.textContent = label;
+        durationPreview.setAttribute("aria-label", `Duration: ${label}`);
+      };
+      [startDateInput, endDateInput].forEach((control) => {
+        control?.addEventListener("change", updateDurationPreview);
+      });
+      [document.querySelector('[data-time-field="event-start-time"]'),
+        document.querySelector('[data-time-field="event-end-time"]')].forEach((field) => {
+        field?.addEventListener("change", updateDurationPreview);
+      });
+      updateDurationPreview();
+
+      document.getElementById("delete-button")?.addEventListener("click", async () => {
+        if (!existing) return;
+        if (!confirm(`Delete "${existing.title}"?`)) return;
+        await app.store.deleteEvent(existing.id);
+        closeModal("modal");
+        await renderAgenda();
+      });
+    },
+  });
+}
+
 export function updateAgendaRender(agendaData = null) {
   updateCurrentTimeLine(agendaData);
 }
@@ -315,14 +895,34 @@ export async function renderAgenda() {
   // before ensuring lets the first listener snapshots satisfy the ensure
   // without duplicate one-shot reads.
   app.store?.watchAgendaDays?.(keys);
-  await ensureVisibleDays(keys);
+  // Scope event listeners to the visible days while signed in; signed-out
+  // keeps the lazy whole-map load through ensureSection("events").
+  const eventsReady = app.store?.watchEventDays
+    ? app.store.watchEventDays(keys)
+    : (app.store?.ensureSection ? app.store.ensureSection("events") : Promise.resolve());
+  await Promise.all([
+    ensureVisibleDays(keys),
+    eventsReady,
+  ]);
   const days = app.store?.getState?.()?.agendaDays || {};
   const flat = flattenAgendaDays(days);
+  const { events, dueTaskByEventId } = agendaDisplayEvents();
+  const weekStart = getAgendaWeekStart();
+  const dayLayouts = keys.map((key, dayIndex) => {
+    const dayDate = addCalendarDays(baseDate, dayIndex);
+    dayDate.setHours(0, 0, 0, 0);
+    const dayStartMs = dayDate.getTime();
+    // Only an interior boundary gets the heavier line: the first visible
+    // column has no previous day beside it.
+    const startsWeek = dayIndex > 0 && dayDate.getDay() === weekStart;
+    return { dayIndex, dayStartMs, startsWeek, segments: layoutDayEvents(events, dayStartMs) };
+  });
 
   const headerCells = ['<th class="agenda-top-left-empty"></th>'];
-  keys.forEach((key) => {
-    const d = addCalendarDays(baseDate, keys.indexOf(key));
-    headerCells.push(`<th class="agenda-date-header">${d.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" })}</th>`);
+  keys.forEach((key, j) => {
+    const d = addCalendarDays(baseDate, j);
+    const startsWeek = dayLayouts[j]?.startsWeek;
+    headerCells.push(`<th class="agenda-date-header${startsWeek ? " agenda-week-start" : ""}"${startsWeek ? ' data-week-start="1"' : ""}>${d.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" })}</th>`);
   });
 
   let rowsHtml = `<tr>${headerCells.join("")}</tr>`;
@@ -341,9 +941,14 @@ export async function renderAgenda() {
         ? Object.values(item.tasksWorked).reduce((sum, v) => sum + v, 0)
         : 0;
       const requiredMs = app.currentRequiredSlots?.get?.(isoString) || 0;
-      const bg = getCellBgStyles(busy, totalSecondsWorked, requiredMs);
+      const slotStartMs = slotDate.getTime();
+      const slotEndMs = slotStartMs + SLOT_SECONDS * 1000;
+      const covered = dayLayouts[j].segments.some((segment) => segment.event.allDay !== true
+        && segment.startMs < slotEndMs && segment.endMs > slotStartMs);
+      const bg = getCellBgStyles(busy, totalSecondsWorked, requiredMs, covered);
       const inlineStyle = bg.background ? `background: ${bg.background};` : `background-color: ${bg.backgroundColor};`;
-      rowCells.push(`<td class="agenda-cell" data-day="${j}" data-time="${i}" data-iso="${isoString}" style="border-top: ${isFullHour ? "3" : "1"}px solid black; ${inlineStyle}"></td>`);
+      const startsWeek = dayLayouts[j]?.startsWeek;
+      rowCells.push(`<td class="agenda-cell${covered ? " event-covered" : ""}${startsWeek ? " agenda-week-start" : ""}" data-day="${j}" data-time="${i}" data-iso="${isoString}"${covered ? ' data-event-covered="1"' : ""}${startsWeek ? ' data-week-start="1"' : ""} style="border-top: ${isFullHour ? "3" : "1"}px solid black; ${inlineStyle}"></td>`);
     });
     rowsHtml += `<tr>${rowCells.join("")}</tr>`;
   }
@@ -352,7 +957,8 @@ export async function renderAgenda() {
     container.innerHTML = `
       <div id="agenda-controls" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
         <h3 style="margin: 0;">Agenda</h3>
-        <div style="display: flex; gap: 5px;">
+        <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+          <button type="button" id="btn-new-event" class="btn btn-secondary btn-sm" data-action="new-event" style="padding: 2px 10px;">+ New event</button>
           <button type="button" id="btn-mode-busy" class="btn btn-secondary btn-sm" data-action="mode-busy" style="padding: 2px 10px;">Busy</button>
           <button type="button" id="btn-mode-work" class="btn btn-secondary btn-sm" data-action="mode-work" style="padding: 2px 10px;">Work</button>
         </div>
@@ -382,11 +988,17 @@ export async function renderAgenda() {
       Tooltip.bind(workBtn, `<div style="font-weight: bold; font-size: 1.05em; margin-bottom: 6px; border-bottom: 1px solid #eee; padding-bottom: 4px;">Work Mode</div><p style="margin: 0; font-size: 0.9em; line-height: 1.4; color: #444;">Click and drag over slots to retroactively add or remove logged work for any task, adjusting both elapsed progress and the visual agenda.</p>`);
     }
   }
+  const newEventBtn = document.getElementById("btn-new-event");
+  if (newEventBtn && !newEventBtn.dataset.tooltipBound) {
+    newEventBtn.dataset.tooltipBound = "1";
+    Tooltip.bind(newEventBtn, `<div style="font-weight: bold; font-size: 1.05em; margin-bottom: 6px; border-bottom: 1px solid #eee; padding-bottom: 4px;">New Event</div><p style="margin: 0; font-size: 0.9em; line-height: 1.4; color: #444;">Plan an event ahead of time. Events can span multiple days and optionally link to a task and subtask.</p>`);
+  }
   const tableWrapper = document.getElementById("agenda-table-wrapper");
   if (tableWrapper) {
     tableWrapper.innerHTML = `<table id="agenda-table" style="user-select: none;">${rowsHtml}</table>`;
   }
 
+  renderAgendaEvents(dayLayouts, dueTaskByEventId);
   buildAgendaSelector();
   attachAgendaSlotTooltipHandlers();
   updateCurrentTimeLine();
@@ -579,7 +1191,8 @@ function openWorkEditModal(isos) {
       closeModal("modal");
       app.render.tasks?.();
       app.render.timeScales?.();
-      renderAgenda();
+      // Repaint the grid/cards in place so mounted agenda events do not flicker.
+      updateCurrentTimeLine();
     },
     onOpen: () => {
       attachDurationInputGuards(document.getElementById("modal-body"));
@@ -639,9 +1252,10 @@ function buildAgendaSelector() {
     if (event.target.tagName === "TD" && event.target.classList.contains("agenda-cell")) {
       startCellData = getDataFromCell(event.target);
       currentHoverData = startCellData;
+      app.isEditingAgenda = true;
+      table.classList.add("agenda-dragging");
       if (app.agendaMode === "work") drawWorkSelection(startCellData, currentHoverData);
       else showPreview();
-      app.isEditingAgenda = true;
     }
   });
 
@@ -655,7 +1269,10 @@ function buildAgendaSelector() {
 
   if (app._agendaMouseUpHandler) document.removeEventListener("mouseup", app._agendaMouseUpHandler);
   app._agendaMouseUpHandler = async () => {
-    if (!startCellData || !currentHoverData) return;
+    if (!startCellData || !currentHoverData) {
+      table.classList.remove("agenda-dragging");
+      return;
+    }
     if (app.agendaMode === "work") {
       const isos = [];
       document.querySelectorAll(".agenda-cell").forEach((cell) => {
@@ -666,6 +1283,7 @@ function buildAgendaSelector() {
       startCellData = null;
       currentHoverData = null;
       app.isEditingAgenda = false;
+      table.classList.remove("agenda-dragging");
       drawWorkSelection(null, null);
       void from;
       openWorkEditModal(isos);
@@ -676,6 +1294,7 @@ function buildAgendaSelector() {
     startCellData = null;
     currentHoverData = null;
     app.isEditingAgenda = false;
+    table.classList.remove("agenda-dragging");
     app.previewAgenda = null;
 
     const byDay = {};
@@ -700,7 +1319,9 @@ function buildAgendaSelector() {
       dayNode[slot] = value;
     }
     await app.store.saveAgendaDays(byDay);
-    await renderAgenda();
+    // Repaint cells, limit lines and event positions without rebuilding the
+    // grid or remounting agenda-event buttons (which makes them flicker).
+    updateCurrentTimeLine();
     updateTimeScalesRender();
   };
   document.addEventListener("mouseup", app._agendaMouseUpHandler);
@@ -709,14 +1330,36 @@ function buildAgendaSelector() {
 export function initAgenda() {
   const container = document.getElementById("root-agenda");
   container?.addEventListener("click", (event) => {
+    const eventEl = event.target.closest?.(".agenda-event");
+    if (eventEl) {
+      const dueTaskId = eventEl.dataset.dueTaskId;
+      if (dueTaskId) {
+        app.actions.openFocusedTask?.(dueTaskId);
+        return;
+      }
+      const existing = loadedEvents()[eventEl.dataset.eventId];
+      if (existing) openEventModal(existing);
+      return;
+    }
     const actionEl = event.target.closest?.("[data-action]");
     const action = actionEl?.dataset?.action;
-    if (action === "mode-busy") setAgendaMode("busy");
+    if (action === "new-event") openEventModal();
+    else if (action === "mode-busy") setAgendaMode("busy");
     else if (action === "mode-work") setAgendaMode("work");
     else if (action === "shift-prev") shiftAgenda(-1);
     else if (action === "shift-next") shiftAgenda(1);
     else if (action === "shift-reset") shiftAgenda("reset");
   });
+  if (!app._agendaEventsListenersBound) {
+    app._agendaEventsListenersBound = true;
+    container?.addEventListener("transitionend", (event) => {
+      if (!event || !event.propertyName || event.propertyName === "height") positionAgendaEvents();
+    }, true);
+  }
+  if (!app._agendaResizeListenerBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    app._agendaResizeListenerBound = true;
+    window.addEventListener("resize", () => positionAgendaEvents());
+  }
 }
 
 export { flattenAgendaDays };

@@ -125,9 +125,9 @@ const V2_FILES = [
   'icons/time-manager-logo.svg',
   'src/main.js', 'src/timer.js', 'src/audio.js', 'src/progress-morph.js',
   'src/core/duration.js', 'src/core/dates.js', 'src/core/tasks.js',
-  'src/core/stats.js', 'src/core/agenda.js', 'src/core/timer-math.js',
+  'src/core/stats.js', 'src/core/agenda.js', 'src/core/events.js', 'src/core/timer-math.js',
   'src/core/sha256.js', 'src/core/friends.js', 'src/core/qr.js', 'src/core/theme.js', 'src/debug-config.js',
-  'src/ui/modal.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
+  'src/ui/modal.js', 'src/ui/inputs.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
   'src/ui/tasks.js', 'src/ui/focused.js', 'src/ui/scales.js',
   'src/ui/agenda.js', 'src/ui/statistics.js', 'src/ui/help.js',
   'src/ui/debug.js', 'src/ui/friends.js', 'src/ui/theme.js',
@@ -238,6 +238,110 @@ check('style.css keeps friend tasks top-anchored so the morph does not shift on 
   includes(headRule, 'align-self: center', 'task title is centered vertically in the task card');
 });
 
+check('style.css renders opaque event cards, hover-expanding bars, a one-line time bridge, and a calendar popover', () => {
+  const cssSrc = readText('style.css');
+  const cardRule = cssRule(cssSrc, '.agenda-event');
+  includes(cardRule, 'background: linear-gradient(135deg, var(--primary), var(--primary-hover))', 'event card fill uses the selected theme colour');
+  includes(cardRule, 'color: var(--on-primary, #ffffff)', 'event card text uses the theme contrast colour');
+  eq(/background:[^;]*rgba\(/.test(cardRule), false, 'event card is not translucent');
+  eq(cssSrc.includes('.agenda-event--work'), false, 'no separate work-block event style remains');
+  eq(cssSrc.includes('.tt-event-kind'), false, 'no event-kind tooltip badge remains');
+  includes(cssSrc, 'left: var(--event-expand-left, 0) !important', 'expanded bar aligns to the event zone');
+  includes(cssSrc, 'width: var(--event-expand-width, 50%) !important', 'expanded bar fills the 50% event zone');
+  const barHoverBlock = cssSrc.match(/\.agenda-event--bar:hover[\s\S]*?\{([^}]*)\}/)?.[1] || '';
+  includes(barHoverBlock, 'z-index: 4', 'expanded bar stays above its neighbours');
+  includes(cssSrc, '.agenda-event--bar .agenda-event-title', 'bar labels start hidden');
+  const dangerRule = cssRule(cssSrc, '.btn-danger');
+  includes(dangerRule, 'background-color: #dc2626', 'delete buttons are red');
+  includes(dangerRule, 'color: #ffffff', 'delete button text is white');
+  const themesSrc = readText('themes.css');
+  includes(themesSrc, 'html[data-color] .btn-danger', 'danger colour overrides every palette .btn rule');
+  includes(themesSrc, 'html[data-color] .btn-danger:hover', 'danger hover stays red across themes');
+  const allDayBarRule = cssRule(cssSrc, '.agenda-event--allday');
+  includes(allDayBarRule, 'flex-direction: row', 'full-day events render as horizontal bars');
+  includes(allDayBarRule, 'border-radius: 999px', 'full-day bars use the pill bar shape');
+  const timeRow = cssRule(cssSrc, '.event-time-row');
+  includes(timeRow, 'display: grid', 'start and end time fields share one row');
+  includes(timeRow, 'grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)', 'start and end time fields split the row evenly');
+  includes(timeRow, 'gap: calc(var(--pad-unit, 0.15rem) * 3)', 'time row uses the shared two-column gap');
+  includes(cssRule(cssSrc, '.event-time-row > .time-field:first-child'), 'grid-column: 1', 'start time sits in the first column');
+  includes(cssRule(cssSrc, '.event-time-row > .time-field:last-child'), 'grid-column: 2', 'end time sits in the second column');
+  const bridgePlacement = cssRule(cssSrc, '.event-time-row > .event-time-bridge');
+  includes(bridgePlacement, 'grid-column: 1 / -1', 'duration bridge spans both columns');
+  includes(bridgePlacement, 'grid-row: 2', 'duration bridge sits below the aligned time fields');
+  includes(cssRule(cssSrc, '.event-time-row .time-field'), 'width: 100%', 'time fields fill their row columns');
+  includes(cssRule(cssSrc, '.event-time-bridge'), 'display: flex', 'duration bridge is a flex strip');
+  includes(cssRule(cssSrc, '.event-time-bridge:has(.event-duration-preview:empty)'), 'display: none', 'empty duration bridge stays hidden');
+  includes(cssRule(cssSrc, '.event-time-bridge-line'), 'height: 2px', 'bridge lines interrupt the row');
+  includes(cssRule(cssSrc, '.event-picker-heading--spacer'), 'visibility: hidden', 'subtask column heading is an invisible spacer');
+  const dateRowRule = cssRule(cssSrc, '.event-date-row');
+  includes(dateRowRule, 'display: flex', 'date fields share a flexible single row');
+  includes(dateRowRule, 'gap: 0', 'single-date rows collapse the end-date gap');
+  includes(dateRowRule, 'transition: gap', 'the date row animates its gap');
+  const dateRowRange = cssRule(cssSrc, '.event-date-row.event-date-row--range');
+  includes(dateRowRange, 'gap: calc(var(--pad-unit, 0.15rem) * 3)', 'date row uses the same spacing as the time row');
+  includes(cssRule(cssSrc, '.event-start-date-field'), 'flex: 1 1 0', 'start date fills the available row width');
+  const endFieldRule = cssRule(cssSrc, '.event-end-date-field');
+  includes(endFieldRule, 'flex: 0 0 0', 'end date starts collapsed to zero width');
+  includes(endFieldRule, 'overflow: hidden', 'collapsed end date is clipped while animating');
+  includes(endFieldRule, 'opacity: 0', 'collapsed end date fades out');
+  includes(endFieldRule, 'visibility: hidden', 'collapsed end date is hidden from view');
+  includes(endFieldRule, 'transition: flex-grow', 'collapsed end date animates its width');
+  const endFieldRange = cssRule(cssSrc, '.event-date-row.event-date-row--range .event-end-date-field');
+  includes(endFieldRange, 'flex: 1 1 0', 'shown end date splits the row evenly with the start date');
+  includes(endFieldRange, 'overflow: visible', 'shown end date lets its calendar escape');
+  includes(endFieldRange, 'opacity: 1', 'shown end date fades in');
+  includes(endFieldRange, 'visibility: visible', 'shown end date is visible');
+  includes(endFieldRange, 'transition: flex-grow', 'shown end date animates its width');
+  const toggleRowRule = cssRule(cssSrc, '.event-schedule-toggles');
+  includes(toggleRowRule, 'display: flex', 'schedule toggles sit in one horizontal row');
+  includes(toggleRowRule, 'flex-wrap: nowrap', 'both schedule toggles stay on one line');
+  const toggleBtnRule = cssRule(cssSrc, '.event-toggle-btn');
+  includes(toggleBtnRule, 'background: #f9fafb', 'toggle buttons start neutral like task picker buttons');
+  includes(toggleBtnRule, 'border-radius: var(--radius-md)', 'toggle buttons use the compact picker shape');
+  includes(cssRule(cssSrc, '.event-toggle-btn:hover'), 'background: #eef2ff', 'toggle buttons highlight on hover');
+  const selectedToggle = cssSrc.match(/\.event-toggle-btn\.selected[^{]*\{([^}]*)\}/)?.[1] || '';
+  includes(selectedToggle, 'background: var(--primary)', 'pressed toggle buttons use the picker selected colour');
+  includes(selectedToggle, 'color: #fff', 'pressed toggle labels turn white');
+  includes(cssRule(cssSrc, '#modal:has(.event-schedule-group) .modal-body > .form-group + .form-group'), 'margin-top: calc(var(--pad-unit, 0.15rem) * 5)', 'event modal groups have breathing room between them');
+  eq(cssSrc.includes('.event-hint'), false, 'removed single-day hint style is gone');
+  includes(cssRule(cssSrc, '.date-picker-popover.open'), 'display: block', 'calendar popover opens');
+  includes(cssSrc, 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'calendar uses a seven-column day grid');
+  const selectedDay = cssSrc.match(/\.date-picker-day\.selected[^{]*\{([^}]*)\}/)?.[1] || '';
+  includes(selectedDay, 'background: var(--primary)', 'selected calendar day is highlighted');
+  includes(cssRule(cssSrc, '.date-field-control'), 'position: relative', 'date control anchors its calendar button');
+  includes(cssRule(cssSrc, '.date-picker-trigger'), 'position: absolute', 'calendar button sits inside the date input');
+  includes(cssRule(cssSrc, '.date-picker-trigger'), 'right: calc(var(--pad-unit, 0.15rem) * 0.75)', 'calendar button hugs the input right edge');
+  includes(cssRule(cssSrc, '.date-field-control input.date-input[type="text"]'), 'padding-right: calc(var(--pad-unit, 0.15rem) * 10)', 'date text leaves room for the embedded trigger');
+  const modalDateInput = cssRule(cssSrc, '#modal:has(.modal-body .form-group) .date-field-control input.date-input[type="text"]');
+  includes(modalDateInput, 'min-height: 2.75rem', 'date input matches the time trigger height');
+  includes(modalDateInput, 'padding-right: calc(var(--pad-unit, 0.15rem) * 12)', 'modal date text clears the embedded trigger and outranks theme input padding');
+  const timeFieldRule = cssRule(cssSrc, '.time-field');
+  includes(timeFieldRule, 'position: relative', 'time field anchors its popover');
+  eq(timeFieldRule.includes('border:'), false, 'time field has no outer box border');
+  eq(timeFieldRule.includes('padding:'), false, 'time field has no outer box padding');
+  eq(cssSrc.includes('.time-field-steps'), false, 'removed time step button group style');
+  eq(cssSrc.includes('.time-field-head'), false, 'removed time field header style');
+  eq(cssSrc.includes('.time-step-btn'), false, 'removed time step button styles');
+  eq(cssSrc.includes('.event-multiday-toggle'), false, 'removed checkbox toggle styles');
+  const timeCaption = cssRule(cssSrc, '.time-field-caption');
+  includes(timeCaption, 'font-size: var(--label-size, 0.84rem)', 'time captions match the themed date label size');
+  includes(timeCaption, 'font-weight: var(--label-weight, 700)', 'time captions match the themed date label weight');
+  includes(cssRule(cssSrc, '.time-selector select.time-native-select'), 'display: none', 'native time selects are visually replaced');
+  includes(cssRule(cssSrc, '.time-picker-popover.open'), 'display: block', 'visual time picker opens');
+  const dialRule = cssRule(cssSrc, '.time-picker-dial');
+  includes(dialRule, 'border-radius: 50%', 'time picker renders a round clock face');
+  includes(dialRule, 'aspect-ratio: 1', 'clock face stays square');
+  includes(dialRule, 'touch-action: none', 'clock face accepts touch dragging without scrolling');
+  includes(dialRule, 'cursor: grab', 'clock face shows a drag affordance');
+  includes(cssRule(cssSrc, '.time-picker-dial.dragging'), 'cursor: grabbing', 'clock face shows grabbing while dragging');
+  includes(cssRule(cssSrc, '.time-picker-dial.dragging .time-picker-hand'), 'transition: none', 'hand follows the pointer without lag');
+  includes(cssRule(cssSrc, '.time-picker-hand'), 'rotate(var(--hand-angle, 0deg))', 'clock hand rotates to the selection');
+  includes(cssRule(cssSrc, '.time-picker-option--tick'), 'width: 0.75rem', 'exact-minute choices render as dial ticks');
+  const selectedTimeOption = cssSrc.match(/\.time-picker-option\.selected[^{]*\{([^}]*)\}/)?.[1] || '';
+  includes(selectedTimeOption, 'background: var(--primary)', 'selected time option is highlighted');
+});
+
 // --- boundaries: the whole point of the refactor ---
 check('only src/io/firebase.js imports Firebase from the CDN', () => {
   const offenders = [];
@@ -286,6 +390,15 @@ check('index.html has no Migrate button (signup replaces it)', () => {
   const html = readText('index.html');
   eq(html.includes('btn-migrate'), false, 'btn-migrate must be gone');
   eq(html.includes('migrate'), false, 'no Migrate UI anywhere in the shell');
+});
+
+check('all app date and time fields use the shared DD/MM/YYYY and 24-hour controls', () => {
+  const offenders = [];
+  for (const rel of V2_FILES.filter((f) => f.startsWith('src/') && f.endsWith('.js'))) {
+    const src = readText(rel);
+    if (/type\s*=\s*["'](?:date|time|datetime-local)["']/.test(src)) offenders.push(rel);
+  }
+  deepEq(offenders, [], 'no native date/time inputs remain in src/');
 });
 
 check('every planned module is reachable (imported by something, or the entry point)', () => {
@@ -386,6 +499,311 @@ check('getCalendarDurationEnd adds whole calendar days (junk-safe)', async () =>
   const { getCalendarDurationEnd } = await v2mod('src/core/dates.js', 'getCalendarDurationEnd');
   eq(getCalendarDurationEnd(new Date(2026, 0, 1, 12), 7), new Date(2026, 0, 8, 12).getTime());
   eq(getCalendarDurationEnd(new Date(2026, 0, 1, 12), 'junk'), new Date(2026, 0, 1, 12).getTime());
+});
+
+__section('ui/inputs');
+
+check('date inputs format as DD/MM/YYYY and parse common typed forms strictly', async () => {
+  const inputs = await v2mod('src/ui/inputs.js',
+    'formatDateDDMMYYYY', 'parseDateInput', 'dateInputHtml', 'combineDateAndTime');
+  eq(inputs.formatDateDDMMYYYY(new Date(2026, 2, 9, 23, 45)), '09/03/2026');
+  eq(inputs.formatDateDDMMYYYY(new Date(2024, 11, 31, 0, 0)), '31/12/2024');
+  const parsed = inputs.parseDateInput('20/03/2026');
+  eq([parsed.getFullYear(), parsed.getMonth(), parsed.getDate()].join(','), '2026,2,20');
+  const short = inputs.parseDateInput('1/3/2026');
+  eq([short.getDate(), short.getMonth(), short.getFullYear()].join(','), '1,2,2026');
+  eq(inputs.parseDateInput('20032026').getDate(), 20, '8 digits are read as DDMMYYYY');
+  eq(inputs.parseDateInput('2026-03-20').getMonth(), 2, 'ISO order accepted for typed correction');
+  eq(inputs.parseDateInput('31/02/2026'), null, 'impossible calendar dates rejected');
+  eq(inputs.parseDateInput('20/13/2026'), null, 'invalid months rejected');
+  eq(inputs.parseDateInput('2026-03-20').getFullYear(), 2026);
+  eq(inputs.parseDateInput(''), null);
+  const html = inputs.dateInputHtml({ id: 'd1', date: new Date(2026, 2, 20), ariaLabel: 'Deadline' });
+  includes(html, 'class="date-field"');
+  includes(html, 'data-date-field="d1"');
+  includes(html, 'id="d1"');
+  includes(html, 'value="20/03/2026"');
+  includes(html, 'placeholder="DD/MM/YYYY"');
+  includes(html, 'class="date-picker-trigger"');
+  includes(html, 'data-date-trigger="d1"');
+  includes(html, 'aria-haspopup="dialog"');
+  includes(html, 'aria-expanded="false"');
+  includes(html, 'class="date-picker-popover"');
+  includes(html, 'data-date-popover="d1"');
+  includes(html, 'id="d1-calendar"');
+  const combined = inputs.combineDateAndTime(parsed, '23:45');
+  eq([combined.getDate(), combined.getHours(), combined.getMinutes()].join(','), '20,23,45');
+  eq(inputs.combineDateAndTime(parsed, '24:00'), null, '24:00 is not a valid clock time');
+});
+
+check('time selectors offer 24-hour hours and readable minutes', async () => {
+  const inputs = await v2mod('src/ui/inputs.js',
+    'formatTimeHHMM', 'parseTimeHHMM', 'timeSelectorHtml', 'timeFieldHtml');
+  eq(inputs.formatTimeHHMM(new Date(2026, 2, 20, 23, 5)), '23:05');
+  eq(inputs.formatTimeHHMM(new Date(2026, 2, 20, 0, 30)), '00:30');
+  deepEq(inputs.parseTimeHHMM('23:45'), { hours: 23, minutes: 45 });
+  eq(inputs.parseTimeHHMM('24:00'), null);
+  eq(inputs.parseTimeHHMM('12:60'), null);
+  const html = inputs.timeSelectorHtml({ id: 't1', value: '23:45', label: 'Start time' });
+  includes(html, 'id="t1-hour"');
+  includes(html, 'id="t1-minute"');
+  includes(html, 'class="time-hour time-native-select"');
+  includes(html, 'class="time-minute time-native-select"');
+  includes(html, 'aria-label="Start time hour (24-hour)"');
+  includes(html, '<option value="00"');
+  includes(html, '<option value="23" selected>23</option>');
+  includes(html, '<option value="45" selected>45</option>');
+  includes(html, '<option value="59"');
+  includes(html, 'class="time-picker-trigger"');
+  includes(html, 'data-time-trigger="t1"');
+  includes(html, 'aria-label="Choose Start time (24-hour)"');
+  includes(html, 'aria-haspopup="dialog"');
+  includes(html, 'aria-expanded="false"');
+  includes(html, 'aria-controls="t1-timepicker"');
+  includes(html, 'data-time-value>23:45</span>');
+  eq(/AM|PM/.test(html), false, 'no 12-hour labels');
+  const field = inputs.timeFieldHtml({ id: 't1', value: '23:45', label: 'Start time' });
+  includes(field, 'class="time-field"');
+  includes(field, 'data-time-field="t1"');
+  includes(field, 'class="time-field-caption">Start time</span>');
+  eq(field.includes('time-step-btn'), false, 'quick time adjustment buttons are removed');
+  eq(field.includes('time-field-head'), false, 'no separate time header row is rendered');
+  eq(field.includes('time-field-steps'), false, 'no quick-step group is rendered');
+  ok(field.indexOf('class="time-field-caption"') < field.indexOf('class="time-selector"'), 'caption reads directly above the time selector');
+  includes(field, 'id="t1-hour"');
+  includes(field, 'class="time-picker-popover"');
+  includes(field, 'id="t1-timepicker"');
+  includes(field, 'data-time-popover="t1"');
+  includes(field, 'role="dialog"');
+  includes(field, 'data-time-mode="hours"');
+  includes(field, 'data-time-mode="minutes"');
+  includes(field, 'data-time-hour="00"');
+  includes(field, 'data-time-hour="23" aria-label="Hour 23" aria-pressed="true"');
+  includes(field, 'data-time-minute="59"');
+  includes(field, 'data-time-minute="45" aria-label="Minute 45" aria-pressed="true"');
+  includes(field, 'data-time-panel="hours"');
+  includes(field, 'data-time-panel="minutes"');
+  includes(field, 'time-picker-dial');
+  includes(field, 'data-time-dial="hours"');
+  includes(field, 'data-time-dial="minutes"');
+  includes(field, 'class="time-picker-hand" data-time-hand="hours"');
+  includes(field, 'class="time-picker-hand" data-time-hand="minutes"');
+  includes(field, 'class="time-picker-center"');
+  includes(field, 'time-picker-option--inner');
+  includes(field, 'time-picker-option--tick');
+  includes(field, 'style="left:50.00%;top:10.00%"');
+  includes(field, 'style="left:50.00%;top:25.00%"');
+  includes(field, 'data-time-now');
+  includes(field, 'data-time-done');
+  eq(/AM|PM/.test(field), false, 'time field stays 24-hour');
+});
+
+__section('core/events');
+
+check('normalizeEvent validates time ranges, defaults fields, and drops junk', async () => {
+  const { normalizeEvent, normalizeEvents } = await v2mod('src/core/events.js',
+    'normalizeEvent', 'normalizeEvents');
+  const valid = normalizeEvent({
+    id: ' e1 ',
+    title: '  Dentist  ',
+    start: '2026-03-10T09:00:00.123Z',
+    end: '2026-03-10T10:30:00.999Z',
+    kind: 'work',
+    taskId: ' t1 ',
+    subtaskId: ' sub ',
+    notes: 'Bring card',
+    createdAt: '2026-03-01T00:00:00Z',
+    updatedAt: '2026-03-02T00:00:00Z',
+  });
+  eq(valid.id, 'e1', 'id trimmed');
+  eq(valid.title, 'Dentist', 'title trimmed');
+  eq(valid.start, '2026-03-10T09:00:00Z', 'start normalized without ms');
+  eq(valid.end, '2026-03-10T10:30:00Z', 'end normalized without ms');
+  eq('kind' in valid, false, 'legacy kind is ignored');
+  eq(valid.taskId, 't1', 'task link trimmed');
+  eq(valid.subtaskId, 'sub', 'subtask link trimmed');
+  eq(valid.notes, 'Bring card', 'notes kept');
+  eq(valid.createdAt, '2026-03-01T00:00:00Z', 'createdAt kept');
+  eq(valid.updatedAt, '2026-03-02T00:00:00Z', 'updatedAt kept');
+  eq('allDay' in valid, false, 'timed events omit the full-day flag');
+  eq(normalizeEvent({
+    id: 'full', title: 'Holiday',
+    start: '2026-03-10T00:00:00Z', end: '2026-03-11T00:00:00Z', allDay: true,
+  }).allDay, true, 'full-day flag is preserved');
+
+  const defaults = normalizeEvent(
+    { start: '2026-03-10T09:00:00Z', end: '2026-03-10T10:00:00Z', title: '   ', kind: 'nope', subtaskId: 's1' },
+    'fallback',
+  );
+  eq(defaults.id, 'fallback', 'fallback key used as id');
+  eq(defaults.title, 'Untitled event', 'blank title defaulted');
+  eq('kind' in defaults, false, 'legacy kind stays absent');
+  eq(defaults.taskId, null, 'no task link');
+  eq(defaults.subtaskId, null, 'subtask link dropped without a task');
+  eq(defaults.notes, '', 'notes default to empty string');
+  eq(defaults.createdAt, undefined, 'missing createdAt omitted');
+
+  for (const bad of [
+    null, undefined, 'text', [], {},
+    { start: '2026-03-10T09:00:00Z', end: '2026-03-10T10:00:00Z' },
+    { id: 'x', start: 'junk', end: '2026-03-10T10:00:00Z' },
+    { id: 'x', start: '2026-03-10T10:00:00Z', end: '2026-03-10T10:00:00Z' },
+    { id: 'x', start: '2026-03-10T11:00:00Z', end: '2026-03-10T10:00:00Z' },
+  ]) eq(normalizeEvent(bad), null, `rejects ${JSON.stringify(bad)}`);
+
+  const list = normalizeEvents({
+    a: { title: 'A', start: '2026-03-10T09:00:00Z', end: '2026-03-10T10:00:00Z' },
+    b: { title: 'B', start: 'junk', end: '2026-03-10T10:00:00Z' },
+  });
+  eq(list.a?.id, 'a', 'key used as id for map entry');
+  eq(list.b, undefined, 'invalid map entry dropped');
+  deepEq(normalizeEvents(['not', 'a', 'map']), {}, 'array becomes empty map');
+  deepEq(normalizeEvents(null), {}, 'null becomes empty map');
+});
+
+check('eventDayKeys and eventIndexTree map events to every overlapped local day', async () => {
+  const { eventDayKeys, eventIndexTree } = await v2mod('src/core/events.js',
+    'eventDayKeys', 'eventIndexTree');
+  const localIso = (day, hour) => new Date(2026, 2, day, hour, 0, 0, 0).toISOString();
+  deepEq(
+    eventDayKeys({ id: 'a', title: 'A', start: localIso(10, 9), end: localIso(10, 10) }),
+    ['2026/03/10'],
+    'single-day event maps to one day',
+  );
+  deepEq(
+    eventDayKeys({ id: 'all', title: 'All', start: localIso(10, 0), end: localIso(11, 0), allDay: true }),
+    ['2026/03/10'],
+    'exclusive next-midnight end does not add the following day',
+  );
+  deepEq(
+    eventDayKeys({ id: 'm', title: 'Multi', start: localIso(10, 22), end: localIso(12, 2) }),
+    ['2026/03/10', '2026/03/11', '2026/03/12'],
+    'multi-day event maps to every overlapped local day',
+  );
+  deepEq(eventDayKeys({ id: 'bad', start: 'junk', end: 'junk' }), [], 'invalid event has no days');
+  deepEq(
+    eventIndexTree({
+      a: { title: 'A', start: localIso(10, 9), end: localIso(10, 10) },
+      m: { title: 'Multi', start: localIso(10, 22), end: localIso(12, 2) },
+      bad: { title: 'Bad', start: 'junk', end: 'junk' },
+    }),
+    {
+      '2026': {
+        '03': {
+          '10': { a: true, m: true },
+          '11': { m: true },
+          '12': { m: true },
+        },
+      },
+    },
+    'eventIndexTree groups true flags by YYYY/MM/DD and drops invalid events',
+  );
+});
+
+check('eventSegmentForDay clips events to local day boundaries and reports continuation', async () => {
+  const { eventSegmentForDay } = await v2mod('src/core/events.js', 'eventSegmentForDay');
+  const iso = (day, hour, minute = 0) => new Date(2026, 2, day, hour, minute, 0, 0).toISOString();
+  const dayStart = new Date(2026, 2, 11, 0, 0, 0, 0).getTime();
+  const multi = {
+    id: 'm1', title: 'Trip', kind: 'event',
+    start: iso(10, 22), end: iso(12, 2),
+  };
+  const middle = eventSegmentForDay(multi, dayStart);
+  eq(middle.startMs, dayStart, 'segment starts at day start');
+  eq(middle.endMs, new Date(2026, 2, 12, 0, 0, 0, 0).getTime(), 'segment ends at next day start');
+  eq(middle.continuesBefore, true, 'continues from previous day');
+  eq(middle.continuesAfter, true, 'continues into next day');
+  eq(middle.event.id, 'm1', 'normalized event attached');
+
+  const first = eventSegmentForDay(multi, new Date(2026, 2, 10, 0, 0, 0, 0).getTime());
+  eq(first.startMs, new Date(2026, 2, 10, 22, 0, 0, 0).getTime(), 'first day starts at event start');
+  eq(first.continuesBefore, false, 'no continuation before first day');
+  eq(first.continuesAfter, true, 'continues after first day');
+
+  const last = eventSegmentForDay(multi, new Date(2026, 2, 12, 0, 0, 0, 0).getTime());
+  eq(last.endMs, new Date(2026, 2, 12, 2, 0, 0, 0).getTime(), 'last day ends at event end');
+  eq(last.continuesBefore, true, 'continues into last day');
+  eq(last.continuesAfter, false, 'no continuation after last day');
+
+  eq(eventSegmentForDay(multi, new Date(2026, 2, 13, 0, 0, 0, 0).getTime()), null, 'outside range');
+  eq(eventSegmentForDay({ start: 'junk' }, dayStart), null, 'invalid event ignored');
+});
+
+check('layoutDayEvents splits multi-day events and assigns non-overlapping lanes per cluster', async () => {
+  const { layoutDayEvents } = await v2mod('src/core/events.js', 'layoutDayEvents');
+  const iso = (day, hour, minute = 0) => new Date(2026, 2, day, hour, minute, 0, 0).toISOString();
+  const dayStart = new Date(2026, 2, 10, 0, 0, 0, 0).getTime();
+  const events = {
+    a: { id: 'a', title: 'A', start: iso(10, 9), end: iso(10, 11) },
+    b: { id: 'b', title: 'B', start: iso(10, 9, 30), end: iso(10, 10, 30) },
+    c: { id: 'c', title: 'C', start: iso(10, 10), end: iso(10, 11) },
+    d: { id: 'd', title: 'D', start: iso(10, 12), end: iso(10, 13) },
+  };
+  const segments = layoutDayEvents(events, dayStart);
+  const byId = (id) => segments.find((seg) => seg.event.id === id);
+  eq(byId('a').lane, 0, 'A lane 0');
+  eq(byId('b').lane, 1, 'B overlaps A in lane 1');
+  eq(byId('c').lane, 2, 'C overlaps A and B in lane 2');
+  for (const id of ['a', 'b', 'c']) eq(byId(id).laneCount, 3, `${id} shares cluster lane count`);
+  eq(byId('d').lane, 0, 'separate cluster restarts at lane 0');
+  eq(byId('d').laneCount, 1, 'separate cluster has one lane');
+
+  const multiEvents = {
+    multi: { id: 'multi', title: 'Multi', start: iso(9, 23), end: iso(11, 1) },
+  };
+  const multiSeg = layoutDayEvents(multiEvents, dayStart)[0];
+  eq(multiSeg.startMs, dayStart, 'multi-day event clipped to full middle day');
+  eq(multiSeg.endMs, new Date(2026, 2, 11, 0, 0, 0, 0).getTime(), 'ends at day boundary');
+  eq(multiSeg.continuesBefore, true, 'multi continues from before');
+  eq(multiSeg.continuesAfter, true, 'multi continues after');
+  eq(multiSeg.lane, 0, 'multi uses first lane');
+  eq(multiSeg.laneCount, 1, 'single multi segment owns its lane');
+  eq(layoutDayEvents(multiEvents, new Date(2026, 2, 8, 0, 0, 0, 0).getTime()).length, 0,
+    'day before the event has no segment');
+
+  const mixed = layoutDayEvents({
+    holiday: { id: 'holiday', title: 'Holiday', start: iso(10, 0), end: iso(11, 0), allDay: true },
+    a: { id: 'a', title: 'A', start: iso(10, 9), end: iso(10, 10) },
+    b: { id: 'b', title: 'B', start: iso(10, 9, 30), end: iso(10, 10, 30) },
+  }, dayStart);
+  const mixedById = (id) => mixed.find((seg) => seg.event.id === id);
+  eq(mixedById('holiday').laneCount, 1, 'full-day entries use their own lane group');
+  eq(mixedById('holiday').lane, 0, 'full-day entry starts in lane 0');
+  eq(mixedById('a').laneCount, 2, 'timed events keep their overlap lanes beside full-day entries');
+  eq(mixedById('b').laneCount, 2, 'timed cluster lane count ignores full-day entries');
+  eq(mixedById('b').lane, 1, 'timed overlap still separated');
+
+  const empty = layoutDayEvents({}, dayStart);
+  deepEq(empty, [], 'no events yields no segments');
+});
+
+check('subtaskDueEvents derives local full-day entries from UTC-midnight deadlines without mutating tasks', async () => {
+  const { subtaskDueEvents } = await v2mod('src/core/events.js', 'subtaskDueEvents');
+  const tasks = {
+    t1: {
+      id: 't1',
+      name: 'Thesis',
+      subtasks: {
+        due: { id: 'due', name: ' Chapter 1 ', done: false, deadline: '2026-03-12T00:00:00.000Z' },
+        blank: { id: 'blank', name: '  ', done: false, deadline: '2026-03-15T00:00:00.000Z' },
+        none: { id: 'none', name: 'No deadline', done: false, deadline: null },
+        bad: { id: 'bad', name: 'Bad deadline', done: false, deadline: 'not-a-date' },
+      },
+    },
+    t2: { id: 't2', name: 'No subtasks' },
+  };
+  const events = subtaskDueEvents(tasks);
+  deepEq(Object.keys(events).sort(), ['subtask-due:t1:blank', 'subtask-due:t1:due'], 'one entry per valid deadline');
+  const due = events['subtask-due:t1:due'];
+  eq(due.title, 'Chapter 1', 'title uses trimmed subtask name');
+  eq(due.allDay, true, 'marked all-day');
+  eq(due.taskId, 't1', 'parent task linked');
+  eq(due.subtaskId, 'due', 'subtask linked');
+  eq(new Date(due.start).getTime(), new Date(2026, 2, 12, 0, 0, 0, 0).getTime(), 'starts at local midnight of deadline date');
+  eq(new Date(due.end).getTime(), new Date(2026, 2, 13, 0, 0, 0, 0).getTime(), 'ends at next local midnight');
+  eq(events['subtask-due:t1:blank'].title, 'Untitled subtask', 'blank names fall back');
+  eq(tasks.t1.subtasks.due.name, ' Chapter 1 ', 'source task data is not mutated');
+  deepEq(subtaskDueEvents(null), {}, 'missing tasks yield no entries');
 });
 
 __section('core/stats & countdown text');
@@ -1351,7 +1769,8 @@ check('store exposes the hub API (cache reads, lazy ensures, saves, subscribers)
   const { store } = await makeStore();
   for (const name of ['getState', 'getTask', 'getSection', 'ensureSection',
     'ensureAgendaDay', 'ensureAgendaRange', 'saveAll', 'saveTheme', 'saveTask', 'saveSubtask',
-    'saveAgendaDays', 'stageAgendaDays', 'saveTaskAndAgendaDays', 'activate',
+    'saveAgendaDays', 'stageAgendaDays', 'saveTaskAndAgendaDays', 'saveEvent', 'deleteEvent',
+    'watchEventDays', 'activate',
     'onChange', 'migrateAndWipe', 'syncStatus']) {
     eq(typeof store[name], 'function', `store.${name}`);
   }
@@ -1517,7 +1936,7 @@ check('signed-in store watches only sections, and day listeners only for watched
   deepEq(
     sdk.listenerPaths,
     ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
-    'only section listeners at activation',
+    'only section listeners at activation (events are window-scoped)',
   );
   ok(!sdk.calls.onValue.some((c) => c.path === 'users/u9' || c.path === 'users/u9/agenda'),
     'never listens to the whole user or agenda subtree');
@@ -2094,8 +2513,9 @@ check('both backends expose the same store-facing operations', async () => {
     uid: 'u',
   });
   const ops = ['loadSection', 'saveSection', 'saveAll', 'saveTask', 'saveSubtask',
+    'saveEvent', 'deleteEvent', 'ensureEventIndex',
     'loadAgendaDay', 'saveAgendaDays', 'saveTaskAndAgendaDays', 'watchSection',
-    'watchAgendaDay', 'snapshot', 'wipe'];
+    'watchEventDay', 'watchEvent', 'watchAgendaDay', 'snapshot', 'wipe'];
   for (const op of ops) {
     eq(typeof localBackend[op], 'function', `local.${op}`);
     eq(typeof remoteBackend[op], 'function', `firebase.${op}`);
@@ -2694,7 +3114,7 @@ check('createLocalBackend requires a storage object and exports the section cont
     else delete globalThis.localStorage;
   }
   eq(mod.V2_PREFIX, 'time-manager:v2:');
-  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'statistics', 'theme']);
+  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'events', 'statistics', 'theme']);
 });
 
 check('local backend migrates legacy bare keys to v2 on first load and removes the old keys', async () => {
@@ -2933,7 +3353,7 @@ check('local backend watch methods return no-op unsubscribers, snapshot migrates
   eq(storage.getItem('tasks'), null, 'legacy task key removed by snapshot migration');
   ok(storage.json('time-manager:v2:tasks')?.t1, 'v2 tasks written');
   await backend.wipe();
-  for (const section of ['timeScales', 'tasks', 'agenda', 'statistics']) {
+  for (const section of ['timeScales', 'tasks', 'agenda', 'events', 'statistics']) {
     eq(storage.getItem(`time-manager:v2:${section}`), null, `wipe v2 ${section}`);
   }
   eq(storage.getItem('unrelated'), 'keep', 'unrelated bare key kept');
@@ -3862,6 +4282,477 @@ check('store.migrateAndWipe rejects missing uid/sdk and migrates legacy local-st
   await fixture.store.activate(null);
 });
 
+__section('agenda events');
+
+const mkEvent = (id, overrides = {}) => ({
+  id,
+  title: `Event ${id}`,
+  start: '2026-03-10T09:00:00Z',
+  end: '2026-03-10T10:00:00Z',
+  taskId: null,
+  subtaskId: null,
+  notes: '',
+  ...overrides,
+});
+
+check('local backend saves, deletes, loads and wipes events under time-manager:v2:events', async () => {
+  const mod = await v2mod('src/io/local-backend.js', 'createLocalBackend');
+  const storage = createFakeStorage();
+  const backend = mod.createLocalBackend({ storage });
+  deepEq(await backend.loadSection('events'), {}, 'no events initially');
+
+  await backend.saveEvent(mkEvent('e1', {
+    title: '  Trip  ', kind: 'work', taskId: 't1', subtaskId: 'sub', notes: 'Pack', updatedAt: '2026-03-01T00:00:00Z',
+  }));
+  eq(storage.json('time-manager:v2:events')?.e1?.title, 'Trip', 'written to v2 events key');
+  eq(storage.json('time-manager:v2:events')?.e1?.kind, undefined, 'legacy kind is not persisted');
+  await backend.saveEvent(mkEvent('bad', { start: 'junk' }));
+  eq(storage.json('time-manager:v2:events')?.bad, undefined, 'invalid event ignored');
+
+  const loaded = await backend.loadSection('events');
+  eq(loaded.e1.taskId, 't1', 'task link loaded');
+  eq(loaded.e1.subtaskId, 'sub', 'subtask link loaded');
+  eq(loaded.e1.notes, 'Pack', 'notes loaded');
+  deepEq((await backend.snapshot()).events, loaded, 'snapshot includes events');
+
+  await backend.deleteEvent('e1');
+  deepEq(storage.json('time-manager:v2:events'), {}, 'delete rewrites the map without the event');
+  await backend.deleteEvent('missing');
+  deepEq(await backend.loadSection('events'), {}, 'deleting missing event is harmless');
+
+  await backend.saveSection('events', {
+    x: { title: 'Via section', start: '2026-03-10T09:00:00Z', end: '2026-03-10T10:00:00Z' },
+    junk: { title: 'Broken', start: 'junk', end: 'junk' },
+  });
+  const saved = await backend.loadSection('events');
+  eq(saved.x?.title, 'Via section', 'saveSection uses map key as fallback id');
+  eq(saved.junk, undefined, 'saveSection drops invalid events');
+
+  await backend.wipe();
+  eq(storage.getItem('time-manager:v2:events'), null, 'wipe removes events section');
+});
+
+check('firebase backend saves, moves, and deletes events atomically with the day index', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({ user: { uid: 'u9', email: 'e@x.test' }, nowMs: () => NOW });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+
+  await backend.saveEvent(mkEvent('e1', { title: 'Trip', kind: 'work', taskId: 't1', subtaskId: 'sub' }));
+  eq(sdk.data.users.u9.events?.e1?.title, 'Trip', 'event written under users/{uid}/events/{id}');
+  eq(sdk.data.users.u9.events?.e1?.kind, undefined, 'legacy kind dropped on save');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.e1, true, 'day index entry written');
+  eq(sdk.calls.set.length, 0, 'event saves never use set');
+  eq(sdk.calls.update.length, 1, 'one atomic update per save');
+  eq(sdk.calls.update[0].path, 'users/u9', 'update rooted at user node');
+  deepEq(
+    Object.keys(sdk.calls.update[0].updates).sort(),
+    ['eventDays/2026/03/10/e1', 'events/e1'],
+    'canonical event and day index commit together',
+  );
+
+  await backend.saveEvent(mkEvent('bad', { end: mkEvent('x').start }));
+  eq(sdk.data.users.u9.events?.bad, undefined, 'invalid event not written');
+  eq(sdk.calls.update.length, 1, 'invalid event issues no write');
+
+  // Moving from a single day to a multi-day range removes old entries and
+  // adds all new days in the same atomic update.
+  const moved = mkEvent('e1', {
+    title: 'Trip',
+    taskId: 't1',
+    subtaskId: 'sub',
+    start: '2026-03-11T11:00:00Z',
+    end: '2026-03-12T11:00:00Z',
+  });
+  await backend.saveEvent(moved, mkEvent('e1'));
+  eq(sdk.calls.update.length, 2, 'move uses one update');
+  const moveCall = sdk.calls.update[1];
+  deepEq(
+    Object.keys(moveCall.updates).sort(),
+    ['eventDays/2026/03/10/e1', 'eventDays/2026/03/11/e1', 'eventDays/2026/03/12/e1', 'events/e1'],
+    'move removes old day and adds new days atomically',
+  );
+  eq(moveCall.updates['eventDays/2026/03/10/e1'], null, 'old day entry removed');
+  eq(moveCall.updates['eventDays/2026/03/11/e1'], true, 'first new day added');
+  eq(moveCall.updates['eventDays/2026/03/12/e1'], true, 'second new day added');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.e1, undefined, 'old index removed');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['12']?.e1, true, 'new index present');
+
+  // Saving without previousEvent reads the canonical event first so old day
+  // entries are still cleaned up on a move.
+  const getsBefore = sdk.calls.get.length;
+  await backend.saveEvent(mkEvent('e1', {
+    title: 'Trip',
+    taskId: 't1',
+    subtaskId: 'sub',
+    start: '2026-03-14T11:00:00Z',
+    end: '2026-03-14T12:00:00Z',
+  }));
+  ok(sdk.calls.get.length > getsBefore && sdk.calls.get.includes('users/u9/events/e1'),
+    'canonical event read when previousEvent is omitted');
+  const reviseCall = sdk.calls.update.at(-1);
+  eq(reviseCall.updates['eventDays/2026/03/11/e1'], null, 'stale multi-day entry removed');
+  eq(reviseCall.updates['eventDays/2026/03/12/e1'], null, 'stale multi-day entry removed');
+  eq(reviseCall.updates['eventDays/2026/03/14/e1'], true, 'new day entry added');
+  eq(sdk.data.users.u9.events?.e1?.subtaskId, 'sub', 'subtask link retained');
+
+  const loaded = await backend.loadSection('events');
+  eq(loaded.e1.kind, undefined, 'legacy kind dropped on load');
+  eq(loaded.e1.subtaskId, 'sub', 'subtask link loaded');
+  deepEq((await backend.snapshot()).events, loaded, 'snapshot includes events');
+
+  // Delete cleans the canonical node and every indexed day atomically.
+  const updatesBeforeDelete = sdk.calls.update.length;
+  await backend.deleteEvent('e1');
+  eq(sdk.data.users.u9.events?.e1, undefined, 'delete removes the event node');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['14']?.e1, undefined, 'delete removes its day entry');
+  eq(sdk.calls.update.length - updatesBeforeDelete, 1, 'delete uses one update');
+  const deleteCall = sdk.calls.update.at(-1);
+  deepEq(
+    Object.keys(deleteCall.updates).sort(),
+    ['eventDays/2026/03/14/e1', 'events/e1'],
+    'delete nulls the event and its day entries together',
+  );
+  eq(deleteCall.updates['events/e1'], null, 'canonical null');
+  eq(deleteCall.updates['eventDays/2026/03/14/e1'], null, 'day entry null');
+  eq(sdk.calls.set.length, 0, 'delete never uses set');
+  await backend.deleteEvent('missing');
+  eq(sdk.calls.update.length - updatesBeforeDelete, 1, 'deleting a missing event issues no write');
+
+  const updatesBeforeSection = sdk.calls.update.length;
+  await backend.saveSection('events', {
+    x: { title: 'Batch', start: '2026-03-10T11:00:00Z', end: '2026-03-11T11:00:00Z' },
+  });
+  eq(sdk.data.users.u9.events?.x?.title, 'Batch', 'saveSection normalizes with fallback id');
+  eq(sdk.calls.update.length - updatesBeforeSection, 1, 'saveSection events is one atomic update');
+  const sectionCall = sdk.calls.update.at(-1);
+  deepEq(
+    Object.keys(sectionCall.updates).sort(),
+    ['eventDays', 'events', 'settings/eventsIndexed'],
+    'full replacement writes events, complete index, and marker together',
+  );
+  eq(sdk.data.users.u9.settings?.eventsIndexed, true, 'migration marker set');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.x, true, 'batch event indexed on day 10');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['11']?.x, true, 'batch event indexed on day 11');
+
+  const updatesBeforeAll = sdk.calls.update.length;
+  await backend.saveAll({ events: { z: mkEvent('z', { title: 'All' }) } });
+  eq(sdk.data.users.u9.events?.z?.title, 'All', 'saveAll carries events');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.z, true, 'saveAll builds day index');
+  eq(sdk.calls.update.length - updatesBeforeAll, 1, 'saveAll events is one atomic update');
+  const allCall = sdk.calls.update.at(-1);
+  deepEq(
+    Object.keys(allCall.updates).sort(),
+    ['eventDays', 'events', 'settings/eventsIndexed'],
+    'saveAll writes canonical events, index, and marker together',
+  );
+});
+
+check('firebase backend ensureEventIndex migrates legacy events once and is idempotent', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const long = mkEvent('long', {
+    title: 'Long',
+    start: '2026-03-10T11:00:00Z',
+    end: '2026-03-12T11:00:00Z',
+  });
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'e@x.test' },
+    data: {
+      users: {
+        u9: {
+          events: {
+            e1: mkEvent('e1', { title: 'Legacy' }),
+            long,
+            bad: { title: 'Bad', start: 'junk', end: 'junk' },
+          },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  eq(await backend.ensureEventIndex(), true, 'first run migrates legacy events');
+  eq(sdk.data.users.u9.settings?.eventsIndexed, true, 'marker written');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.e1, true, 'single-day event indexed');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.long, true, 'multi-day event indexed on day 10');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['11']?.long, true, 'multi-day event indexed on day 11');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['12']?.long, true, 'multi-day event indexed on day 12');
+  eq(sdk.calls.get.filter((path) => path === 'users/u9/events').length, 1, 'legacy events read once');
+  eq(sdk.calls.update.length, 1, 'migration uses one atomic update');
+  const call = sdk.calls.update[0];
+  eq(call.path, 'users/u9', 'migration update rooted at user node');
+  deepEq(Object.keys(call.updates).sort(), ['eventDays', 'settings/eventsIndexed'],
+    'index and marker committed atomically');
+
+  const readsAfter = sdk.calls.get.length;
+  eq(await backend.ensureEventIndex(), false, 'second run is a no-op');
+  eq(sdk.calls.update.length, 1, 'second run writes nothing');
+  eq(sdk.calls.get.length, readsAfter + 1, 'second run reads only the marker');
+  eq(sdk.calls.get.at(-1), 'users/u9/settings/eventsIndexed', 'marker path checked');
+});
+
+check('firebase backend watches per-day event indexes and individual event details', async () => {
+  const mod = await v2mod('src/io/firebase-backend.js', 'createFirebaseBackend');
+  const sdk = createFakeFirebaseSdk({
+    user: { uid: 'u9', email: 'e@x.test' },
+    data: {
+      users: {
+        u9: {
+          events: { e1: mkEvent('e1', { title: 'One' }) },
+          eventDays: { '2026': { '03': { '10': { e1: true } } } },
+        },
+      },
+    },
+    nowMs: () => NOW,
+  });
+  const backend = mod.createFirebaseBackend({ sdk, uid: 'u9' });
+  const dayValues = [];
+  const offDay = backend.watchEventDay('2026/03/10', (value) => dayValues.push(value));
+  const eventValues = [];
+  const offEvent = backend.watchEvent('e1', (value) => eventValues.push(value));
+  await flushTurns();
+  deepEq(dayValues.at(-1), { e1: true }, 'day index snapshot delivered');
+  eq(eventValues.at(-1)?.title, 'One', 'event detail snapshot delivered');
+  ok(sdk.listenerPaths.includes('users/u9/eventDays/2026/03/10'), 'day index listener path');
+  ok(sdk.listenerPaths.includes('users/u9/events/e1'), 'event detail listener path');
+
+  await backend.saveEvent(mkEvent('e1', { title: 'Two' }), mkEvent('e1'));
+  await flushTurns();
+  eq(eventValues.at(-1)?.title, 'Two', 'detail listener receives atomic update');
+  eq(dayValues.at(-1)?.e1, true, 'day listener receives updated index');
+
+  offDay();
+  offEvent();
+  eq(sdk.listenerPaths.length, 0, 'unsubscribe removes both listeners');
+});
+
+check('store loads, saves, deletes events and reports events in snapshots', async () => {
+  const seed = {
+    'time-manager:v2:events': JSON.stringify({
+      e1: mkEvent('e1', { title: 'Stored', taskId: 't1', subtaskId: 'sub' }),
+      bad: { title: 'Bad', start: 'junk', end: 'junk' },
+    }),
+  };
+  const { store, storage } = await makeStore({ storage: seed });
+  await store.activate(null);
+  eq(store.getSection('events'), null, 'events stay lazy while signed out');
+  const loaded = await store.ensureSection('events');
+  eq(loaded.e1?.title, 'Stored', 'seeded event loaded and normalized');
+  eq(loaded.bad, undefined, 'invalid seeded event dropped');
+  eq(store.getState().events?.e1?.subtaskId, 'sub', 'state exposes events');
+
+  let notified = 0;
+  store.onChange(() => { notified += 1; });
+  await store.saveEvent(mkEvent('e2', { title: 'Planned', kind: 'work' }));
+  ok(notified >= 1, 'saveEvent notifies subscribers');
+  eq(storage.json('time-manager:v2:events')?.e2?.title, 'Planned', 'saved event persisted');
+  eq(store.getSection('events')?.e2?.kind, undefined, 'legacy kind dropped from cache');
+
+  await store.saveEvent(mkEvent('bad', { start: 'junk' }));
+  eq(store.getSection('events')?.bad, undefined, 'invalid event not cached');
+
+  await store.deleteEvent('e1');
+  eq(store.getSection('events')?.e1, undefined, 'deleted event removed from cache');
+  eq(storage.json('time-manager:v2:events')?.e1, undefined, 'deleted event removed from storage');
+
+  // Saving before the lazy section was requested must not hide stored events.
+  const lazy = await makeStore({
+    storage: { 'time-manager:v2:events': JSON.stringify({ old: mkEvent('old', { title: 'Existing' }) }) },
+  });
+  await lazy.store.activate(null);
+  await lazy.store.saveEvent(mkEvent('new', { title: 'Fresh' }));
+  eq(lazy.store.getSection('events')?.old?.title, 'Existing', 'lazy events loaded before first save');
+  eq(lazy.store.getSection('events')?.new?.title, 'Fresh', 'new event added alongside existing ones');
+  eq(Object.keys(lazy.storage.json('time-manager:v2:events')).sort().join(','), 'new,old', 'both events persisted');
+});
+
+check('signed-in store scopes event listeners to visible days, migrates legacy events, and flags structural changes', async () => {
+  const far = mkEvent('far', {
+    title: 'Far away',
+    start: '2026-04-01T11:00:00Z',
+    end: '2026-04-01T12:00:00Z',
+  });
+  const userData = (overrides = {}) => ({
+    timeScales: dailyScale(),
+    tasks: { t1: mkTask('t1', 'Remote', 0) },
+    statistics: {},
+    settings: { eventsIndexed: true },
+    events: {
+      e1: mkEvent('e1', { title: 'Remote event' }),
+      far,
+      ...(overrides.events || {}),
+    },
+    eventDays: overrides.eventDays || {
+      '2026': {
+        '03': { '10': { e1: true } },
+        '04': { '01': { far: true } },
+      },
+    },
+  });
+  const { store, sdk } = await makeStore({
+    firebase: {
+      user: { uid: 'u9', email: 'r@example.com' },
+      data: {
+        users: {
+          u9: {
+            timeScales: dailyScale(),
+            tasks: { t1: mkTask('t1', 'Remote', 0) },
+            statistics: {},
+            events: {
+              e1: mkEvent('e1', { title: 'Remote event' }),
+              far,
+            },
+          },
+        },
+      },
+    },
+  });
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) {
+      await flushTurns();
+      await store.settle();
+    }
+  };
+  await store.activate({ uid: 'u9', email: 'r@example.com' });
+  await settle();
+  ok(!sdk.listenerPaths.includes('users/u9/events'), 'no whole-events listener');
+  ok(!sdk.listenerPaths.some((p) => p.includes('/eventDays/')), 'no event day listeners before a window is watched');
+  eq(sdk.data.users.u9.settings?.eventsIndexed, true, 'legacy migration marker set on activation');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['03']?.['10']?.e1, true, 'legacy event indexed');
+  eq(sdk.data.users.u9.eventDays?.['2026']?.['04']?.['01']?.far, true, 'far legacy event indexed');
+  eq(store.getState().events?.e1, undefined, 'events stay unloaded until a visible window is watched');
+
+  await store.watchEventDays(['2026/03/10']);
+  await settle();
+  let paths = sdk.listenerPaths;
+  ok(paths.includes('users/u9/eventDays/2026/03/10'), 'visible day index listened to');
+  ok(paths.includes('users/u9/events/e1'), 'visible event detail listened to');
+  ok(!paths.includes('users/u9/events/far'), 'event outside the window not listened to');
+  ok(!paths.includes('users/u9/events'), 'whole events node still not listened to');
+  eq(store.getState().events?.e1?.title, 'Remote event', 'visible event loaded');
+  eq(store.getState().events?.far, undefined, 'out-of-window event not loaded');
+
+  const metas = [];
+  store.onChange((state, meta) => metas.push(meta));
+  const replaceUser = async (overrides = {}) => {
+    const before = metas.length;
+    const data = userData(overrides);
+    sdk.replaceData({ users: { u9: data } });
+    await settle();
+    return metas.slice(before).filter((m) => m.source === 'remote');
+  };
+
+  // A remote day-index addition creates a new detail listener via the flush.
+  let events = await replaceUser({
+    events: {
+      e2: mkEvent('e2', { title: 'Added remotely', start: '2026-03-10T11:00:00Z', end: '2026-03-10T12:00:00Z' }),
+    },
+    eventDays: {
+      '2026': {
+        '03': { '10': { e1: true, e2: true } },
+        '04': { '01': { far: true } },
+      },
+    },
+  });
+  ok(events.some((m) => m.structural.events === true), 'added visible event is structural');
+  eq(store.getState().events?.e2?.title, 'Added remotely', 'cache reflects added event');
+  eq(store.getState().events?.far, undefined, 'far event still not loaded');
+  ok(sdk.listenerPaths.includes('users/u9/events/e2'), 'detail listener added for new visible id');
+
+  events = await replaceUser({
+    events: {
+      e2: mkEvent('e2', { title: 'Added remotely', start: '2026-03-10T11:00:00Z', end: '2026-03-10T12:00:00Z' }),
+    },
+    eventDays: {
+      '2026': {
+        '03': { '10': { e1: true, e2: true } },
+        '04': { '01': { far: true } },
+      },
+    },
+  });
+  ok(events.every((m) => m.structural.events === false), 'unchanged event payload is not structural');
+
+  events = await replaceUser({
+    events: {
+      e1: mkEvent('e1', { title: 'Renamed remotely', notes: 'changed remotely', kind: 'work' }),
+      e2: mkEvent('e2', { title: 'Added remotely', start: '2026-03-10T11:00:00Z', end: '2026-03-10T12:00:00Z' }),
+    },
+    eventDays: {
+      '2026': {
+        '03': { '10': { e1: true, e2: true } },
+        '04': { '01': { far: true } },
+      },
+    },
+  });
+  ok(events.some((m) => m.structural.events === true), 'renamed event is structural');
+  eq(store.getState().events?.e1?.title, 'Renamed remotely', 'cache reflects renamed title');
+  eq(store.getState().events?.e1?.notes, 'changed remotely', 'cache reflects changed notes');
+  eq(store.getState().events?.e1?.kind, undefined, 'legacy kind dropped from remote events');
+
+  // An allDay-only change is also structural.
+  events = await replaceUser({
+    events: {
+      e1: mkEvent('e1', { title: 'Renamed remotely', notes: 'changed remotely', allDay: true }),
+      e2: mkEvent('e2', { title: 'Added remotely', start: '2026-03-10T11:00:00Z', end: '2026-03-10T12:00:00Z' }),
+    },
+    eventDays: {
+      '2026': {
+        '03': { '10': { e1: true, e2: true } },
+        '04': { '01': { far: true } },
+      },
+    },
+  });
+  ok(events.some((m) => m.structural.events === true), 'full-day flag change is structural');
+  eq(store.getState().events?.e1?.allDay, true, 'cache reflects allDay flag');
+
+  // Moving the window removes old day/detail listeners and evicts old events.
+  await store.watchEventDays(['2026/03/11']);
+  await settle();
+  paths = sdk.listenerPaths;
+  ok(!paths.includes('users/u9/eventDays/2026/03/10'), 'old day index unwatched');
+  ok(paths.includes('users/u9/eventDays/2026/03/11'), 'new day index watched');
+  ok(!paths.includes('users/u9/events/e1'), 'old detail listener removed');
+  ok(!paths.includes('users/u9/events/e2'), 'old detail listener removed');
+  eq(store.getState().events?.e1, undefined, 'events outside the new window evicted');
+  eq(store.getState().events?.e2, undefined, 'events outside the new window evicted');
+
+  // Remote removal from the day index detaches the detail listener and cache.
+  await store.watchEventDays(['2026/03/10']);
+  await settle();
+  ok(sdk.listenerPaths.includes('users/u9/events/e1'), 'returning day restores listeners');
+  events = await replaceUser({
+    events: {
+      e1: mkEvent('e1', { title: 'Renamed remotely', notes: 'changed remotely', allDay: true }),
+      e2: mkEvent('e2', { title: 'Added remotely', start: '2026-03-10T11:00:00Z', end: '2026-03-10T12:00:00Z' }),
+    },
+    eventDays: {
+      '2026': {
+        '03': { '10': { e1: true } },
+        '04': { '01': { far: true } },
+      },
+    },
+  });
+  ok(!sdk.listenerPaths.includes('users/u9/events/e2'), 'detail listener removed when leaving day index');
+  eq(store.getState().events?.e2, undefined, 'removed index id evicted from cache');
+
+  await store.activate(null);
+  deepEq(sdk.listenerPaths, [], 'logout stops every listener including event detail listeners');
+
+  const local = {
+    'time-manager:v2:timeScales': JSON.stringify(dailyScale()),
+    'time-manager:v2:tasks': JSON.stringify({ t1: mkTask('t1', 'Local', 0) }),
+    'time-manager:v2:events': JSON.stringify({ le: mkEvent('le', { title: 'Local event' }) }),
+  };
+  const migrated = await makeStore({ storage: local });
+  await migrated.store.activate(null);
+  const payload = await migrated.store.migrateAndWipe({ uid: 'um' });
+  eq(migrated.sdk.data.users.um.events?.le?.title, 'Local event', 'local event migrated to Firebase');
+  eq(migrated.sdk.data.users.um.eventDays?.['2026']?.['03']?.['10']?.le, true, 'migration builds day index');
+  eq(migrated.sdk.data.users.um.settings?.eventsIndexed, true, 'migration sets index marker');
+  eq(payload.events?.le?.title, 'Local event', 'migration payload includes events');
+  eq(migrated.store.getState().events?.le?.title, 'Local event', 'cache keeps migrated events');
+  eq(migrated.storage.getItem('time-manager:v2:events'), null, 'local events wiped after migration');
+});
+
 /* =================================================================== */
 /*  LAYER 4 - UI rendering & interaction (app booted, views only)      */
 /* =================================================================== */
@@ -3925,7 +4816,7 @@ test('ui / boot rendering', 'signed-out boot shows "Save progress" + "Log in", D
     eq(scales.length, 1);
     eq(scales[0].querySelector('h3').textContent, 'Daily');
     assert.ok(doc.getElementById('root-tasks').textContent.includes('+ New Task'));
-    eq(qa(doc, '.agenda-cell').length, 96, 'one day x 96 quarter-hour slots');
+    eq(qa(doc, '.agenda-cell').length, 288, 'minimum three days x 96 quarter-hour slots');
   });
 });
 
@@ -3996,6 +4887,7 @@ test('ui / boot rendering', 'registers the service worker once at /service-worke
   await withApp({}, async (h) => {
     eq(h.swRegistrations.length, 1);
     ok(h.swRegistrations[0].pathname.endsWith('/service-worker.js'), h.swRegistrations[0].pathname);
+    eq(h.swRegistrations[0].options?.updateViaCache, 'none', 'service worker updates bypass HTTP cache');
   });
 });
 
@@ -4391,7 +5283,8 @@ test('e2e / boot', 'empty storage boots to Daily scale, empty agenda grid, hidde
     eq(doc.getElementById('loading-overlay').classList.contains('hidden'), true);
     eq(qa(doc, '.time-scale[data-scale-id]').length, 1);
     eq(taskCards(h).length, 0);
-    eq(qa(doc, '.agenda-cell').length, 96);
+    eq(qa(doc, '.agenda-cell').length, 288, 'agenda shows at least three days');
+    eq(qa(doc, '.agenda-date-header').length, 3, 'three day columns even with a one-day scale');
     deepEq(h.storage.toObject(), {}, 'boot alone writes nothing');
   });
 });
@@ -4535,7 +5428,7 @@ test('e2e / boot', 'mixed legacy+nested Firebase agenda survives boot and a time
   });
 });
 
-test('e2e / boot', 'signed-in boot reads and listens to only the visible agenda day (new-format data)', async () => {
+test('e2e / boot', 'signed-in boot reads and listens to only the visible agenda days (new-format data)', async () => {
   await withApp({
     now: NOW,
     firebase: {
@@ -4552,6 +5445,7 @@ test('e2e / boot', 'signed-in boot reads and listens to only the visible agenda 
                   '09': { '08:00': { busy: true } },
                   '10': { '09:00': { busy: true } },
                   '11': { '10:00': { busy: true } },
+                  '12': { '11:00': { busy: true } },
                 },
               },
             },
@@ -4562,17 +5456,18 @@ test('e2e / boot', 'signed-in boot reads and listens to only the visible agenda 
   }, async (h) => {
     await h.settle(4);
     const paths = h.sdk.listenerPaths;
-    ok(paths.includes('users/u9/agenda/2026/03/10'), 'visible day listened to');
+    ok(paths.includes('users/u9/agenda/2026/03/10'), 'first visible day listened to');
+    ok(paths.includes('users/u9/agenda/2026/03/11'), 'second visible day listened to');
+    ok(paths.includes('users/u9/agenda/2026/03/12'), 'third visible day listened to');
     ok(!paths.some((p) => p === 'users/u9' || p === 'users/u9/agenda'), 'whole user/agenda not listened to');
     ok(!paths.includes('users/u9/agenda/2026/03/09'), 'earlier day not listened to');
-    ok(!paths.includes('users/u9/agenda/2026/03/11'), 'later day not listened to');
 
     const reads = h.sdk.calls.getDetails;
     ok(!reads.some((c) => !c.isQuery && c.path === 'users/u9/agenda/2026/03/10'),
       'visible day comes from its listener, no duplicate day get');
     ok(!reads.some((c) => !c.isQuery && (c.path === 'users/u9' || c.path === 'users/u9/agenda')),
       'whole user/agenda never read');
-    ok(!reads.some((c) => c.path === 'users/u9/agenda/2026/03/09' || c.path === 'users/u9/agenda/2026/03/11'),
+    ok(!reads.some((c) => c.path === 'users/u9/agenda/2026/03/09'),
       'non-visible days never read');
     ok(!reads.some((c) => c.isQuery), 'existing day node needs no legacy key peek');
     const cell = qa(h.document, '.agenda-cell').find((c) => c.dataset.iso === localIso(h, 9, 0));
@@ -4606,12 +5501,15 @@ test('e2e / boot', 'shifting the agenda window moves live day listeners onto the
   }, async (h) => {
     await h.settle(4);
     ok(h.sdk.listenerPaths.includes('users/u9/agenda/2026/03/10'), 'today watched initially');
+    ok(h.sdk.listenerPaths.includes('users/u9/agenda/2026/03/11'), 'second visible day watched initially');
+    ok(h.sdk.listenerPaths.includes('users/u9/agenda/2026/03/12'), 'third visible day watched initially');
     click(h.document.querySelector('[data-action="shift-next"]'));
     await h.settle(4);
     const paths = h.sdk.listenerPaths;
-    ok(paths.includes('users/u9/agenda/2026/03/11'), 'newly visible day watched');
+    ok(paths.includes('users/u9/agenda/2026/03/11'), 'day still in the window stays watched');
+    ok(paths.includes('users/u9/agenda/2026/03/13'), 'newly visible day watched');
     ok(!paths.includes('users/u9/agenda/2026/03/10'), 'day that left the window unwatched');
-    ok(!h.sdk.calls.get.includes('users/u9/agenda/2026/03/11'),
+    ok(!h.sdk.calls.get.includes('users/u9/agenda/2026/03/13'),
       'newly visible day comes from its listener without a duplicate get');
     const nextDay = new Date(NOW);
     nextDay.setDate(nextDay.getDate() + 1);
@@ -4623,7 +5521,7 @@ test('e2e / boot', 'shifting the agenda window moves live day listeners onto the
     await h.settle(4);
     const back = h.sdk.listenerPaths;
     ok(back.includes('users/u9/agenda/2026/03/10'), 'returning day watched again');
-    ok(!back.includes('users/u9/agenda/2026/03/11'), 'left day unwatched again');
+    ok(!back.includes('users/u9/agenda/2026/03/13'), 'left day unwatched again');
   });
 });
 
@@ -4809,7 +5707,11 @@ test('e2e / subtasks', 'creating a subtask via its modal stores name/description
     eq(h.document.getElementById('modal-title').textContent, 'Create Subtask');
     h.document.getElementById('modal-subtaskName').value = 'Chapter 4';
     h.document.getElementById('modal-subtaskDescription').value = 'Read carefully';
-    h.document.getElementById('modal-subtaskDeadline').value = '2026-03-20';
+    eq(h.document.getElementById('modal-subtaskDeadline').value, '', 'deadline starts empty');
+    eq(h.document.getElementById('modal-subtaskDeadline').getAttribute('placeholder'), 'DD/MM/YYYY', 'deadline shows DD/MM/YYYY placeholder');
+    ok(h.document.querySelector('[data-date-trigger="modal-subtaskDeadline"]'), 'deadline has a calendar trigger');
+    ok(h.document.getElementById('modal-subtaskDeadline-calendar'), 'deadline has a calendar popover');
+    h.document.getElementById('modal-subtaskDeadline').value = '20/03/2026';
     click(h.document.getElementById('btn-submit'));
     await h.settle();
     const subs = Object.values(readV2Tasks(h).t1.subtasks);
@@ -4852,9 +5754,12 @@ test('e2e / time scales', 'editing a scale renames it, changes duration/start an
     click(editBtn);
     await h.settle(2);
     eq(h.document.getElementById('modal-title').textContent, 'Edit Time Scale');
+    eq(h.document.getElementById('modal-timeScaleStart').value, '10/03/2026', 'scale start shown as DD/MM/YYYY');
+    ok(h.document.querySelector('[data-date-trigger="modal-timeScaleStart"]'), 'scale start has a calendar trigger');
+    ok(h.document.getElementById('modal-timeScaleStart-calendar'), 'scale start has a calendar popover');
     h.document.getElementById('modal-timeScaleName').value = 'Weekly';
     h.document.getElementById('modal-timeScaleDuration').value = '7';
-    h.document.getElementById('modal-timeScaleStart').value = '2026-03-09';
+    h.document.getElementById('modal-timeScaleStart').value = '09/03/2026';
     click(h.document.getElementById('btn-submit'));
     await h.settle();
     const stored = h.storage.json('time-manager:v2:timeScales') || h.storage.json('timeScales');
@@ -5168,6 +6073,1258 @@ test('e2e / agenda', 'shiftAgenda(±1/reset) moves the visible day window', asyn
     click(reset);
     await h.settle(2);
     assert.deepEqual(headers(), before);
+  });
+});
+
+test('e2e / agenda', 'seeded multi-day events render with continuation sides, a rich tooltip, and compact busy/work cells', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Thesis', 0, 7200, {
+      subtasks: { sub1: { id: 'sub1', name: 'Chapter 1', done: false } },
+    }),
+  };
+  const start = new Date(NOW); start.setHours(9, 0, 0, 0);
+  const end = new Date(NOW); end.setDate(end.getDate() + 1); end.setHours(10, 30, 0, 0);
+  const storage = {
+    ...seedLocal({ tasks }),
+    'time-manager:v2:events': JSON.stringify({
+      e1: mkEvent('e1', {
+        title: 'Study', start: start.toISOString(), end: end.toISOString(),
+        kind: 'work', taskId: 't1', subtaskId: 'sub1', notes: 'Bring notes\nand pen',
+      }),
+    }),
+    'time-manager:v2:agenda': JSON.stringify({
+      '2026': { '03': { '10': { '09:00': { busy: true, tasksWorked: { t1: 450 } } } } },
+    }),
+  };
+  await withApp({ storage }, async (h) => {
+    const layer = h.document.getElementById('agenda-events-layer');
+    ok(layer, 'events layer exists');
+    const buttons = qa(layer, '.agenda-event');
+    eq(buttons.length, 2, 'event rendered on both visible days it spans');
+    const btn = buttons.find((b) => b.dataset.dayIndex === '0');
+    const secondDayBtn = buttons.find((b) => b.dataset.dayIndex === '1');
+    ok(btn && secondDayBtn, 'first and second day segments rendered');
+    eq(btn.dataset.eventId, 'e1', 'button carries event id');
+    eq(btn.classList.contains('agenda-event--work'), false, 'legacy kind does not add a work style');
+    ok(btn.classList.contains('continues-after'), 'continues after day');
+    eq(btn.classList.contains('continues-before'), false, 'does not continue before day');
+    includes(btn.textContent, 'Study', 'title rendered');
+    includes(btn.textContent, '09:00–24:00 →', 'day-clipped time range shown');
+    includes(btn.querySelector('.agenda-event-meta').textContent, 'Thesis › Chapter 1', 'linked task/subtask shown');
+    eq(btn.classList.contains('agenda-event--bar'), false, 'a lone event stays a full card');
+    eq(btn.dataset.eventBar, '0');
+    ok(secondDayBtn.classList.contains('continues-before'), 'second-day segment continues from before');
+    eq(secondDayBtn.classList.contains('continues-after'), false, 'event ends on the second day');
+    includes(secondDayBtn.textContent, '← 00:00–10:30', 'second-day range shown');
+
+    const table = h.document.getElementById('agenda-table');
+    table.offsetLeft = 0;
+    table.offsetTop = 50;
+    table.rows.forEach((row, idx) => {
+      if (idx === 0) return;
+      row.offsetTop = (idx - 1) * 8;
+      row.offsetHeight = 8;
+    });
+    const firstDataRow = table.rows[1];
+    firstDataRow.cells[1].offsetLeft = 60;
+    firstDataRow.cells[1].offsetWidth = 400;
+    h.window.dispatchEvent({ type: 'resize' });
+    eq(btn.style.left, '261px', 'lone card fills the right half of the day column (60+200+1)');
+    eq(btn.style.width, '198px', 'lone card is half the 400px day width minus insets');
+
+    const cells = qa(h.document, '.agenda-cell');
+    const covered = cells.find((c) => c.dataset.iso === localIso(h, 9, 0));
+    const before = cells.find((c) => c.dataset.iso === localIso(h, 8, 45));
+    const midMorning = cells.find((c) => c.dataset.iso === localIso(h, 10, 30));
+    const lastSlot = cells.find((c) => c.dataset.iso === localIso(h, 23, 45));
+    ok(covered.classList.contains('event-covered'), 'covered cell flagged');
+    eq(covered.dataset.eventCovered, '1', 'covered cell dataset flag');
+    includes(covered.style.background, '50% 100%', 'busy/work background compacted to left half');
+    includes(covered.style.background, 'left top', 'compacted layer anchored left');
+    includes(covered.style.background, 'rgb(76, 255, 80)', 'logged work still visible in strip');
+    eq(before.classList.contains('event-covered'), false, 'slot before event not covered');
+    ok(midMorning.classList.contains('event-covered'), 'multi-day event covers the rest of the first day');
+    ok(lastSlot.classList.contains('event-covered'), 'event covers through end of day');
+
+    btn.dispatchEvent({ type: 'mouseenter', clientX: 120, clientY: 160 });
+    const tooltip = h.document.getElementById('shared-tooltip');
+    ok(tooltip, 'shared tooltip created');
+    eq(tooltip.style.opacity, '1', 'tooltip shown on hover');
+    eq(tooltip.innerHTML.includes('Work block'), false, 'legacy kind produces no tooltip label');
+    eq(tooltip.innerHTML.includes('tt-event-kind'), false, 'no event-kind badge rendered');
+    includes(tooltip.innerHTML, 'Study', 'tooltip title');
+    includes(tooltip.innerHTML, 'When:', 'tooltip has when row');
+    includes(tooltip.innerHTML, 'Duration:', 'tooltip has duration row');
+    includes(tooltip.innerHTML, 'Task:', 'tooltip has task row');
+    includes(tooltip.innerHTML, 'Thesis', 'tooltip task name');
+    includes(tooltip.innerHTML, 'Subtask:', 'tooltip has subtask row');
+    includes(tooltip.innerHTML, 'Chapter 1', 'tooltip subtask name');
+    includes(tooltip.innerHTML, 'Bring notes', 'tooltip notes');
+    includes(tooltip.innerHTML, '<br>and pen', 'tooltip preserves newlines');
+    btn.dispatchEvent({ type: 'mouseleave' });
+    eq(tooltip.style.opacity, '0', 'tooltip hidden on leave');
+
+    const next = qa(h.document, '[data-action="shift-next"]')[0];
+    click(next);
+    await h.settle(6);
+    const nextButtons = qa(h.document, '#agenda-events-layer .agenda-event');
+    eq(nextButtons.length, 1, 'event continues on the next day');
+    eq(nextButtons[0].dataset.dayIndex, '0', 'remaining segment is now the first column');
+    ok(nextButtons[0].classList.contains('continues-before'), 'next-day segment continues from before');
+    eq(nextButtons[0].classList.contains('continues-after'), false, 'event ends on next day');
+    includes(nextButtons[0].textContent, '← 00:00–10:30', 'next-day range shown');
+
+    click(next);
+    await h.settle(6);
+    eq(qa(h.document, '#agenda-events-layer .agenda-event').length, 0, 'event gone after its end day');
+  });
+});
+
+test('e2e / agenda', 'subtask deadlines render as full-day calendar events and clicking one opens the parent task full screen', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Thesis', 0, 7200, {
+      subtasks: {
+        sub1: { id: 'sub1', name: 'Chapter 1', done: false, deadline: '2026-03-10T00:00:00.000Z' },
+        sub2: { id: 'sub2', name: 'No deadline', done: false, deadline: null },
+      },
+    }),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    const layer = h.document.getElementById('agenda-events-layer');
+    const buttons = qa(layer, '.agenda-event');
+    eq(buttons.length, 1, 'only the subtask with a deadline produces a calendar entry');
+    const btn = buttons[0];
+    eq(btn.dataset.eventId, 'subtask-due:t1:sub1', 'derived event id');
+    eq(btn.dataset.dueTaskId, 't1', 'button carries parent task id');
+    ok(btn.classList.contains('agenda-event--due'), 'due entry flagged');
+    ok(btn.classList.contains('agenda-event--allday'), 'due entry is a full-day bar');
+    eq(btn.dataset.allDay, '1', 'full-day dataset flag');
+    includes(btn.querySelector('.agenda-event-title').textContent, 'Chapter 1', 'subtask name shown');
+    eq(btn.querySelector('.agenda-event-meta').textContent.includes('All day'), false, 'deadline bar omits the All day label');
+    includes(btn.querySelector('.agenda-event-meta').textContent, 'Thesis › Chapter 1', 'linked task/subtask shown');
+    eq(Number(btn.dataset.startMs), new Date(2026, 2, 10, 0, 0, 0, 0).getTime(), 'starts at local midnight');
+    eq(Number(btn.dataset.endMs), new Date(2026, 2, 11, 0, 0, 0, 0).getTime(), 'ends at next local midnight');
+
+    const table = h.document.getElementById('agenda-table');
+    table.offsetLeft = 0;
+    table.offsetTop = 50;
+    table.rows.forEach((row, idx) => {
+      if (idx === 0) return;
+      row.offsetTop = (idx - 1) * 8;
+      row.offsetHeight = 8;
+    });
+    table.rows[1].cells[1].offsetLeft = 60;
+    table.rows[1].cells[1].offsetWidth = 400;
+    h.window.dispatchEvent({ type: 'resize' });
+    eq(btn.style.left, '62px', 'bar starts at the left edge of the day column');
+    eq(btn.style.width, '396px', 'bar spans the full day column width');
+    eq(btn.style.top, '51px', 'bar sits at the top of the day body');
+    eq(btn.style.height, '20px', 'bar has a compact bar height');
+
+    const cells = qa(h.document, '.agenda-cell');
+    const first = cells.find((c) => c.dataset.iso === localIso(h, 0, 0));
+    const last = cells.find((c) => c.dataset.iso === localIso(h, 23, 45));
+    eq(first.classList.contains('event-covered'), false, 'full-day bar does not cover the first slot');
+    eq(last.classList.contains('event-covered'), false, 'full-day bar does not cover the last slot');
+
+    const persisted = h.storage.json('time-manager:v2:events');
+    eq(persisted === null || Object.keys(persisted).length === 0, true, 'deadline is not persisted as a stored event');
+
+    click(btn);
+    await h.settle(2);
+    const focusedRoot = h.document.getElementById('focused-task-root');
+    ok(focusedRoot.querySelector('.focused-task-card'), 'full-screen focused task view opened');
+    includes(focusedRoot.textContent, 'Thesis', 'parent task shown');
+    includes(focusedRoot.textContent, 'Chapter 1', 'affiliated subtask shown');
+    eq(h.document.getElementById('modal').classList.contains('active'), false, 'event editor did not open');
+  });
+});
+
+test('e2e / agenda', 'editing a subtask deadline refreshes its calendar entry onto the new day', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Thesis', 0, 7200, {
+      subtasks: {
+        sub1: { id: 'sub1', name: 'Chapter 1', done: false, deadline: '2026-03-10T00:00:00.000Z' },
+      },
+    }),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    click(qa(h.document, '#agenda-events-layer .agenda-event')[0]);
+    await h.settle(2);
+    const gear = q(h.document, '#focused-task-root .focused-subtask-gear');
+    ok(gear, 'edit subtask control available in focused view');
+    click(gear);
+    await h.settle(2);
+    eq(h.document.getElementById('modal-title').textContent, 'Edit Subtask');
+    eq(h.document.getElementById('modal-subtaskDeadline').value, '10/03/2026', 'deadline shown as DD/MM/YYYY');
+    h.document.getElementById('modal-subtaskDeadline').value = '11/03/2026';
+    click(h.document.getElementById('btn-submit'));
+    await h.settle(4);
+    const refreshed = qa(h.document, '#agenda-events-layer .agenda-event');
+    eq(refreshed.length, 1, 'entry moved within the three-day window');
+    eq(refreshed[0].dataset.dayIndex, '1', 'entry now renders in the second day column');
+    eq(Number(refreshed[0].dataset.startMs), new Date(2026, 2, 11, 0, 0, 0, 0).getTime(), 'entry moved to the new due day');
+    click(qa(h.document, '[data-action="shift-next"]')[0]);
+    await h.settle(6);
+    const moved = qa(h.document, '#agenda-events-layer .agenda-event');
+    eq(moved.length, 1, 'entry appears on the new due day');
+    eq(moved[0].dataset.dayIndex, '0', 'shifted window puts the new due day first');
+    eq(moved[0].dataset.dueTaskId, 't1', 'still linked to the parent task');
+    eq(moved[0].querySelector('.agenda-event-meta').textContent.includes('All day'), false, 'deadline bar still omits All day');
+    includes(moved[0].querySelector('.agenda-event-meta').textContent, 'Thesis › Chapter 1', 'deadline keeps its task link');
+    ok(moved[0].classList.contains('agenda-event--allday'), 'still rendered as a full-day top bar');
+    includes(moved[0].querySelector('.agenda-event-title').textContent, 'Chapter 1', 'subtask title shown');
+    const persisted = h.storage.json('time-manager:v2:events');
+    eq(persisted === null || Object.keys(persisted).length === 0, true, 'still no stored events created');
+  });
+});
+
+test('e2e / agenda', 'full-day events stack as top-of-day bars without collapsing or covering timed events', async () => {
+  const dayStart = new Date(NOW); dayStart.setHours(0, 0, 0, 0);
+  const isoAt = (dayOffset, hour, minute = 0) => {
+    const d = new Date(dayStart);
+    d.setDate(d.getDate() + dayOffset);
+    d.setHours(hour, minute, 0, 0);
+    return d.toISOString();
+  };
+  const storage = {
+    ...seedLocal({ tasks: { t1: mkTask('t1', 'Work', 0, 7200) } }),
+    'time-manager:v2:events': JSON.stringify({
+      all1: mkEvent('all1', { title: 'Holiday', start: isoAt(0, 0), end: isoAt(1, 0), allDay: true }),
+      all2: mkEvent('all2', { title: 'Trip', start: isoAt(0, 0), end: isoAt(1, 0), allDay: true }),
+      timed: mkEvent('timed', { title: 'Study', start: isoAt(0, 9), end: isoAt(0, 10) }),
+    }),
+  };
+  await withApp({ storage }, async (h) => {
+    const buttons = qa(h.document.getElementById('agenda-events-layer'), '.agenda-event');
+    const all1 = buttons.find((b) => b.dataset.eventId === 'all1');
+    const all2 = buttons.find((b) => b.dataset.eventId === 'all2');
+    const timed = buttons.find((b) => b.dataset.eventId === 'timed');
+    ok(all1 && all2 && timed, 'all three segments rendered');
+    ok(all1.classList.contains('agenda-event--allday'), 'full-day event uses the top bar class');
+    ok(all2.classList.contains('agenda-event--allday'), 'second full-day event uses the top bar class');
+    eq(all1.dataset.allDay, '1');
+    eq(all1.dataset.eventBar, '0', 'full-day bar is not the collapsed overlap bar');
+    eq(all1.dataset.lane, '0', 'first full-day bar in lane 0');
+    eq(all2.dataset.lane, '1', 'second full-day bar stacks in lane 1');
+    eq(all1.dataset.laneCount, '2', 'full-day bars share two stacked rows');
+    includes(all1.querySelector('.agenda-event-meta').textContent, 'All day', 'bar meta says All day');
+
+    ok(!timed.classList.contains('agenda-event--allday'), 'timed event is not an all-day bar');
+    ok(!timed.classList.contains('agenda-event--bar'), 'full-day bars do not collapse the timed event');
+    eq(timed.dataset.eventBar, '0');
+    eq(timed.dataset.lane, '0', 'timed event keeps lane 0');
+    eq(timed.dataset.laneCount, '1', 'timed event keeps its own lane');
+
+    const cells = qa(h.document, '.agenda-cell');
+    eq(cells.find((c) => c.dataset.iso === localIso(h, 0, 0)).classList.contains('event-covered'), false,
+      'full-day bar leaves midnight slot uncovered');
+    ok(cells.find((c) => c.dataset.iso === localIso(h, 9, 0)).classList.contains('event-covered'),
+      'timed event still covers its slot');
+
+    const table = h.document.getElementById('agenda-table');
+    table.offsetLeft = 0;
+    table.offsetTop = 50;
+    table.rows.forEach((row, idx) => {
+      if (idx === 0) return;
+      row.offsetTop = (idx - 1) * 8;
+      row.offsetHeight = 8;
+    });
+    table.rows[1].cells[1].offsetLeft = 60;
+    table.rows[1].cells[1].offsetWidth = 400;
+    h.window.dispatchEvent({ type: 'resize' });
+    eq(all1.style.left, '62px', 'bar spans from the day column left edge');
+    eq(all1.style.width, '396px', 'bar fills the day column width');
+    eq(all1.style.top, '51px', 'first bar at the top of the day');
+    eq(all2.style.top, '73px', 'second bar stacks below the first');
+    eq(timed.style.left, '261px', 'timed event stays in the right event zone');
+    eq(timed.style.width, '198px', 'timed event keeps the event-zone width');
+  });
+});
+
+test('e2e / agenda', 'multiple same-day events collapse into compact bars that expand over the 50% zone while uncovered busy/work styles persist', async () => {
+  const dayStart = new Date(NOW); dayStart.setHours(0, 0, 0, 0);
+  const isoAt = (hour, minute = 0) => {
+    const d = new Date(dayStart); d.setHours(hour, minute, 0, 0);
+    return d.toISOString();
+  };
+  const storage = {
+    ...seedLocal({
+      tasks: { t1: mkTask('t1', 'Work', 0, 7200) },
+      agenda: {},
+    }),
+    'time-manager:v2:events': JSON.stringify({
+      e1: mkEvent('e1', { title: 'First', start: isoAt(9), end: isoAt(10) }),
+      e2: mkEvent('e2', { title: 'Second', start: isoAt(9, 30), end: isoAt(10, 30) }),
+    }),
+    'time-manager:v2:agenda': JSON.stringify({
+      '2026': {
+        '03': {
+          '10': {
+            '09:00': { busy: true, tasksWorked: {} },
+            '09:15': { busy: false, tasksWorked: { t1: 450 } },
+            '11:00': { busy: true, tasksWorked: {} },
+            '11:15': { busy: false, tasksWorked: { t1: 450 } },
+          },
+        },
+      },
+    }),
+  };
+  await withApp({ storage }, async (h) => {
+    const layer = h.document.getElementById('agenda-events-layer');
+    const buttons = qa(layer, '.agenda-event');
+    eq(buttons.length, 2, 'both event segments rendered');
+    const first = buttons.find((b) => b.dataset.eventId === 'e1');
+    const second = buttons.find((b) => b.dataset.eventId === 'e2');
+    eq(first.dataset.lane, '0', 'earlier event in lane 0');
+    eq(second.dataset.lane, '1', 'overlapping event in lane 1');
+    eq(first.dataset.laneCount, '2', 'first shares two lanes');
+    eq(second.dataset.laneCount, '2', 'second shares two lanes');
+    ok(first.classList.contains('agenda-event--bar'), 'first event becomes a simple bar');
+    ok(second.classList.contains('agenda-event--bar'), 'second event becomes a simple bar');
+    eq(first.dataset.eventBar, '1', 'bar flag exposed for styling hooks');
+    eq(second.dataset.eventBar, '1');
+
+    const table = h.document.getElementById('agenda-table');
+    table.offsetLeft = 0;
+    table.offsetTop = 50;
+    table.rows.forEach((row, idx) => {
+      if (idx === 0) return;
+      row.offsetTop = (idx - 1) * 8;
+      row.offsetHeight = 8;
+    });
+    const firstDataRow = table.rows[1];
+    const dayCell = firstDataRow.cells[1];
+    dayCell.offsetLeft = 60;
+    dayCell.offsetWidth = 400;
+    h.window.dispatchEvent({ type: 'resize' });
+    eq(first.style.left, '261px', 'first bar starts at the right-half event zone (60+200+1)');
+    eq(first.style.width, '12px', 'collapsed bar is slim (14px lane minus 2px gap)');
+    eq(first.style.top, '339px', '09:00 maps to row offset plus 1px inset');
+    eq(first.style.height, '30px', 'one-hour event spans 32px minus 2px');
+    eq(first.style.getPropertyValue('--event-expand-left'), '261px', 'first bar expands to the zone start');
+    eq(first.style.getPropertyValue('--event-expand-width'), '198px', 'first bar expands across the 50% zone');
+    eq(second.style.left, '275px', 'second bar sits beside the first in its lane');
+    eq(second.style.top, '355px', '09:30 maps to its quarter-hour row');
+    eq(second.style.width, '12px', 'second bar matches first bar width');
+    eq(second.style.height, '30px', 'second event spans a full hour');
+    eq(second.style.getPropertyValue('--event-expand-left'), '261px', 'second bar also expands from the zone start');
+    eq(second.style.getPropertyValue('--event-expand-width'), '198px', 'second bar expands across the 50% zone');
+
+    const cells = qa(h.document, '.agenda-cell');
+    const busyCovered = cells.find((c) => c.dataset.iso === localIso(h, 9, 0));
+    const workCovered = cells.find((c) => c.dataset.iso === localIso(h, 9, 15));
+    const busyFree = cells.find((c) => c.dataset.iso === localIso(h, 11, 0));
+    const workFree = cells.find((c) => c.dataset.iso === localIso(h, 11, 15));
+    includes(busyCovered.style.background, '50% 100%', 'busy covered cell compacted left');
+    includes(busyCovered.style.background, 'lightcoral', 'busy color kept in left half');
+    includes(workCovered.style.background, '50% 100%', 'work covered cell compacted left');
+    includes(workCovered.style.background, 'rgb(76, 255, 80)', 'logged work kept in left half');
+    eq(busyFree.style.backgroundColor, 'lightcoral', 'uncovered busy cell unchanged');
+    eq(busyFree.classList.contains('event-covered'), false, 'uncovered busy cell not flagged');
+    includes(workFree.style.background, 'rgb(76, 255, 80)', 'uncovered work cell keeps work visual');
+    eq(workFree.style.background.includes('50% 100%'), false, 'uncovered work cell is not compacted');
+  });
+});
+
+function setTimeSelector(doc, id, hhmm) {
+  const [hour, minute] = hhmm.split(':');
+  doc.getElementById(`${id}-hour`).value = hour;
+  doc.getElementById(`${id}-minute`).value = minute;
+}
+
+function pickerItem(doc, listId, dataKey, value) {
+  return qa(doc, `#${listId} .event-picker-item`)
+    .find((item) => (item.dataset[dataKey] || '') === value);
+}
+
+test('e2e / agenda', 'creating, editing with inline validation, and deleting a linked multi-day event updates storage and overlay', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Thesis', 0, 7200, {
+      subtasks: {
+        sub1: { id: 'sub1', name: 'Chapter 1', done: false },
+        sub2: { id: 'sub2', name: 'Chapter 2', done: false },
+      },
+    }),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    const doc = h.document;
+    const newBtn = doc.getElementById('btn-new-event');
+    ok(newBtn, 'new event button present');
+    click(newBtn);
+    await h.settle(2);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal opens');
+    eq(doc.getElementById('modal-title').textContent, 'New Event');
+    eq(doc.getElementById('event-start-date').value, '10/03/2026', 'start date defaults to today in DD/MM/YYYY');
+    eq(doc.getElementById('event-start-time-hour').value, '10', '24-hour start hour defaults');
+    eq(doc.getElementById('event-start-time-minute').value, '00', 'start minute defaults');
+    eq(doc.getElementById('event-end-time-hour').value, '11', 'end defaults one hour later');
+    eq(doc.getElementById('event-end-time-minute').value, '00');
+    eq(doc.getElementById('event-end-date-field').getAttribute('aria-hidden'), 'true', 'one-day events mark end date hidden');
+    eq(doc.getElementById('event-end-date-field').hasAttribute('inert'), true, 'one-day events make end date inert');
+    eq(doc.querySelector('.event-start-date-label').textContent, 'Date', 'single-day start date label is Date');
+    const fullDayToggle = doc.getElementById('event-full-day');
+    const multiDayToggle = doc.getElementById('event-multiday');
+    const toggleRow = doc.querySelector('.event-schedule-toggles');
+    const scheduleGroup = doc.querySelector('.event-schedule-group');
+    const dateRow = doc.querySelector('.event-date-row');
+    ok(toggleRow, 'schedule toggles share one row');
+    eq(scheduleGroup.children[0], toggleRow, 'toggle row sits above the date row');
+    eq(scheduleGroup.children[1], dateRow, 'date row sits directly below the toggles');
+    eq(toggleRow.children.length, 2, 'both toggles live in the toggle row');
+    ok(toggleRow.children[0].classList.contains('event-full-day-group'), 'full day wrapper comes first');
+    ok(toggleRow.children[1].classList.contains('event-multiday-group'), 'multi-day wrapper comes second');
+    eq(fullDayToggle.tagName, 'BUTTON', 'full day is a button toggle');
+    eq(multiDayToggle.tagName, 'BUTTON', 'multi-day is a button toggle');
+    ok(fullDayToggle.classList.contains('event-toggle-btn'), 'full day uses the compact toggle button style');
+    ok(multiDayToggle.classList.contains('event-toggle-btn'), 'multi-day uses the compact toggle button style');
+    eq(fullDayToggle.parentNode.parentNode, toggleRow, 'full day button lives in the toggle row');
+    eq(multiDayToggle.parentNode.parentNode, toggleRow, 'multi-day button lives in the toggle row');
+    eq(fullDayToggle.getAttribute('aria-pressed'), 'false', 'full day off by default');
+    eq(multiDayToggle.getAttribute('aria-pressed'), 'false', 'multi-day off by default');
+    eq(fullDayToggle.classList.contains('selected'), false, 'full day starts unselected');
+    eq(multiDayToggle.classList.contains('selected'), false, 'multi-day starts unselected');
+    eq(doc.querySelector('.event-hint'), null, 'single-day helper hint removed');
+    eq(doc.getElementById('modal-body').textContent.includes('Leave unchecked'), false, 'no single-day helper copy');
+    eq(doc.getElementById('event-kind'), null, 'event type selector removed');
+    eq(qa(doc, '#event-start-time-hour option').length, 24, 'start hour selector is 24-hour');
+    eq(qa(doc, '#event-start-time-hour option')[0].value, '00');
+    eq(qa(doc, '#event-start-time-hour option')[23].value, '23');
+    eq(doc.getElementById('event-start-time-hour').textContent.includes('AM'), false, 'no AM/PM options');
+    const timeGroup = doc.querySelector('.event-time-group');
+    const timeRow = doc.querySelector('.event-time-row');
+    ok(timeRow, 'start and end time fields share one line');
+    eq(timeGroup.children.length, 1, 'time group wraps only the one-line row');
+    eq(qa(doc, '.event-time-row > .time-field').length, 2, 'start and end time fields share the row');
+    const rowChildren = timeRow.children;
+    eq(rowChildren.length, 3, 'row has start, bridge, and end');
+    ok(rowChildren[0].classList.contains('time-field'), 'start time comes first');
+    ok(rowChildren[1].classList.contains('event-time-bridge'), 'duration bridge follows the time fields in the row');
+    ok(rowChildren[2].classList.contains('time-field'), 'end time comes last');
+    eq(rowChildren[0].dataset.timeField, 'event-start-time', 'left field is start time');
+    eq(rowChildren[2].dataset.timeField, 'event-end-time', 'right field is end time');
+    eq(rowChildren[0].querySelector('.time-field-caption').textContent, 'Start time', 'start caption sits above the picker');
+    eq(rowChildren[2].querySelector('.time-field-caption').textContent, 'End time', 'end caption sits above the picker');
+    eq(qa(doc, '.time-step-btn').length, 0, 'quick time adjustment buttons are removed');
+    eq(qa(doc, '.time-field-head').length, 0, 'time fields have no separate header row');
+    const bridge = rowChildren[1];
+    eq(bridge.children.length, 3, 'bridge has line, duration, line');
+    ok(bridge.children[0].classList.contains('event-time-bridge-line'), 'line before duration');
+    eq(bridge.children[1].id, 'event-duration-preview', 'duration sits inside the bridge');
+    ok(bridge.children[2].classList.contains('event-time-bridge-line'), 'line after duration');
+    eq(qa(doc, '.event-time-bridge .event-time-bridge-line').length, 2, 'two bridge segments render');
+    eq(doc.querySelector('.event-datetime-row'), null, 'no side-by-side date/time rows remain');
+    eq(doc.getElementById('event-duration-preview').textContent, '1h', 'live duration preview starts at one hour');
+    eq(doc.getElementById('event-duration-preview').getAttribute('aria-label'), 'Duration: 1h', 'duration has accessible label');
+
+    const linkGroupText = doc.querySelector('.event-link-group').textContent;
+    eq(linkGroupText.includes('Links'), false, 'outer Links label removed');
+    eq(linkGroupText.includes('unlink'), false, 'unlink hint removed');
+    eq(linkGroupText.includes('Subtask'), false, 'visible Subtask heading removed');
+    const taskHeading = qa(doc, '.event-picker-heading')
+      .find((el) => !el.classList.contains('event-picker-heading--spacer'));
+    ok(taskHeading, 'task column keeps a heading');
+    eq(taskHeading.textContent, 'Task (optional)', 'optional label sits on Task heading');
+    ok(taskHeading.querySelector('.event-optional'), 'optional styled as secondary text');
+    const subtaskHeading = doc.querySelector('.event-picker-heading--spacer');
+    ok(subtaskHeading, 'subtask column keeps a layout spacer');
+    eq(subtaskHeading.textContent.trim(), '', 'subtask spacer has no visible text');
+    eq(subtaskHeading.getAttribute('aria-hidden'), 'true', 'subtask spacer hidden from assistive tech');
+    ok(doc.querySelector('[data-date-trigger="event-start-date"]'), 'start date has a calendar trigger');
+    ok(doc.querySelector('[data-date-trigger="event-end-date"]'), 'end date has a calendar trigger');
+    ok(doc.getElementById('event-start-date-calendar'), 'start date calendar popover present');
+    ok(doc.getElementById('event-end-date-calendar'), 'end date calendar popover present');
+
+    const startField = doc.querySelector('[data-time-field="event-start-time"]');
+    eq(qa(startField, '.time-step-btn').length, 0, 'start time has no add/remove buttons');
+    eq(qa(startField, '.time-field-head').length, 0, 'start time caption is not wrapped in a header row');
+    setTimeSelector(doc, 'event-start-time', '10:00');
+    doc.getElementById('event-start-time-hour').dispatchEvent({ type: 'change', bubbles: true });
+    eq(doc.getElementById('event-duration-preview').textContent, '1h', 'manual selector change updates the preview');
+
+    const taskList = doc.getElementById('event-task-list');
+    const subtaskList = doc.getElementById('event-subtask-list');
+    includes(taskList.textContent, 'Thesis');
+    eq(taskList.textContent.includes('No task'), false, 'no explicit no-task option');
+    eq(qa(doc, '#event-task-list .event-picker-item').length, 1, 'only real tasks are listed');
+    eq(qa(doc, '#event-task-list .event-picker-item.selected').length, 0, 'nothing is selected initially');
+    includes(subtaskList.textContent, 'Choose a task first');
+    includes(subtaskList.innerHTML, 'event-picker-empty');
+
+    click(pickerItem(doc, 'event-task-list', 'taskId', 't1'));
+    ok(pickerItem(doc, 'event-task-list', 'taskId', 't1').classList.contains('selected'), 'task button selected');
+    eq(pickerItem(doc, 'event-task-list', 'taskId', 't1').getAttribute('aria-selected'), 'true');
+    includes(subtaskList.textContent, 'Chapter 1');
+    includes(subtaskList.textContent, 'Chapter 2');
+    eq(subtaskList.textContent.includes('No subtask'), false, 'no explicit no-subtask option');
+    eq(qa(doc, '#event-subtask-list .event-picker-item.selected').length, 0, 'no subtask selected initially');
+
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('event-warning').textContent, 'Please enter a title.');
+    ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open on invalid title');
+    eq(h.storage.json('time-manager:v2:events'), null, 'nothing saved while invalid');
+
+    doc.getElementById('event-title').value = 'Study block';
+    doc.getElementById('event-start-date').value = '10/03/2026';
+    setTimeSelector(doc, 'event-start-time', '09:00');
+    setTimeSelector(doc, 'event-end-time', '11:00');
+    click(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub2'));
+    ok(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub2').classList.contains('selected'), 'subtask button selected');
+    doc.getElementById('event-notes').value = 'Chapter 2\npractice';
+
+    // Single-day flow ignores any end date; an end time before the start is rejected.
+    setTimeSelector(doc, 'event-end-time', '08:00');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('event-warning').textContent, 'End time must be after the start time.');
+    eq(h.storage.json('time-manager:v2:events'), null, 'negative range not saved');
+    setTimeSelector(doc, 'event-end-time', '11:00');
+
+    click(doc.getElementById('event-multiday'));
+    eq(doc.getElementById('event-multiday').getAttribute('aria-pressed'), 'true', 'multi-day button turns on');
+    ok(doc.getElementById('event-multiday').classList.contains('selected'), 'multi-day button shows selected state');
+    eq(doc.getElementById('event-end-date-field').getAttribute('aria-hidden'), 'false', 'end date shown for multi-day event');
+    eq(doc.getElementById('event-end-date-field').hasAttribute('inert'), false, 'multi-day end date is interactive');
+    eq(doc.querySelector('.event-start-date-label').textContent, 'Start date', 'multi-day start date label is Start date');
+    eq(doc.getElementById('event-end-date').value, '11/03/2026', 'enabling a later end day defaults to the next day');
+    doc.getElementById('event-end-date').value = '09/03/2026';
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('event-warning').textContent, 'End time must be after the start time.');
+    eq(h.storage.json('time-manager:v2:events'), null, 'earlier end day not saved');
+    doc.getElementById('event-end-date').value = '11/03/2026';
+
+    click(doc.getElementById('btn-submit'));
+    await h.settle(6);
+    const stored = h.storage.json('time-manager:v2:events') || {};
+    eq(Object.keys(stored).length, 1, 'one event saved');
+    const created = Object.values(stored)[0];
+    eq(created.title, 'Study block');
+    eq('kind' in created, false, 'no event type persisted');
+    eq(created.taskId, 't1');
+    eq(created.subtaskId, 'sub2');
+    eq(created.notes, 'Chapter 2\npractice');
+    eq(new Date(created.start).getHours(), 9, 'start hour saved');
+    eq(new Date(created.end).getDate(), 11, 'multi-day end date saved');
+    eq(created.id, h.generatedIds.at(-1), 'id generated with crypto.randomUUID');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes after save');
+    const btn = doc.querySelector('#agenda-events-layer .agenda-event');
+    ok(btn, 'overlay redrawn after save');
+    eq(btn.dataset.eventId, created.id);
+
+    click(btn);
+    await h.settle(2);
+    eq(doc.getElementById('modal-title').textContent, 'Edit Event');
+    eq(doc.getElementById('event-title').value, 'Study block');
+    eq(doc.getElementById('event-kind'), null, 'no event type selector when editing');
+    eq(doc.getElementById('event-start-date').value, '10/03/2026');
+    eq(doc.getElementById('event-start-time-hour').value, '09');
+    eq(doc.getElementById('event-start-time-minute').value, '00');
+    eq(doc.getElementById('event-end-date').value, '11/03/2026');
+    eq(doc.getElementById('event-end-date-field').getAttribute('aria-hidden'), 'false', 'multi-day end date shown when editing');
+    eq(doc.getElementById('event-end-date-field').hasAttribute('inert'), false, 'multi-day end date interactive when editing');
+    eq(doc.querySelector('.event-start-date-label').textContent, 'Start date', 'edited multi-day start label is Start date');
+    eq(doc.getElementById('event-multiday').getAttribute('aria-pressed'), 'true', 'multi-day button state restored');
+    ok(doc.getElementById('event-multiday').classList.contains('selected'), 'multi-day button selected when editing');
+    eq(doc.getElementById('event-full-day').getAttribute('aria-pressed'), 'false', 'full day remains off when editing a timed event');
+    eq(doc.getElementById('event-end-time-hour').value, '11');
+    eq(doc.getElementById('event-end-time-minute').value, '00');
+    ok(pickerItem(doc, 'event-task-list', 'taskId', 't1').classList.contains('selected'), 'task selection restored');
+    ok(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub2').classList.contains('selected'), 'subtask selection restored');
+    eq(doc.getElementById('event-notes').value, 'Chapter 2\npractice');
+    ok(doc.getElementById('delete-button'), 'delete button offered when editing');
+
+    doc.getElementById('event-title').value = 'Updated study';
+    click(pickerItem(doc, 'event-task-list', 'taskId', 't1'));
+    includes(doc.getElementById('event-subtask-list').textContent, 'Choose a task first');
+    eq(qa(doc, '#event-subtask-list .event-picker-item').length, 0, 'clearing task clears subtask choices');
+    eq(qa(doc, '#event-task-list .event-picker-item.selected').length, 0, 'clicking the selected task clears the link');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(6);
+    const edited = h.storage.json('time-manager:v2:events')[created.id];
+    eq(edited.title, 'Updated study');
+    eq(edited.taskId, null, 'task link cleared');
+    eq(edited.subtaskId, null, 'subtask link cleared');
+    eq(edited.createdAt, created.createdAt, 'createdAt preserved');
+    includes(doc.querySelector('#agenda-events-layer .agenda-event').textContent, 'Updated study');
+
+    click(doc.querySelector('#agenda-events-layer .agenda-event'));
+    await h.settle(2);
+    click(doc.getElementById('delete-button'));
+    await h.settle(6);
+    eq(h.confirmMessages.length, 1, 'delete asks for confirmation');
+    includes(h.confirmMessages[0], 'Updated study');
+    deepEq(h.storage.json('time-manager:v2:events'), {}, 'event removed from storage');
+    eq(doc.querySelector('#agenda-events-layer .agenda-event'), null, 'overlay cleared');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes after delete');
+  });
+});
+
+test('e2e / agenda', 'single-day events stay one-day without an end date, and subtask choices follow the chosen task', async () => {
+  const tasks = {
+    t1: mkTask('t1', 'Lecture', 0, 7200, {
+      subtasks: { sub1: { id: 'sub1', name: 'Slides', done: false } },
+    }),
+    t2: mkTask('t2', 'Empty', 0, 7200),
+  };
+  await withApp({ storage: seedLocal({ tasks }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+    doc.getElementById('event-title').value = 'Lunch';
+    doc.getElementById('event-start-date').value = '12/03/2026';
+    setTimeSelector(doc, 'event-start-time', '14:15');
+    setTimeSelector(doc, 'event-end-time', '15:45');
+    // Selecting a task with no subtasks explains why the right column is empty.
+    click(pickerItem(doc, 'event-task-list', 'taskId', 't2'));
+    includes(doc.getElementById('event-subtask-list').textContent, 'No subtasks');
+    eq(qa(doc, '#event-subtask-list .event-picker-item').length, 0, 'no subtask buttons for a task without subtasks');
+    // Switching tasks clears subtask selection, then selecting a task with subtasks populates the right column.
+    click(pickerItem(doc, 'event-task-list', 'taskId', 't1'));
+    click(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub1'));
+    ok(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub1').classList.contains('selected'));
+    click(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub1'));
+    eq(qa(doc, '#event-subtask-list .event-picker-item.selected').length, 0, 'clicking the selected subtask clears it');
+    ok(pickerItem(doc, 'event-task-list', 'taskId', 't1').classList.contains('selected'), 'task stays linked when only the subtask is cleared');
+    click(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub1'));
+    click(pickerItem(doc, 'event-task-list', 'taskId', 't2'));
+    eq(pickerItem(doc, 'event-subtask-list', 'subtaskId', 'sub1'), undefined, 'old subtask removed');
+    click(pickerItem(doc, 'event-task-list', 'taskId', 't1'));
+
+    click(doc.getElementById('btn-submit'));
+    await h.settle(6);
+    const created = Object.values(h.storage.json('time-manager:v2:events'))[0];
+    eq(created.title, 'Lunch');
+    const start = new Date(created.start);
+    const end = new Date(created.end);
+    eq([start.getDate(), start.getHours(), start.getMinutes()].join(','), '12,14,15', 'start applied');
+    eq([end.getDate(), end.getHours(), end.getMinutes()].join(','), '12,15,45', 'single-day event ends on the start day');
+    eq(created.taskId, 't1');
+    eq(created.subtaskId, null, 'switching tasks cleared the old subtask');
+  });
+});
+
+test('e2e / agenda', 'full-day toggle hides times and multi-day toggle, shows the end date on the start date row, and round-trips ranges', async () => {
+  await withApp({ storage: seedLocal({ tasks: {} }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+
+    const fullDay = doc.getElementById('event-full-day');
+    const multiDay = doc.getElementById('event-multiday');
+    const timeGroup = doc.querySelector('.event-time-group');
+    const multiDayGroup = doc.querySelector('.event-multiday-group');
+    const endField = doc.getElementById('event-end-date-field');
+    const dateRow = doc.querySelector('.event-date-row');
+    const startInput = doc.getElementById('event-start-date');
+    const endInput = doc.getElementById('event-end-date');
+    const startLabel = doc.querySelector('.event-start-date-label');
+    ok(fullDay, 'full-day toggle present');
+    eq(fullDay.tagName, 'BUTTON', 'full-day toggle is a button');
+    eq(fullDay.getAttribute('aria-pressed'), 'false', 'full-day off by default');
+    eq(fullDay.classList.contains('selected'), false, 'full-day button starts unselected');
+    eq(multiDay.getAttribute('aria-pressed'), 'false', 'multi-day off by default');
+    eq(endField.getAttribute('aria-hidden'), 'true', 'end date starts hidden for timed single-day events');
+    eq(endField.hasAttribute('inert'), true, 'hidden end date starts inert');
+    eq(startLabel.textContent, 'Date', 'start date label reads Date for single-day events');
+    ok(timeGroup.style.display !== 'none', 'time selectors visible by default');
+    ok(multiDayGroup.style.display !== 'none', 'multi-day toggle visible by default');
+    eq(dateRow.classList.contains('event-date-row--range'), false, 'single-day events do not mark the date row as a range');
+    eq(endField.parentNode, dateRow, 'end date lives in the shared date row');
+    eq(startInput.closest('.event-start-date-field').parentNode, dateRow, 'start date lives in the shared date row');
+
+    click(multiDay);
+    eq(multiDay.getAttribute('aria-pressed'), 'true', 'multi-day button turns on with single-day defaults');
+    eq(dateRow.classList.contains('event-date-row--range'), true, 'date row expands to two columns for multi-day');
+    eq(startLabel.textContent, 'Start date', 'start date label becomes Start date for multi-day');
+    eq(endField.getAttribute('aria-hidden'), 'false', 'end date exposed when multi-day turns on');
+    eq(endField.hasAttribute('inert'), false, 'end date interactive when multi-day turns on');
+    eq(endInput.value, '11/03/2026', 'multi-day defaults the end date to the next day');
+    click(multiDay);
+    eq(multiDay.getAttribute('aria-pressed'), 'false', 'multi-day button turns back off');
+    eq(dateRow.classList.contains('event-date-row--range'), false, 'date row collapses back to one column');
+    eq(startLabel.textContent, 'Date', 'start date label returns to Date when both toggles are off');
+    eq(endField.getAttribute('aria-hidden'), 'true', 'turning multi-day off hides the end date');
+    eq(endField.hasAttribute('inert'), true, 'turning multi-day off makes the end date inert');
+    eq(endInput.value, '10/03/2026', 'turning multi-day off resets the hidden end date to the start date');
+
+    click(fullDay);
+    eq(fullDay.getAttribute('aria-pressed'), 'true', 'full-day button turns on');
+    ok(fullDay.classList.contains('selected'), 'full-day button shows selected state');
+    eq(timeGroup.style.display, 'none', 'time selectors disappear in full-day mode');
+    eq(multiDayGroup.style.display, 'none', 'ends-on-another-day toggle disappears in full-day mode');
+    eq(endField.getAttribute('aria-hidden'), 'false', 'end date appears in full-day mode');
+    eq(endField.hasAttribute('inert'), false, 'end date interactive in full-day mode');
+    eq(startLabel.textContent, 'Start date', 'start date label stays Start date in full-day mode');
+    eq(dateRow.classList.contains('event-date-row--range'), true, 'date row marks a full-day range');
+    eq(dateRow.children.length, 2, 'only start and end date fields share the row');
+    eq(endInput.value, '10/03/2026', 'single full day defaults the end date to the start date');
+    eq(doc.getElementById('event-duration-preview').textContent, '', 'timed duration preview cleared');
+
+    doc.getElementById('event-title').value = 'Holiday';
+    changeValue(startInput, '12/03/2026');
+    eq(endInput.value, '12/03/2026', 'changing start date keeps a single full day single-day');
+    changeValue(startInput, '10/03/2026');
+    eq(endInput.value, '10/03/2026', 'moving the start date back carries the single full day with it');
+    changeValue(endInput, '09/03/2026');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    eq(doc.getElementById('event-warning').textContent, 'End date must be on or after the start date.');
+    eq(h.storage.json('time-manager:v2:events'), null, 'earlier end date is rejected');
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'modal stays open after invalid full-day range');
+
+    changeValue(endInput, '12/03/2026');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(6);
+    const stored = h.storage.json('time-manager:v2:events') || {};
+    const created = Object.values(stored)[0];
+    ok(created, 'full-day event saved');
+    eq(created.allDay, true, 'full-day flag persisted');
+    const start = new Date(created.start);
+    const end = new Date(created.end);
+    eq([start.getDate(), start.getHours(), start.getMinutes()].join(','), '10,0,0', 'full-day starts at local midnight');
+    eq([end.getDate(), end.getHours(), end.getMinutes()].join(','), '13,0,0', 'full-day ends at midnight after the last day');
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'modal closes after saving');
+    ok(doc.querySelector('#agenda-events-layer .agenda-event'), 'full-day event renders on the agenda');
+
+    click(doc.querySelector('#agenda-events-layer .agenda-event'));
+    await h.settle(2);
+    eq(doc.getElementById('event-title').value, 'Holiday');
+    eq(doc.getElementById('event-full-day').getAttribute('aria-pressed'), 'true', 'full-day button state restored when editing');
+    ok(doc.getElementById('event-full-day').classList.contains('selected'), 'full-day button selected when editing');
+    eq(doc.querySelector('.event-time-group').style.display, 'none', 'times stay hidden when editing a full-day event');
+    eq(doc.querySelector('.event-multiday-group').style.display, 'none', 'multi-day toggle stays hidden when editing a full-day event');
+    eq(doc.getElementById('event-end-date-field').getAttribute('aria-hidden'), 'false', 'end date shown when editing a full-day event');
+    eq(doc.querySelector('.event-start-date-label').textContent, 'Start date', 'edited full-day start label is Start date');
+    eq(doc.querySelector('.event-date-row').classList.contains('event-date-row--range'), true, 'date row stays two-column on edit');
+    eq(doc.getElementById('event-start-date').value, '10/03/2026', 'inclusive start date restored');
+    eq(doc.getElementById('event-end-date').value, '12/03/2026', 'inclusive last day restored from exclusive midnight end');
+    eq(doc.getElementById('event-start-time-hour').value, '00', 'hidden start time defaults to midnight');
+    eq(doc.getElementById('event-end-time-hour').value, '23', 'hidden end time defaults to end of day');
+
+    click(doc.getElementById('event-full-day'));
+    eq(doc.getElementById('event-full-day').getAttribute('aria-pressed'), 'false', 'full-day button turns off');
+    eq(doc.getElementById('event-full-day').classList.contains('selected'), false, 'full-day button loses selected state');
+    eq(doc.querySelector('.event-time-group').style.display, '', 'turning full day off restores time selectors');
+    eq(doc.querySelector('.event-multiday-group').style.display, '', 'turning full day off restores multi-day toggle');
+    eq(doc.getElementById('event-multiday').getAttribute('aria-pressed'), 'true', 'multi-day state restored for an all-day range');
+    ok(doc.getElementById('event-multiday').classList.contains('selected'), 'multi-day button stays selected for an all-day range');
+    eq(doc.getElementById('event-end-date-field').getAttribute('aria-hidden'), 'false', 'multi-day end date remains visible');
+    eq(doc.querySelector('.event-start-date-label').textContent, 'Start date', 'multi-day start label remains Start date');
+    click(doc.getElementById('event-full-day'));
+    eq(doc.getElementById('event-full-day').getAttribute('aria-pressed'), 'true', 'full-day button turns back on');
+    eq(doc.getElementById('event-end-date').value, '12/03/2026', 'toggling full day back keeps the chosen end date');
+
+    changeValue(doc.getElementById('event-end-date'), '11/03/2026');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(6);
+    const edited = h.storage.json('time-manager:v2:events')[created.id];
+    eq(edited.allDay, true, 'full-day flag kept after edit');
+    eq(new Date(edited.end).getDate(), 12, 'edited full-day end uses the next midnight');
+    eq(new Date(edited.end).getHours(), 0, 'edited full-day end is midnight');
+  });
+});
+
+test('e2e / agenda', 'shared date field calendar supports month/year navigation, day selection, Today, typed sync, keyboard and outside click', async () => {
+  await withApp({ storage: seedLocal({ tasks: {} }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+
+    const startInput = doc.getElementById('event-start-date');
+    const endInput = doc.getElementById('event-end-date');
+    const field = startInput.closest('[data-date-field]');
+    ok(field, 'start date is wrapped in a date field');
+    const trigger = field.querySelector('[data-date-trigger]');
+    const popover = field.querySelector('[data-date-popover]');
+    ok(trigger && popover, 'date field includes trigger and calendar popover');
+    eq(trigger.getAttribute('aria-label'), 'Choose Start date (DD/MM/YYYY) from calendar');
+    eq(popover.getAttribute('role'), 'dialog');
+    eq(trigger.getAttribute('aria-haspopup'), 'dialog');
+    eq(trigger.getAttribute('aria-controls'), 'event-start-date-calendar');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+    eq(popover.classList.contains('open'), false, 'calendar starts closed');
+    eq(popover.hasAttribute('hidden'), true, 'popover starts hidden');
+
+    click(startInput);
+    eq(popover.classList.contains('open'), true, 'clicking the date input opens the calendar');
+    eq(popover.hasAttribute('hidden'), false, 'hidden attribute cleared');
+    eq(trigger.getAttribute('aria-expanded'), 'true', 'trigger expanded');
+    click(startInput);
+    eq(popover.classList.contains('open'), true, 'clicking the input again keeps the calendar open');
+    eq(qa(popover, '.date-picker-day').length, 42, 'calendar renders six weeks');
+    eq(qa(popover, '.date-picker-weekdays span').map((el) => el.textContent).join(' '), 'Mon Tue Wed Thu Fri Sat Sun', 'week starts on Monday');
+    eq(popover.querySelector('[data-date-month]').value, '2', 'March selected');
+    eq(popover.querySelector('[data-date-year]').value, '2026', '2026 selected');
+    const selectedDay = popover.querySelector('.date-picker-day.selected');
+    ok(selectedDay, 'selected day exists');
+    eq(selectedDay.dataset.date, '2026-03-10', 'stored start date selected');
+    eq(selectedDay.getAttribute('aria-pressed'), 'true');
+    eq(selectedDay.getAttribute('tabindex'), '0');
+    eq(popover.querySelector('.date-picker-day.today').dataset.date, '2026-03-10', 'today marked');
+    eq(selectedDay.classList.contains('today'), true, 'today and selected coincide');
+
+    const prevNavEvent = fireEvent(popover.querySelector('[data-date-nav="-1"]'), 'click');
+    eq(prevNavEvent._stopped, true, 'month nav click stops before reaching document');
+    eq(popover.querySelector('[data-date-month]').value, '1', 'previous month');
+    eq(popover.classList.contains('open'), true, 'previous month keeps calendar open');
+    eq(popover.querySelector('[data-date-year]').value, '2026');
+    eq(popover.querySelector('.date-picker-day.selected'), null, 'selected day not in view');
+    const detachedButton = doc.createElement('button');
+    h.document.dispatchEvent({
+      type: 'click',
+      target: detachedButton,
+      composedPath: () => [detachedButton, popover, field, doc.body],
+    });
+    eq(popover.classList.contains('open'), true, 'rerendered click whose path includes the field keeps calendar open');
+    click(popover.querySelector('[data-date-nav="1"]'));
+    eq(popover.querySelector('[data-date-month]').value, '2', 'next month returns to March');
+    eq(popover.querySelector('.date-picker-day.selected').dataset.date, '2026-03-10', 'selection preserved after nav');
+
+    changeValue(popover.querySelector('[data-date-month]'), '0');
+    eq(popover.querySelector('[data-date-month]').value, '0', 'month select changes view');
+    eq(popover.querySelector('.date-picker-grid').getAttribute('aria-label'), 'January 2026');
+    changeValue(popover.querySelector('[data-date-year]'), '2025');
+    eq(popover.querySelector('[data-date-year]').value, '2025');
+    eq(popover.querySelector('.date-picker-grid').getAttribute('aria-label'), 'January 2025');
+    changeValue(popover.querySelector('[data-date-month]'), '2');
+    changeValue(popover.querySelector('[data-date-year]'), '2026');
+    eq(popover.querySelector('.date-picker-grid').getAttribute('aria-label'), 'March 2026');
+
+    click(popover.querySelector('[data-date="2026-03-12"]'));
+    eq(startInput.value, '12/03/2026', 'day click writes DD/MM/YYYY');
+    eq(endInput.value, '12/03/2026', 'single-day end date follows start date');
+    eq(doc.getElementById('event-duration-preview').textContent, '1h', 'duration preview stays synchronized');
+    eq(doc.getElementById('event-duration-preview').getAttribute('aria-label'), 'Duration: 1h');
+    eq(popover.classList.contains('open'), false, 'picking a day closes calendar');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+
+    click(trigger);
+    click(popover.querySelector('[data-date-today]'));
+    eq(startInput.value, '10/03/2026', 'Today picks the current date');
+    eq(endInput.value, '10/03/2026', 'Today syncs single-day end date');
+
+    startInput.value = '15/03/2026';
+    fireEvent(startInput, 'change');
+    eq(endInput.value, '15/03/2026', 'typed change syncs single-day end date');
+    startInput.value = '5/4/2026';
+    fireEvent(startInput, 'blur');
+    eq(startInput.value, '05/04/2026', 'blur normalizes typed date');
+
+    click(trigger);
+    eq(popover.querySelector('[data-date-month]').value, '3', 'calendar opens on typed month');
+    eq(popover.querySelector('.date-picker-day.selected').dataset.date, '2026-04-05');
+    startInput.value = '20/05/2026';
+    fireEvent(startInput, 'input');
+    eq(popover.querySelector('[data-date-month]').value, '4', 'open calendar follows typed input');
+    eq(popover.querySelector('.date-picker-day.selected').dataset.date, '2026-05-20');
+
+    fireEvent(popover.querySelector('.date-picker-grid'), 'keydown', { key: 'Escape' });
+    eq(popover.classList.contains('open'), false, 'Escape closes calendar');
+    eq(doc.activeElement, trigger, 'focus returns to the trigger');
+
+    fireEvent(startInput, 'keydown', { key: 'ArrowDown' });
+    eq(popover.classList.contains('open'), true, 'ArrowDown opens calendar');
+    eq(doc.activeElement.dataset.date, '2026-05-20', 'selected day focused');
+    fireEvent(doc.activeElement, 'keydown', { key: 'ArrowRight' });
+    eq(doc.activeElement.dataset.date, '2026-05-21', 'ArrowRight moves focus a day');
+    fireEvent(doc.activeElement, 'keydown', { key: 'PageDown' });
+    eq(popover.querySelector('[data-date-month]').value, '5', 'PageDown moves to next month');
+    eq(doc.activeElement.dataset.date, '2026-06-21', 'focus lands on same day next month');
+
+    h.document.dispatchEvent({ type: 'click', target: popover.querySelector('.date-picker-title') });
+    eq(popover.classList.contains('open'), true, 'inside click keeps calendar open');
+    h.document.dispatchEvent({ type: 'click', target: doc.body });
+    eq(popover.classList.contains('open'), false, 'outside click closes calendar');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+
+    click(trigger);
+    eq(popover.classList.contains('open'), true);
+    h.document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    eq(popover.classList.contains('open'), false, 'document Escape closes calendar');
+    eq(doc.activeElement, trigger, 'document Escape refocuses trigger');
+    click(trigger);
+    eq(popover.classList.contains('open'), true);
+    const triggerCloseEvent = fireEvent(trigger, 'click');
+    eq(popover.classList.contains('open'), false, 'trigger toggles closed');
+    eq(triggerCloseEvent._stopped, true, 'trigger click stops before reaching document');
+
+    click(doc.getElementById('event-multiday'));
+    eq(doc.getElementById('event-multiday').getAttribute('aria-pressed'), 'true', 'multi-day button turns on');
+    eq(doc.getElementById('event-end-date-field').getAttribute('aria-hidden'), 'false', 'end date shown');
+    eq(doc.querySelector('.event-start-date-label').textContent, 'Start date', 'start label switches to Start date when multi-day is on');
+    eq(endInput.value, '21/05/2026', 'end date defaults to the next day');
+    eq(doc.getElementById('event-duration-preview').textContent, '25h', 'multi-day duration recalculated');
+    const endTrigger = doc.querySelector('[data-date-trigger="event-end-date"]');
+    ok(endTrigger, 'end date has its own calendar trigger');
+    click(trigger);
+    eq(popover.classList.contains('open'), true, 'start calendar open');
+    click(endTrigger);
+    const endPopover = doc.querySelector('[data-date-popover="event-end-date"]');
+    eq(endPopover.classList.contains('open'), true, 'end date calendar opens');
+    eq(popover.classList.contains('open'), false, 'opening end calendar closes start calendar');
+    eq(trigger.getAttribute('aria-expanded'), 'false', 'start trigger collapses');
+    eq(endPopover.querySelector('.date-picker-day.selected').dataset.date, '2026-05-21', 'end date selected in calendar');
+    click(endPopover.querySelector('[data-date="2026-05-25"]'));
+    eq(endInput.value, '25/05/2026', 'end day click writes DD/MM/YYYY');
+    eq(startInput.value, '20/05/2026', 'start date unchanged');
+    eq(endPopover.classList.contains('open'), false, 'end calendar closes after selection');
+    eq(doc.getElementById('event-duration-preview').textContent, '121h', 'multi-day duration updated from end picker');
+    eq(doc.getElementById('event-duration-preview').getAttribute('aria-label'), 'Duration: 121h');
+  });
+});
+
+test('e2e / agenda', 'visual time picker selects 24-hour hours and minutes, stays synced, and closes on outside click/Escape', async () => {
+  await withApp({ storage: seedLocal({ tasks: {} }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+
+    const startField = doc.querySelector('[data-time-field="event-start-time"]');
+    const endField = doc.querySelector('[data-time-field="event-end-time"]');
+    ok(startField && endField, 'time fields render');
+    const trigger = startField.querySelector('[data-time-trigger="event-start-time"]');
+    const popover = startField.querySelector('[data-time-popover="event-start-time"]');
+    const endTrigger = endField.querySelector('[data-time-trigger="event-end-time"]');
+    const endPopover = endField.querySelector('[data-time-popover="event-end-time"]');
+    ok(trigger && popover && endTrigger && endPopover, 'visual time picker markup present');
+    eq(trigger.getAttribute('aria-label'), 'Choose Start time (24-hour)');
+    eq(trigger.getAttribute('aria-haspopup'), 'dialog');
+    eq(trigger.getAttribute('aria-controls'), 'event-start-time-timepicker');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+    eq(popover.getAttribute('role'), 'dialog');
+    eq(popover.hasAttribute('hidden'), true, 'time picker starts hidden');
+    eq(popover.classList.contains('open'), false, 'time picker starts closed');
+    eq(trigger.querySelector('[data-time-value]').textContent, '10:00', 'trigger shows initial time');
+    eq(qa(popover, '[data-time-hour]').length, 24, 'hour grid has 24 choices');
+    eq(qa(popover, '[data-time-minute]').length, 60, 'minute grid has 60 choices');
+    eq(popover.querySelector('[data-time-hour].selected').dataset.timeHour, '10');
+    eq(popover.querySelector('[data-time-minute].selected').dataset.timeMinute, '00');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), false, 'hours panel starts visible');
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), true, 'minutes panel starts hidden');
+    ok(popover.querySelector('[data-time-dial="hours"]'), 'hour dial renders');
+    ok(popover.querySelector('[data-time-dial="minutes"]'), 'minute dial renders');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-angle'), '300deg', 'hour hand points at 10');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-length'), '40%', 'outer-ring hour uses the long hand');
+    eq(popover.querySelector('[data-time-hand="minutes"]').style.getPropertyValue('--hand-angle'), '0deg', 'minute hand points at 00');
+    eq(doc.getElementById('event-start-time-hour').value, '10', 'canonical hour select remains in the DOM');
+    eq(doc.getElementById('event-start-time-minute').value, '00', 'canonical minute select remains in the DOM');
+
+    const triggerOpenEvent = fireEvent(trigger, 'click');
+    eq(triggerOpenEvent._stopped, true, 'trigger click stops before reaching document');
+    eq(popover.classList.contains('open'), true, 'trigger opens the visual time picker');
+    eq(popover.hasAttribute('hidden'), false, 'hidden attribute cleared');
+    eq(trigger.getAttribute('aria-expanded'), 'true');
+
+    const hour09 = popover.querySelector('[data-time-hour="09"]');
+    click(hour09);
+    eq(doc.getElementById('event-start-time-hour').value, '09', 'hour click updates the canonical hour select');
+    eq(trigger.querySelector('[data-time-value]').textContent, '09:00', 'trigger label follows the selected hour');
+    eq(popover.querySelector('[data-time-display="hours"]').textContent, '09');
+    eq(popover.querySelector('[data-time-display="minutes"]').textContent, '00');
+    ok(hour09.classList.contains('selected'), 'chosen hour is highlighted');
+    eq(popover.querySelector('[data-time-hour].selected').dataset.timeHour, '09');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-angle'), '270deg', 'hour hand rotates to the chosen hour');
+    eq(popover.classList.contains('open'), true, 'choosing an hour keeps the picker open');
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), false, 'hour choice advances to minutes');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), true, 'hour panel hidden in minutes mode');
+    eq(popover.querySelector('[data-time-mode="minutes"]').classList.contains('selected'), true);
+    eq(popover.querySelector('[data-time-mode="hours"]').classList.contains('selected'), false);
+    eq(doc.activeElement, popover.querySelector('[data-time-panel="minutes"] .time-picker-option.selected'), 'selected minute receives focus');
+    eq(doc.getElementById('event-duration-preview').textContent, '2h', 'hour pick updates duration preview');
+
+    click(popover.querySelector('[data-time-minute="30"]'));
+    eq(doc.getElementById('event-start-time-minute').value, '30', 'minute click updates the canonical minute select');
+    eq(trigger.querySelector('[data-time-value]').textContent, '09:30');
+    eq(popover.querySelector('[data-time-hand="minutes"]').style.getPropertyValue('--hand-angle'), '180deg', 'minute hand rotates to the chosen minute');
+    eq(popover.classList.contains('open'), false, 'picking a minute closes the picker');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+    eq(doc.getElementById('event-duration-preview').textContent, '1h 30min', 'minute pick updates duration preview');
+
+    click(trigger);
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), false, 'reopening shows hours first');
+    eq(popover.querySelector('[data-time-hour].selected').dataset.timeHour, '09');
+    eq(popover.querySelector('[data-time-minute].selected').dataset.timeMinute, '30');
+    click(popover.querySelector('[data-time-mode="minutes"]'));
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), false, 'mode header switches to minutes');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), true, 'hours hidden in minute mode');
+    eq(popover.querySelector('[data-time-mode="minutes"]').classList.contains('selected'), true);
+    eq(popover.querySelector('[data-time-mode="hours"]').classList.contains('selected'), false);
+    click(popover.querySelector('[data-time-minute="45"]'));
+    eq(trigger.querySelector('[data-time-value]').textContent, '09:45');
+    eq(doc.getElementById('event-duration-preview').textContent, '1h 15min', 'minutes mode updates duration');
+    eq(popover.classList.contains('open'), false);
+
+    eq(qa(startField, '.time-step-btn').length, 0, 'start time has no add/remove buttons');
+    eq(qa(doc.querySelector('[data-time-field="event-end-time"]'), '.time-step-btn').length, 0,
+      'end time has no add/remove buttons');
+
+    setTimeSelector(doc, 'event-start-time', '08:30');
+    fireEvent(doc.getElementById('event-start-time-hour'), 'change');
+    eq(trigger.querySelector('[data-time-value]').textContent, '08:30', 'external selector changes sync the trigger label');
+    eq(popover.querySelector('[data-time-hour].selected').dataset.timeHour, '08');
+    eq(popover.querySelector('[data-time-minute].selected').dataset.timeMinute, '30');
+    eq(doc.getElementById('event-duration-preview').textContent, '2h 30min', 'external selector change updates duration');
+
+    click(trigger);
+    click(popover.querySelector('[data-time-now]'));
+    eq(doc.getElementById('event-start-time-hour').value, '10', 'Now sets the current hour');
+    eq(doc.getElementById('event-start-time-minute').value, '00', 'Now sets the current minute');
+    eq(trigger.querySelector('[data-time-value]').textContent, '10:00');
+    eq(popover.classList.contains('open'), false, 'Now closes the picker');
+    eq(doc.getElementById('event-duration-preview').textContent, '1h');
+
+    click(trigger);
+    eq(popover.classList.contains('open'), true);
+    click(popover.querySelector('[data-time-done]'));
+    eq(popover.classList.contains('open'), false, 'Done closes the picker');
+    eq(doc.activeElement, trigger, 'Done returns focus to the trigger');
+
+    click(trigger);
+    h.document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    eq(popover.classList.contains('open'), false, 'document Escape closes the time picker');
+    eq(doc.activeElement, trigger, 'Escape returns focus to the trigger');
+
+    click(trigger);
+    h.document.dispatchEvent({ type: 'click', target: popover.querySelector('.time-picker-header') });
+    eq(popover.classList.contains('open'), true, 'inside click keeps the time picker open');
+    h.document.dispatchEvent({ type: 'click', target: doc.body });
+    eq(popover.classList.contains('open'), false, 'outside click closes the time picker');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+
+    click(trigger);
+    eq(popover.classList.contains('open'), true);
+    click(endTrigger);
+    eq(endPopover.classList.contains('open'), true, 'end time picker opens');
+    eq(popover.classList.contains('open'), false, 'opening end time closes start picker');
+    eq(trigger.getAttribute('aria-expanded'), 'false');
+    eq(endTrigger.getAttribute('aria-expanded'), 'true');
+    eq(endTrigger.querySelector('[data-time-value]').textContent, '11:00', 'end trigger shows its value');
+    click(endPopover.querySelector('[data-time-hour="12"]'));
+    click(endPopover.querySelector('[data-time-minute="15"]'));
+    eq(endTrigger.querySelector('[data-time-value]').textContent, '12:15');
+    eq(doc.getElementById('event-duration-preview').textContent, '2h 15min', 'end time picker updates duration');
+    eq(endPopover.classList.contains('open'), false);
+    click(endTrigger);
+    eq(endPopover.classList.contains('open'), true, 'end trigger reopens the picker');
+    const endCloseEvent = fireEvent(endTrigger, 'click');
+    eq(endPopover.classList.contains('open'), false, 'end trigger toggles closed');
+    eq(endCloseEvent._stopped, true, 'end trigger click stops before document');
+
+    const dateTrigger = doc.querySelector('[data-date-trigger="event-start-date"]');
+    const datePopover = doc.querySelector('[data-date-popover="event-start-date"]');
+    click(dateTrigger);
+    eq(datePopover.classList.contains('open'), true, 'date calendar opens');
+    click(trigger);
+    eq(popover.classList.contains('open'), true, 'time picker opens');
+    eq(datePopover.classList.contains('open'), false, 'opening time picker closes the date calendar');
+    click(dateTrigger);
+    eq(datePopover.classList.contains('open'), true);
+    eq(popover.classList.contains('open'), false, 'opening date calendar closes the time picker');
+  });
+});
+
+test('e2e / agenda', 'dragging the clock hand updates hours and minutes on both 24-hour rings', async () => {
+  await withApp({ storage: seedLocal({ tasks: {} }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+
+    setTimeSelector(doc, 'event-end-time', '23:00');
+    fireEvent(doc.getElementById('event-end-time-hour'), 'change');
+    eq(doc.getElementById('event-duration-preview').textContent, '13h', 'end time starts at 23:00');
+
+    const startField = doc.querySelector('[data-time-field="event-start-time"]');
+    const trigger = startField.querySelector('[data-time-trigger="event-start-time"]');
+    const popover = startField.querySelector('[data-time-popover="event-start-time"]');
+    const hourDial = popover.querySelector('[data-time-dial="hours"]');
+    const minuteDial = popover.querySelector('[data-time-dial="minutes"]');
+    const rect = { left: 0, top: 0, width: 220, height: 220 };
+    hourDial._rect = rect;
+    minuteDial._rect = rect;
+
+    const pointer = (target, type, clientX, clientY) => target.dispatchEvent({
+      type,
+      clientX,
+      clientY,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+    });
+    const drag = (startTarget, points, endTarget = h.document) => {
+      const [first, ...rest] = points;
+      pointer(startTarget, 'pointerdown', first[0], first[1]);
+      for (const [x, y] of rest) pointer(h.document, 'pointermove', x, y);
+      const [endX, endY] = points[points.length - 1];
+      pointer(endTarget, 'pointerup', endX, endY);
+    };
+
+    click(trigger);
+    eq(popover.classList.contains('open'), true, 'time picker open');
+
+    // Outer 24-hour ring: top (00) -> right (03) on the hour dial.
+    pointer(hourDial, 'pointerdown', 110, 22);
+    eq(hourDial.classList.contains('dragging'), true, 'hour dial marks an active drag');
+    eq(doc.getElementById('event-start-time-hour').value, '00', 'pointerdown snaps to the nearest outer hour');
+    pointer(h.document, 'pointermove', 198, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '03', 'dragging the hand selects the outer-ring hour');
+    eq(trigger.querySelector('[data-time-value]').textContent, '03:00', 'trigger follows the dragged hour');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-angle'), '90deg', 'hour hand follows the pointer');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-length'), '40%', 'dragging keeps the outer-ring hand length');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), false, 'hours stay visible during the drag');
+    eq(doc.getElementById('event-duration-preview').textContent, '20h', 'dragged hour updates duration');
+    pointer(h.document, 'pointerup', 198, 110);
+    eq(hourDial.classList.contains('dragging'), false, 'drag state clears on release');
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), false, 'releasing an hour drag advances to minutes');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), true, 'hour panel hidden after hour drag');
+    eq(doc.activeElement, popover.querySelector('[data-time-panel="minutes"] .time-picker-option.selected'), 'selected minute receives focus after hour drag');
+
+    // The synthetic click browsers fire after pointerup must not choose a minute.
+    const synthetic = fireEvent(popover.querySelector('[data-time-minute="15"]'), 'click');
+    eq(synthetic._stopped, true, 'post-drag synthetic click is stopped on the dial');
+    eq(popover.classList.contains('open'), true, 'post-drag synthetic click leaves the picker open');
+    eq(doc.getElementById('event-start-time-minute').value, '00', 'post-drag synthetic click leaves the minute unchanged');
+
+    // Minute dial: top (00) -> right (15) -> bottom (30).
+    drag(minuteDial, [[110, 22], [198, 110], [110, 198]]);
+    eq(doc.getElementById('event-start-time-minute').value, '30', 'dragging the minute hand selects the minute');
+    eq(trigger.querySelector('[data-time-value]').textContent, '03:30', 'trigger follows the dragged minute');
+    eq(popover.querySelector('[data-time-hand="minutes"]').style.getPropertyValue('--hand-angle'), '180deg', 'minute hand follows the pointer');
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), false, 'minute drag stays on the minute dial');
+    eq(popover.classList.contains('open'), true, 'releasing a minute drag keeps the picker open');
+    eq(doc.getElementById('event-duration-preview').textContent, '19h 30min', 'dragged minute updates duration');
+
+    await h.settle(1);
+    click(popover.querySelector('[data-time-mode="hours"]'));
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), false, 'hours panel reopens');
+
+    // Inner 24-hour ring: top (12) -> right (15) on the hour dial.
+    pointer(hourDial, 'pointerdown', 110, 55);
+    eq(doc.getElementById('event-start-time-hour').value, '12', 'pointerdown snaps to the nearest inner hour');
+    pointer(h.document, 'pointermove', 165, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '15', 'dragging on the inner ring selects afternoon hours');
+    eq(trigger.querySelector('[data-time-value]').textContent, '15:30', 'trigger follows the inner-ring hour');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-angle'), '90deg', 'inner-ring hand points at the dragged hour');
+    eq(popover.querySelector('[data-time-hand="hours"]').style.getPropertyValue('--hand-length'), '25%', 'inner-ring hour uses the short hand');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), false, 'hours stay visible during the inner-ring drag');
+    eq(doc.getElementById('event-duration-preview').textContent, '7h 30min', 'inner-ring hour updates duration');
+    pointer(h.document, 'pointerup', 165, 110);
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), false, 'releasing an inner-ring hour drag advances to minutes');
+
+    await h.settle(1);
+    click(popover.querySelector('[data-time-minute="45"]'));
+    eq(trigger.querySelector('[data-time-value]').textContent, '15:45', 'normal clicks still work after a drag');
+    eq(popover.classList.contains('open'), false, 'clicking a minute after a drag closes the picker');
+    eq(doc.getElementById('event-duration-preview').textContent, '7h 15min');
+  });
+});
+
+test('e2e / agenda', 'dragging across the hour dial switches between the inner and outer rings', async () => {
+  await withApp({ storage: seedLocal({ tasks: {} }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+    const startField = doc.querySelector('[data-time-field="event-start-time"]');
+    const trigger = startField.querySelector('[data-time-trigger="event-start-time"]');
+    const popover = startField.querySelector('[data-time-popover="event-start-time"]');
+    const hourDial = popover.querySelector('[data-time-dial="hours"]');
+    hourDial._rect = { left: 0, top: 0, width: 220, height: 220 };
+    const hand = () => popover.querySelector('[data-time-hand="hours"]').style;
+    const pointer = (target, type, x, y) => target.dispatchEvent({
+      type, clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse',
+    });
+
+    click(trigger);
+    // Start on the inner ring at the right (15).
+    pointer(hourDial, 'pointerdown', 165, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '15', 'press on the inner ring selects 15');
+    eq(hand().getPropertyValue('--hand-length'), '25%', 'inner ring uses the short hand');
+    eq(trigger.querySelector('[data-time-value]').textContent, '15:00');
+
+    // A small outward move stays in the dead band and keeps the inner ring.
+    pointer(h.document, 'pointermove', 178, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '15', 'small outward move does not switch rings');
+    eq(hand().getPropertyValue('--hand-length'), '25%');
+
+    // Moving far enough outward switches to the outer ring at the same angle (03).
+    pointer(h.document, 'pointermove', 198, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '03', 'dragging outward switches to the outer ring');
+    eq(hand().getPropertyValue('--hand-angle'), '90deg', 'outer hour keeps the same hand angle');
+    eq(hand().getPropertyValue('--hand-length'), '40%', 'outer ring uses the long hand');
+    eq(trigger.querySelector('[data-time-value]').textContent, '03:00');
+    eq(popover.querySelector('[data-time-panel="hours"]').hasAttribute('hidden'), false, 'still dragging on hours');
+
+    // A small inward move stays on the outer ring.
+    pointer(h.document, 'pointermove', 176, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '03', 'small inward move does not switch rings');
+    eq(hand().getPropertyValue('--hand-length'), '40%');
+
+    // Moving far enough inward switches back to the inner ring (15).
+    pointer(h.document, 'pointermove', 165, 110);
+    eq(doc.getElementById('event-start-time-hour').value, '15', 'dragging inward switches back to the inner ring');
+    eq(hand().getPropertyValue('--hand-angle'), '90deg');
+    eq(hand().getPropertyValue('--hand-length'), '25%', 'inner ring returns to the short hand');
+    eq(trigger.querySelector('[data-time-value]').textContent, '15:00');
+
+    pointer(h.document, 'pointerup', 165, 110);
+    eq(popover.querySelector('[data-time-panel="minutes"]').hasAttribute('hidden'), false, 'release still advances to minutes');
+  });
+});
+
+test('e2e / agenda', 'pressing inside the time or date picker and releasing outside keeps it open', async () => {
+  await withApp({ storage: seedLocal({ tasks: {} }) }, async (h) => {
+    const doc = h.document;
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+    const modalTitle = doc.getElementById('modal-title');
+    const outsideClick = () => doc.dispatchEvent({ type: 'click', target: modalTitle, bubbles: true });
+    const outsidePress = () => doc.dispatchEvent({ type: 'pointerdown', target: modalTitle, bubbles: true });
+
+    const startField = doc.querySelector('[data-time-field="event-start-time"]');
+    const timeTrigger = startField.querySelector('[data-time-trigger="event-start-time"]');
+    const timePopover = startField.querySelector('[data-time-popover="event-start-time"]');
+    click(timeTrigger);
+    eq(timePopover.classList.contains('open'), true, 'time picker opened');
+    doc.dispatchEvent({
+      type: 'pointerdown', target: timePopover.querySelector('[data-time-hour="09"]'), bubbles: true,
+    });
+    outsideClick();
+    eq(timePopover.classList.contains('open'), true, 'time picker stays open when the press started inside');
+    outsidePress();
+    outsideClick();
+    eq(timePopover.classList.contains('open'), false, 'time picker closes when the press starts outside');
+
+    const dateTrigger = doc.querySelector('[data-date-trigger="event-start-date"]');
+    const datePopover = doc.querySelector('[data-date-popover="event-start-date"]');
+    click(dateTrigger);
+    eq(datePopover.classList.contains('open'), true, 'date picker opened');
+    const day = datePopover.querySelector('[data-date]');
+    ok(day, 'calendar day rendered');
+    doc.dispatchEvent({ type: 'pointerdown', target: day, bubbles: true });
+    outsideClick();
+    eq(datePopover.classList.contains('open'), true, 'date picker stays open when the press started inside');
+    outsidePress();
+    outsideClick();
+    eq(datePopover.classList.contains('open'), false, 'date picker closes when the press starts outside');
+  });
+});
+
+test('e2e / agenda', 'confirmation refusal keeps the event when deleting', async () => {
+  const storage = {
+    ...seedLocal({ tasks: {} }),
+    'time-manager:v2:events': JSON.stringify({ e1: mkEvent('e1', { title: 'Keep me' }) }),
+  };
+  await withApp({ storage, confirm: false }, async (h) => {
+    const btn = h.document.querySelector('#agenda-events-layer .agenda-event');
+    click(btn);
+    await h.settle(2);
+    click(h.document.getElementById('delete-button'));
+    await h.settle(4);
+    eq(h.confirmMessages.length, 1, 'confirmation requested');
+    ok(h.storage.json('time-manager:v2:events')?.e1, 'event kept in storage');
+    ok(h.document.querySelector('#agenda-events-layer .agenda-event'), 'overlay still shows event');
+    eq(h.document.getElementById('modal').classList.contains('active'), true, 'modal stays open');
   });
 });
 
@@ -5748,6 +7905,14 @@ test('ui / header & modals', 'closing via backdrop removes injected buttons and 
     const body = doc.getElementById('modal-body');
     click(modal, body);
     ok(modal.classList.contains('active'), 'click inside modal body keeps it open');
+    modal.dispatchEvent({
+      type: 'pointerdown', target: body, currentTarget: modal, bubbles: true,
+    });
+    click(modal, modal);
+    eq(modal.classList.contains('active'), true, 'releasing on the backdrop after pressing inside keeps the modal open');
+    modal.dispatchEvent({
+      type: 'pointerdown', target: modal, currentTarget: modal, bubbles: true,
+    });
     click(modal, modal);
     eq(modal.classList.contains('active'), false, 'direct backdrop click closes modal');
     eq(doc.getElementById('delete-button'), null, 'stale delete button removed');
@@ -6212,7 +8377,7 @@ test('ui / subtasks', 'repeating subtasks require a deadline; cycle days fall ba
     eq(doc.getElementById('warning-field-modal').style.display, '', 'warning field visible');
     ok(doc.getElementById('modal').classList.contains('active'), 'modal stays open');
     deepEq(readV2Tasks(h).t1.subtasks, {}, 'nothing saved yet');
-    doc.getElementById('modal-subtaskDeadline').value = '2026-03-20';
+    doc.getElementById('modal-subtaskDeadline').value = '20/03/2026';
     doc.getElementById('modal-subtaskCycleDays').value = '';
     click(doc.getElementById('btn-submit'));
     await h.settle();
@@ -6232,7 +8397,7 @@ test('ui / subtasks', 'study-day scheduling recommends spaced dates, handles nea
     const doc = h.document;
     await openCreateSubtaskModal(h);
     doc.getElementById('modal-subtaskName').value = 'Exam prep';
-    doc.getElementById('modal-subtaskDeadline').value = '2026-03-20';
+    doc.getElementById('modal-subtaskDeadline').value = '20/03/2026';
     toggleCheckbox(doc.getElementById('modal-subtaskStudy'), true);
     const container = doc.getElementById('modal-studyDaysContainer');
     ok(container.style.display !== 'none', 'study container shown');
@@ -6253,7 +8418,7 @@ test('ui / subtasks', 'study-day scheduling recommends spaced dates, handles nea
     doc.getElementById('modal-subtaskName').value = 'Too soon';
     toggleCheckbox(doc.getElementById('modal-subtaskStudy'), true);
     eq(doc.getElementById('modal-studyDaysContainer').textContent.includes('Please set a deadline'), true, 'prompt without deadline');
-    changeValue(doc.getElementById('modal-subtaskDeadline'), '2026-03-10');
+    changeValue(doc.getElementById('modal-subtaskDeadline'), '10/03/2026');
     eq(qa(doc, '.study-day-cb').length, 0, 'no checkboxes when deadline is today');
     includes(doc.getElementById('modal-studyDaysContainer').textContent, 'Deadline is too soon to schedule upcoming study days.');
     toggleCheckbox(doc.getElementById('modal-subtaskStudy'), false);
@@ -6769,12 +8934,25 @@ function agendaCellByIso(h, iso) {
 }
 
 test('ui / agenda', 'busy dragging previews slots live with no storage write until mouseup, then persists the day node', async () => {
-  await withApp({ now: NOW, storage: seedLocal({}) }, async (h) => {
+  const storage = {
+    ...seedLocal({}),
+    'time-manager:v2:events': JSON.stringify({
+      e1: mkEvent('e1', {
+        title: 'Study',
+        start: new Date(2026, 2, 10, 14, 0).toISOString(),
+        end: new Date(2026, 2, 10, 15, 0).toISOString(),
+      }),
+    }),
+  };
+  await withApp({ now: NOW, storage }, async (h) => {
     const doc = h.document;
     const ctx = await import(h.moduleUrl('src/ui/context.js'));
     const from = agendaCellByIso(h, localIso(h, 10, 0));
     const to = agendaCellByIso(h, localIso(h, 10, 15));
     ok(from && to, 'cells found');
+    const tableBefore = doc.getElementById('agenda-table');
+    const eventBefore = doc.querySelector('#agenda-events-layer .agenda-event');
+    ok(tableBefore && eventBefore, 'agenda table and event card mounted');
     const snapshot = () => JSON.stringify({
       nested: h.storage.json('time-manager:v2:agenda') || {},
       legacy: h.storage.getItem('agenda'),
@@ -6782,6 +8960,8 @@ test('ui / agenda', 'busy dragging previews slots live with no storage write unt
     const before = snapshot();
     fireAgendaTable(h, 'mousedown', from);
     eq(ctx.app.isEditingAgenda, true, 'editing flag set on mousedown');
+    eq(doc.getElementById('agenda-table').classList.contains('agenda-dragging'), true,
+      'busy drag disables hover expansion');
     fireAgendaTable(h, 'mouseover', to);
     ok(ctx.app.previewAgenda, 'preview map created');
     eq(ctx.app.previewAgenda[from.dataset.iso].busy, true, 'preview marks first slot busy');
@@ -6790,15 +8970,25 @@ test('ui / agenda', 'busy dragging previews slots live with no storage write unt
       `preview painted on cells (${from.style.backgroundColor}/${to.style.backgroundColor})`);
     eq(snapshot(), before, 'no agenda persist during the drag');
 
+    await h.advance(1100);
+    eq(ctx.app.previewAgenda?.[from.dataset.iso]?.busy, true, 'preview survives the 1s agenda refresh');
+    eq(from.style.backgroundColor, 'lightcoral', 'first slot stays painted while hovering still');
+    eq(to.style.backgroundColor, 'lightcoral', 'hovered slot stays painted while hovering still');
+
     finishAgendaDrag(h);
     await h.settle(4);
     eq(ctx.app.isEditingAgenda, false, 'editing flag cleared');
+    eq(doc.getElementById('agenda-table').classList.contains('agenda-dragging'), false,
+      'hover expansion restored after busy drag');
     eq(ctx.app.previewAgenda, null, 'preview cleared');
     const nested = h.storage.json('time-manager:v2:agenda') || {};
     eq(nested?.['2026']?.['03']?.['10']?.['10:00']?.busy, true, 'first slot persisted');
     eq(nested?.['2026']?.['03']?.['10']?.['10:15']?.busy, true, 'second slot persisted');
     const fromAfter = agendaCellByIso(h, localIso(h, 10, 0));
-    eq(fromAfter.style.backgroundColor, 'lightcoral', 'painted after re-render');
+    eq(fromAfter.style.backgroundColor, 'lightcoral', 'painted after saving');
+    eq(doc.getElementById('agenda-table'), tableBefore, 'grid is not rebuilt on mouseup');
+    eq(doc.querySelector('#agenda-events-layer .agenda-event'), eventBefore,
+      'event card stays mounted on mouseup (no flicker)');
   });
 });
 
@@ -6837,6 +9027,8 @@ test('ui / agenda', 'mode buttons swap primary/secondary styles, Work drag paint
     const to = agendaCellByIso(h, localIso(h, 9, 15));
     const snapshot = JSON.stringify(h.storage.json('time-manager:v2:agenda') || {});
     fireAgendaTable(h, 'mousedown', from);
+    eq(doc.getElementById('agenda-table').classList.contains('agenda-dragging'), true,
+      'work drag disables hover expansion');
     fireAgendaTable(h, 'mouseover', to);
     eq(from.style.boxShadow, 'inset 0 0 0 2px #1976d2', 'selection outline painted');
     eq(to.style.boxShadow, 'inset 0 0 0 2px #1976d2');
@@ -6847,6 +9039,8 @@ test('ui / agenda', 'mode buttons swap primary/secondary styles, Work drag paint
     eq(doc.getElementById('modal').classList.contains('active'), false, 'no work modal without tasks');
     eq(JSON.stringify(h.storage.json('time-manager:v2:agenda') || {}), snapshot, 'no agenda write');
     eq(from.style.boxShadow, '', 'selection outline cleared');
+    eq(doc.getElementById('agenda-table').classList.contains('agenda-dragging'), false,
+      'hover expansion restored after work drag');
   });
 });
 
@@ -7062,7 +9256,12 @@ test('ui / agenda', 'the current-time line follows clock ticks, hides on other d
     await h.settle(3);
     eq(ctx.app.agendaOffsetDays, -1);
     assert.notDeepEqual(headers(), initialHeaders, 'previous day headers shown');
-    eq(line.style.display, 'none', 'line hidden on previous day');
+    eq(line.style.display, 'block', 'today stays visible in the three-day window');
+    click(doc.querySelector('[data-action="shift-prev"]'));
+    click(doc.querySelector('[data-action="shift-prev"]'));
+    await h.settle(3);
+    eq(ctx.app.agendaOffsetDays, -3);
+    eq(line.style.display, 'none', 'line hidden once today leaves the window');
     click(doc.querySelector('[data-action="shift-reset"]'));
     await h.settle(3);
     deepEq(headers(), initialHeaders);
@@ -9072,6 +11271,48 @@ test('theme / core', 'normalizePadding accepts numeric strings and falls back to
   }
 });
 
+test('theme / core', 'agenda min days constants expose a frozen 3-14 range and default 3', () => {
+  eq(themeCore.DEFAULT_AGENDA_MIN_DAYS, 3);
+  eq(themeCore.AGENDA_MIN_DAYS_MIN, 3);
+  eq(themeCore.AGENDA_MIN_DAYS_MAX, 14);
+  eq(Object.isFrozen(themeCore.AGENDA_MIN_DAYS_OPTIONS), true, 'options frozen');
+  deepEq([...themeCore.AGENDA_MIN_DAYS_OPTIONS], [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  eq(themeCore.normalizeAgendaMinDays(undefined), 3);
+});
+
+test('theme / core', 'normalizeAgendaMinDays rounds, clamps and falls back for invalid input', () => {
+  eq(themeCore.normalizeAgendaMinDays(3), 3);
+  eq(themeCore.normalizeAgendaMinDays(14), 14);
+  eq(themeCore.normalizeAgendaMinDays(0), 3);
+  eq(themeCore.normalizeAgendaMinDays(-5), 3);
+  eq(themeCore.normalizeAgendaMinDays(99), 14);
+  eq(themeCore.normalizeAgendaMinDays(5.6), 6);
+  eq(themeCore.normalizeAgendaMinDays(' 8 '), 8);
+  for (const value of [null, '', '  ', 'abc', NaN, Infinity, -Infinity, false, true, {}, []]) {
+    eq(themeCore.normalizeAgendaMinDays(value), 3, `value ${String(value)}`);
+  }
+});
+
+test('theme / core', 'agenda week start exposes all seven days, defaults to Monday and normalizes input', () => {
+  eq(themeCore.DEFAULT_AGENDA_WEEK_START, 1);
+  eq(Object.isFrozen(themeCore.AGENDA_WEEK_START_OPTIONS), true, 'options frozen');
+  deepEq(themeCore.AGENDA_WEEK_START_OPTIONS.map((option) => option.value), [1, 2, 3, 4, 5, 6, 0]);
+  deepEq(themeCore.AGENDA_WEEK_START_OPTIONS.map((option) => option.name),
+    ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
+  eq(themeCore.normalizeAgendaWeekStart(undefined), 1);
+  eq(themeCore.normalizeAgendaWeekStart(0), 0, 'Sunday is day 0');
+  eq(themeCore.normalizeAgendaWeekStart('6'), 6);
+  eq(themeCore.normalizeAgendaWeekStart(' Sunday '), 0);
+  eq(themeCore.normalizeAgendaWeekStart('wednesday'), 3);
+  eq(themeCore.normalizeAgendaWeekStart(4.7), 5);
+  for (const value of [null, '', 'abc', -1, 7, 99, NaN, Infinity, false, {}, []]) {
+    eq(themeCore.normalizeAgendaWeekStart(value), 1, `value ${String(value)}`);
+  }
+  eq(themeCore.agendaWeekStartName(0), 'Sunday');
+  eq(themeCore.agendaWeekStartName(3), 'Wednesday');
+  eq(themeCore.agendaWeekStartName('bad'), 'Monday');
+});
+
 test('theme / core', 'normalizeTheme accepts padding and density aliases and defaults missing padding', () => {
   deepEq(themeCore.normalizeTheme({ color: 'dark-blue', style: 'square', padding: 120 }), {
     color: 'dark-blue', style: 'square', padding: 120,
@@ -9565,6 +11806,54 @@ test('theme / io', 'saving a theme preserves unrelated storage entries', () => {
   });
 });
 
+test('theme / io', 'agenda min days and week start read and write under time-manager:settings:agenda', () => {
+  eq(themeIo.AGENDA_SETTINGS_STORAGE_KEY, 'time-manager:settings:agenda');
+  const storage = createFakeStorage({ other: 'keep' });
+  eq(themeIo.readStoredAgendaMinDays(storage), 3, 'missing setting defaults to 3');
+  eq(themeIo.readStoredAgendaWeekStart(storage), 1, 'missing week start defaults to Monday');
+  eq(themeIo.readStoredAgendaMinDays(null), 3);
+  eq(themeIo.readStoredAgendaWeekStart(null), 1);
+  eq(themeIo.readStoredAgendaMinDays({ getItem() { throw new Error('blocked'); } }), 3);
+  eq(themeIo.readStoredAgendaWeekStart({ getItem() { throw new Error('blocked'); } }), 1);
+  eq(themeIo.saveAgendaMinDays('8', storage), 8);
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":8,"weekStart":1}');
+  eq(storage.getItem('other'), 'keep', 'unrelated entry preserved');
+  eq(themeIo.readStoredAgendaMinDays(storage), 8);
+  eq(themeIo.saveAgendaMinDays(99, storage), 14, 'clamped high');
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":14,"weekStart":1}');
+  eq(themeIo.saveAgendaMinDays(1, storage), 3, 'clamped low');
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":3,"weekStart":1}');
+  eq(themeIo.saveAgendaWeekStart(0, storage), 0);
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":3,"weekStart":0}');
+  eq(themeIo.readStoredAgendaWeekStart(storage), 0);
+  eq(themeIo.saveAgendaMinDays(9, storage), 9);
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":9,"weekStart":0}', 'saving days keeps the chosen week start');
+  eq(themeIo.saveAgendaWeekStart('Wednesday', storage), 3);
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":9,"weekStart":3}', 'saving week start keeps the chosen min days');
+  eq(themeIo.saveAgendaWeekStart(99, storage), 1, 'invalid week start falls back to Monday');
+  eq(storage.getItem('time-manager:settings:agenda'), '{"minDays":9,"weekStart":1}');
+});
+
+test('theme / io', 'readStoredAgendaMinDays tolerates legacy plain numbers and malformed JSON', () => {
+  eq(themeIo.readStoredAgendaMinDays(createFakeStorage({ 'time-manager:settings:agenda': '6' })), 6);
+  eq(themeIo.readStoredAgendaMinDays(createFakeStorage({ 'time-manager:settings:agenda': ' 11 ' })), 11);
+  eq(themeIo.readStoredAgendaMinDays(createFakeStorage({ 'time-manager:settings:agenda': '{"minDays":"7"}' })), 7);
+  eq(themeIo.readStoredAgendaMinDays(createFakeStorage({ 'time-manager:settings:agenda': '{"agendaMinDays":9}' })), 9);
+  eq(themeIo.readStoredAgendaWeekStart(createFakeStorage({ 'time-manager:settings:agenda': '{"minDays":7,"weekStart":0}' })), 0);
+  eq(themeIo.readStoredAgendaWeekStart(createFakeStorage({ 'time-manager:settings:agenda': '{"startOfWeek":"Saturday"}' })), 6);
+  eq(themeIo.readStoredAgendaWeekStart(createFakeStorage({ 'time-manager:settings:agenda': '{"weekStart":99}' })), 1);
+  eq(themeIo.readStoredAgendaWeekStart(createFakeStorage({ 'time-manager:settings:agenda': '6' })), 1,
+    'legacy plain number only defines min days');
+  for (const raw of ['', '   ', '{bad json', '[]', '{}', '{"minDays":"abc"}', '{"minDays":99}', 'neon']) {
+    const storage = createFakeStorage({ 'time-manager:settings:agenda': raw });
+    const expected = raw === '{"minDays":99}' ? 14 : 3;
+    eq(themeIo.readStoredAgendaMinDays(storage), expected, `raw ${raw}`);
+    eq(themeIo.readStoredAgendaWeekStart(storage), 1, `week start raw ${raw}`);
+  }
+  eq(themeIo.saveAgendaMinDays(7, { setItem() { throw new Error('quota'); } }), 7, 'hostile storage still returns value');
+  eq(themeIo.saveAgendaMinDays(7, null), 7);
+});
+
 
 __section('theme / ui');
 
@@ -9785,7 +12074,7 @@ test('theme / ui', 'padding section renders a 70-130 slider with readout and sca
     deepEq(labels, ['Compact', 'Balanced', 'Roomy']);
     eq(section.querySelector('.style-section-note'), null, 'padding blurb removed');
     eq(section.textContent.includes('spacing unit'), false, 'no explanatory filler');
-    eq(qa(doc, '.style-section').length, 3);
+    eq(qa(doc, '.style-section').length, 4);
   });
 });
 
@@ -9925,11 +12214,12 @@ test('theme / ui', 'Style button opens the Settings panel with stacked style con
     eq(qa(doc, '.style-step').length, 0, 'no step pills');
     eq(qa(doc, '.style-panel-controls').length, 0, 'no step controls');
     eq(qa(doc, '[data-step-action]').length, 0, 'no next/back/done buttons');
-    eq(qa(doc, '.style-section').length, 3, 'all option sections stack in the same modal');
+    eq(qa(doc, '.style-section').length, 4, 'all option sections stack in the same modal');
     const sections = qa(doc, '.style-section');
     includes(sections[0].querySelector('.style-section-title').textContent, 'Colour palette');
     includes(sections[1].querySelector('.style-section-title').textContent, 'Corner roundness');
     includes(sections[2].querySelector('.style-section-title').textContent, 'Padding');
+    includes(sections[3].querySelector('.style-section-title').textContent, 'Minimum agenda days');
   });
 });
 
@@ -10615,7 +12905,9 @@ test('theme / ui', 'ui/theme exports the single-modal picker API', async () => {
   await withApp({}, async (h) => {
     const mod = await import(h.moduleUrl('src/ui/theme.js'));
     for (const name of ['initTheme', 'applyTheme', 'renderStylePanel', 'renderSettingsPanel',
-      'selectSettingsTab', 'getActiveTheme', 'selectPalette', 'selectStyling', 'selectPadding',
+      'selectSettingsTab', 'getActiveTheme', 'getAgendaMinDays', 'selectAgendaMinDays',
+      'getAgendaWeekStart', 'selectAgendaWeekStart',
+      'selectPalette', 'selectStyling', 'selectPadding',
       'selectTheme', 'cyclePalette', 'cycleStyling', 'cycleTheme', 'openStylePicker',
       'openSettingsPanel', 'openProfileSettings']) {
       eq(typeof mod[name], 'function', `${name} exported`);
@@ -10775,6 +13067,141 @@ test('theme / ui', 'cyclePalette, cycleStyling and cycleTheme work without openi
   });
 });
 
+test('theme / ui', 'minimum agenda days chooser defaults to 3, persists and resizes the agenda', async () => {
+  let saved = null;
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    eq(mod.getAgendaMinDays(), 3, 'default minimum is 3 days');
+    eq(qa(doc, '.agenda-cell').length, 288, 'agenda starts with three days');
+    openStylePickerIn(h);
+    const section = doc.querySelector('.style-section-agenda');
+    ok(section, 'agenda days section present');
+    eq(section.querySelector('.style-section-title').textContent, 'Minimum agenda days');
+    const select = doc.querySelector('[data-agenda-days-select]');
+    ok(select, 'select present');
+    eq(select.id, 'style-agenda-days-select');
+    eq(select.getAttribute('aria-label'), 'Minimum agenda days');
+    deepEq([...select.querySelectorAll('option')].map((o) => o.getAttribute('value')), ['3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14']);
+    eq(select.value, '3');
+    const output = doc.getElementById('style-agenda-days-value');
+    eq(output.textContent, '3 days');
+    eq(output.getAttribute('for'), 'style-agenda-days-select');
+    select.value = '5';
+    fireEvent(select, 'change');
+    await h.settle(20);
+    eq(mod.getAgendaMinDays(), 5);
+    eq(output.textContent, '5 days');
+    eq(h.storage.getItem('time-manager:settings:agenda'), '{"minDays":5,"weekStart":1}');
+    eq(qa(doc, '.agenda-cell').length, 480, 'agenda expands to five days x 96 slots');
+    eq(qa(doc, '.agenda-date-header').length, 5, 'five date headers rendered');
+    saved = h.storage.toObject();
+  });
+  await withApp({ storage: saved }, async (h) => {
+    const doc = h.document;
+    ok(doc, 'reloaded app booted');
+    eq(qa(doc, '.agenda-cell').length, 480, 'stored minimum applies on the next boot');
+    openStylePickerIn(h);
+    const select = doc.querySelector('[data-agenda-days-select]');
+    eq(select.value, '5', 'chooser reflects the stored minimum');
+    eq(doc.getElementById('style-agenda-days-value').textContent, '5 days');
+  });
+});
+
+test('theme / ui', 'selectAgendaMinDays normalizes, updates the readout and honors persist:false', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    openStylePickerIn(h);
+    eq(mod.selectAgendaMinDays(99, { persist: false }), 14, 'clamped to 14');
+    await h.settle(20);
+    eq(mod.getAgendaMinDays(), 14);
+    eq(doc.getElementById('style-agenda-days-value').textContent, '14 days');
+    eq(doc.querySelector('[data-agenda-days-select]').value, '14');
+    eq(qa(doc, '.agenda-date-header').length, 14);
+    eq(qa(doc, '.agenda-cell').length, 1344);
+    eq(h.storage.getItem('time-manager:settings:agenda'), null, 'persist:false skips write');
+    eq(mod.selectAgendaMinDays(1), 3, 'clamped to 3');
+    await h.settle(20);
+    eq(h.storage.getItem('time-manager:settings:agenda'), '{"minDays":3,"weekStart":1}');
+    eq(qa(doc, '.agenda-cell').length, 288);
+  });
+});
+
+test('theme / ui', 'start of the week chooser draws a thicker boundary before the chosen day and persists locally', async () => {
+  const sundayNow = new Date(2026, 2, 8, 10, 0, 0).getTime();
+  const sundayScale = { s1: { id: 's1', name: 'Daily', duration: 1, start: new Date(2026, 2, 8).toISOString() } };
+  let saved = null;
+  await withApp({ now: sundayNow, storage: seedLocal({ scales: sundayScale }) }, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    eq(mod.getAgendaWeekStart(), 1, 'week starts on Monday by default');
+    const headers = () => qa(doc, '.agenda-date-header');
+    eq(headers().length, 3);
+    eq(headers()[0].textContent.startsWith('Sun'), true, 'visible window starts on Sunday');
+    eq(headers()[0].classList.contains('agenda-week-start'), false, 'first column has no interior boundary');
+    eq(headers()[1].classList.contains('agenda-week-start'), true, 'Monday gets the week boundary');
+    eq(headers()[1].dataset.weekStart, '1');
+    eq(headers()[2].classList.contains('agenda-week-start'), false);
+    const boundaryCells = qa(doc, '.agenda-cell.agenda-week-start');
+    eq(boundaryCells.length, 96, 'all 96 cells of the boundary day are marked');
+    eq(boundaryCells.every((cell) => cell.dataset.day === '1' && cell.dataset.weekStart === '1'), true);
+
+    openStylePickerIn(h);
+    const select = doc.querySelector('[data-agenda-week-start-select]');
+    ok(select, 'week start select present');
+    eq(select.id, 'style-agenda-week-start-select');
+    eq(select.getAttribute('aria-label'), 'Start of the week');
+    deepEq([...select.querySelectorAll('option')].map((o) => o.getAttribute('value')),
+      ['1', '2', '3', '4', '5', '6', '0']);
+    deepEq([...select.querySelectorAll('option')].map((o) => o.textContent),
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
+    eq(select.value, '1');
+    const output = doc.getElementById('style-agenda-week-start-value');
+    eq(output.textContent, 'Monday');
+    eq(output.getAttribute('for'), 'style-agenda-week-start-select');
+    includes(doc.querySelector('.style-section-agenda').textContent, 'Start of the week');
+
+    select.value = '0';
+    fireEvent(select, 'change');
+    await h.settle(20);
+    eq(mod.getAgendaWeekStart(), 0);
+    eq(output.textContent, 'Sunday');
+    eq(h.storage.getItem('time-manager:settings:agenda'), '{"minDays":3,"weekStart":0}');
+    eq(qa(doc, '.agenda-week-start').length, 0, 'no interior boundary when Sunday is the first column');
+
+    click(doc.querySelector('[data-action="shift-prev"]'));
+    await h.settle(20);
+    eq(headers()[0].textContent.startsWith('Sat'), true, 'previous day added before Sunday');
+    eq(headers()[0].classList.contains('agenda-week-start'), false);
+    eq(headers()[1].classList.contains('agenda-week-start'), true, 'Sunday column begins the new week');
+    eq(headers()[1].dataset.weekStart, '1');
+    eq(qa(doc, '.agenda-cell.agenda-week-start').length, 96, 'Sunday cells carry the boundary');
+    eq(qa(doc, '.agenda-cell.agenda-week-start').every((cell) => cell.dataset.day === '1'), true);
+    saved = h.storage.toObject();
+  });
+
+  await withApp({ now: sundayNow, storage: saved }, async (h) => {
+    const doc = h.document;
+    const mod = await import(h.moduleUrl('src/ui/theme.js'));
+    eq(mod.getAgendaWeekStart(), 0, 'stored week start applies on the next boot');
+    openStylePickerIn(h);
+    eq(doc.querySelector('[data-agenda-week-start-select]').value, '0');
+    eq(doc.getElementById('style-agenda-week-start-value').textContent, 'Sunday');
+    click(doc.getElementById('btn-submit'));
+    await h.settle(2);
+    click(doc.getElementById('btn-new-event'));
+    await h.settle(2);
+    const input = doc.getElementById('event-start-date');
+    click(input);
+    const popover = input.closest('[data-date-field]').querySelector('[data-date-popover]');
+    eq(qa(popover, '.date-picker-weekdays span').map((el) => el.textContent).join(' '),
+      'Sun Mon Tue Wed Thu Fri Sat', 'date picker starts on the chosen week day');
+    eq(qa(popover, '.date-picker-day')[0].dataset.date, '2026-03-01',
+      'first calendar cell is the Sunday starting the grid');
+  });
+});
+
 test('theme / ui', 'renderStylePanel renders palette cards and the styling slider with no step controls', async () => {
   await withApp({}, async (h) => {
     const mod = await import(h.moduleUrl('src/ui/theme.js'));
@@ -10823,6 +13250,19 @@ test('theme / ui', 'renderStylePanel renders palette cards and the styling slide
     includes(html, 'Compact');
     includes(html, 'Balanced');
     includes(html, 'Roomy');
+    includes(html, 'class="style-section style-section-agenda"');
+    includes(html, 'id="style-agenda-days-select"');
+    includes(html, 'data-agenda-days-select');
+    includes(html, 'id="style-agenda-days-value"');
+    includes(html, 'Minimum agenda days');
+    includes(html, '>3 days</option>');
+    includes(html, 'value="14"');
+    includes(html, 'Start of the week');
+    includes(html, 'id="style-agenda-week-start-select"');
+    includes(html, 'data-agenda-week-start-select');
+    includes(html, 'id="style-agenda-week-start-value"');
+    includes(html, '>Monday</option>');
+    includes(html, 'value="0"');
     eq(html.includes('data-step-action='), false, 'no step navigation buttons');
     eq(html.includes('style-steps'), false, 'no step indicators');
     eq(html.includes('style-grid-styles'), false, 'no styling card grid');
@@ -10840,6 +13280,7 @@ test('theme / ui', 'renderStylePanel renders palette cards and the styling slide
     eq(html.includes('style-preview-style-'), false, 'no roundness preview icon markup');
     ok(html.indexOf('data-color-id=') < html.indexOf('data-styling-slider'), 'palettes section comes before styling section');
     ok(html.indexOf('data-styling-slider') < html.indexOf('data-padding-slider'), 'padding section comes after styling section');
+    ok(html.indexOf('data-padding-slider') < html.indexOf('data-agenda-days-select'), 'agenda days section comes after padding section');
   });
 });
 
@@ -11384,6 +13825,13 @@ test('themes / css', 'Grey palette root defines the neutral surfaces and blue ac
   includes(PALETTE_CSS, 'html[data-color="grey"] .btn-primary');
 });
 
+test('themes / css', 'grey header color only targets non-primary buttons so Save progress stays white on blue', () => {
+  includes(PALETTE_CSS, 'html[data-color="grey"] header .btn:not(.btn-primary) {');
+  eq(PALETTE_CSS.includes('html[data-color="grey"] header .btn {'), false,
+    'header selector does not override the primary button text color');
+  includes(cssRule(PALETTE_CSS, 'html[data-color="grey"] .btn-primary'), 'color: #ffffff');
+});
+
 test('themes / css', 'Dark blue palette root defines the navy surfaces and blue accent', () => {
   const root = cssRule(PALETTE_CSS, 'html[data-color="dark-blue"]');
   includes(root, '--background1: #0f172a');
@@ -11697,6 +14145,7 @@ test('themes / css', 'settings, account and style picker surfaces follow the sha
   for (const selector of [
     'html[data-style] .style-option',
     'html[data-style] .style-section-padding',
+    'html[data-style] .style-section-agenda',
     'html[data-style] .style-section-styling',
     'html[data-style] .account-card',
     previewSelector,
@@ -11960,6 +14409,13 @@ test('polish / css', 'polish rules are appended after the Friends styles so base
   const friendsPos = STYLE_CSS.indexOf('/* --- Friends panel');
   ok(polishPos > friendsPos, 'polish section after Friends section');
   ok(polishPos > STYLE_CSS.indexOf('.friend-streak.streak-badge.active.completed::after'), 'polish is at the end');
+});
+
+test('polish / css', 'agenda hover expansion is suspended while a brush drag is active', () => {
+  const rule = STYLE_CSS.match(/#agenda-table\.agenda-dragging \.agenda-cell,\s*#agenda-table\.agenda-dragging \.agenda-cell:hover\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'height: 0.5rem');
+  includes(rule, 'z-index: auto');
+  includes(rule, 'transition: none');
 });
 
 test('polish / css', 'buttons remove the mobile tap highlight', () => {

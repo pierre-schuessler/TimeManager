@@ -7,6 +7,7 @@ import { dayKeyForDate, slotKeyForIso } from "../core/agenda.js";
 import { normalizeScales, normalizeTasks } from "../core/tasks.js";
 import { pruneLeadingZeroStats } from "../core/stats.js";
 import { normalizeTheme } from "../core/theme.js";
+import { normalizeEvent, normalizeEvents } from "../core/events.js";
 import {
   THEME_STORAGE_KEY,
   LEGACY_THEME_STORAGE_KEY,
@@ -15,7 +16,7 @@ import {
 } from "./theme.js";
 
 export const V2_PREFIX = "time-manager:v2:";
-export const SECTIONS = ["timeScales", "tasks", "agenda", "statistics", "theme"];
+export const SECTIONS = ["timeScales", "tasks", "agenda", "events", "statistics", "theme"];
 
 const keyFor = (section) =>
   section === "theme" ? THEME_STORAGE_KEY : `${V2_PREFIX}${section}`;
@@ -213,6 +214,7 @@ export function createLocalBackend({ storage } = {}) {
   async function loadSection(section) {
     if (section === "agenda") return agendaTree();
     if (section === "theme") return readThemeSection();
+    if (section === "events") return normalizeEvents(readSectionRaw("events"));
     const data = readSectionRaw(section);
     if (section === "tasks" && data) return cleanTasksPreserveIds(data);
     return data ?? {};
@@ -231,6 +233,10 @@ export function createLocalBackend({ storage } = {}) {
     }
     if (section === "tasks") {
       writeSection("tasks", cleanTasks(data || {}));
+      return;
+    }
+    if (section === "events") {
+      writeSection("events", normalizeEvents(data || {}));
       return;
     }
     if (section === "theme") {
@@ -313,7 +319,38 @@ export function createLocalBackend({ storage } = {}) {
     if (dayMap && Object.keys(dayMap).length) writeAgendaDays(dayMap);
   }
 
+  async function saveEvent(event) {
+    const normalized = normalizeEvent(event);
+    if (!normalized) return;
+    const events = normalizeEvents(readSectionRaw("events"));
+    events[normalized.id] = normalized;
+    writeSection("events", events);
+  }
+
+  async function deleteEvent(id) {
+    if (!id) return;
+    const events = normalizeEvents(readSectionRaw("events"));
+    if (!(id in events)) return;
+    delete events[id];
+    writeSection("events", events);
+  }
+
+  async function ensureEventIndex() {
+    // Local storage keeps one events blob; there is no day index to migrate.
+    return false;
+  }
+
   function watchSection() {
+    // Same-tab local writes flow through the store cache; nothing to watch.
+    return () => {};
+  }
+
+  function watchEventDay() {
+    // Same-tab local writes flow through the store cache; nothing to watch.
+    return () => {};
+  }
+
+  function watchEvent() {
     // Same-tab local writes flow through the store cache; nothing to watch.
     return () => {};
   }
@@ -329,6 +366,7 @@ export function createLocalBackend({ storage } = {}) {
       tasks: (await loadSection("tasks")) || {},
       statistics: (await loadSection("statistics")) || {},
       agenda: agendaTree(),
+      events: normalizeEvents(readSectionRaw("events")),
       theme: readThemeSection(),
     };
   }
@@ -350,7 +388,12 @@ export function createLocalBackend({ storage } = {}) {
     loadAgendaDay,
     saveAgendaDays,
     saveTaskAndAgendaDays,
+    saveEvent,
+    deleteEvent,
+    ensureEventIndex,
     watchSection,
+    watchEventDay,
+    watchEvent,
     watchAgendaDay,
     snapshot,
     wipe,

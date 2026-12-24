@@ -12,6 +12,38 @@ export const PADDING_MIN = 70;
 export const PADDING_MAX = 130;
 export const PADDING_STEP = 5;
 export const DEFAULT_PADDING = 100;
+export const DEFAULT_AGENDA_MIN_DAYS = 3;
+export const AGENDA_MIN_DAYS_MIN = 3;
+export const AGENDA_MIN_DAYS_MAX = 14;
+export const AGENDA_MIN_DAYS_OPTIONS = Object.freeze(
+  Array.from(
+    { length: AGENDA_MIN_DAYS_MAX - AGENDA_MIN_DAYS_MIN + 1 },
+    (_, index) => AGENDA_MIN_DAYS_MIN + index
+  )
+);
+
+// Day values follow Date#getDay(): 0 = Sunday ... 6 = Saturday. Monday
+// remains the default to match the date picker's existing week layout.
+export const DEFAULT_AGENDA_WEEK_START = 1;
+export const AGENDA_WEEK_START_OPTIONS = Object.freeze([
+  Object.freeze({ value: 1, name: "Monday" }),
+  Object.freeze({ value: 2, name: "Tuesday" }),
+  Object.freeze({ value: 3, name: "Wednesday" }),
+  Object.freeze({ value: 4, name: "Thursday" }),
+  Object.freeze({ value: 5, name: "Friday" }),
+  Object.freeze({ value: 6, name: "Saturday" }),
+  Object.freeze({ value: 0, name: "Sunday" }),
+]);
+
+const AGENDA_WEEK_START_ALIASES = Object.freeze({
+  sun: 0, sunday: 0,
+  mon: 1, monday: 1,
+  tue: 2, tues: 2, tuesday: 2,
+  wed: 3, wednesday: 3,
+  thu: 4, thur: 4, thurs: 4, thursday: 4,
+  fri: 5, friday: 5,
+  sat: 6, saturday: 6,
+});
 
 export const PALETTES = Object.freeze([
   Object.freeze({
@@ -171,6 +203,32 @@ export function normalizePadding(value) {
   const clamped = Math.min(PADDING_MAX, Math.max(PADDING_MIN, parsed));
   const steps = Math.round((clamped - PADDING_MIN) / PADDING_STEP);
   return PADDING_MIN + steps * PADDING_STEP;
+}
+
+export function normalizeAgendaMinDays(value) {
+  const parsed = cleanNumber(value);
+  if (parsed === null) return DEFAULT_AGENDA_MIN_DAYS;
+  return Math.min(AGENDA_MIN_DAYS_MAX, Math.max(AGENDA_MIN_DAYS_MIN, Math.round(parsed)));
+}
+
+export function normalizeAgendaWeekStart(value) {
+  if (typeof value === "string") {
+    const key = cleanKey(value);
+    if (Object.prototype.hasOwnProperty.call(AGENDA_WEEK_START_ALIASES, key)) {
+      return AGENDA_WEEK_START_ALIASES[key];
+    }
+  }
+  const parsed = cleanNumber(value);
+  if (parsed === null) return DEFAULT_AGENDA_WEEK_START;
+  const rounded = Math.round(parsed);
+  if (rounded < 0 || rounded > 6) return DEFAULT_AGENDA_WEEK_START;
+  return rounded;
+}
+
+export function agendaWeekStartName(value) {
+  const normalized = normalizeAgendaWeekStart(value);
+  return AGENDA_WEEK_START_OPTIONS.find((option) => option.value === normalized)?.name
+    || "Monday";
 }
 
 export function normalizeTheme(value) {

@@ -23,6 +23,7 @@ export const app = {
   // agenda view
   agendaOffsetDays: 0,
   agendaMode: "busy",
+  agendaWeekStart: 1,
   isEditingAgenda: false,
   isTimeScaleDetailsVisible: false,
   previewAgenda: null,

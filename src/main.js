@@ -271,7 +271,8 @@ async function boot() {
       else updateTasksRender();
       if (structural.timeScales) renderTimeScales();
       else updateTimeScalesRender();
-      updateAgendaRender();
+      if (structural.events || structural.tasks || structural.timeScales) renderAgenda();
+      else updateAgendaRender();
       return;
     }
     renderEverything();
@@ -315,11 +316,24 @@ async function boot() {
 }
 
 if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  const serviceWorker = navigator.serviceWorker;
   const serviceWorkerUrl = new URL("../service-worker.js", import.meta.url);
   const appScope = new URL("../", import.meta.url);
-  navigator.serviceWorker.register(serviceWorkerUrl, { scope: appScope.pathname }).catch((error) => {
+  const hadController = Boolean(serviceWorker.controller);
+  serviceWorker.register(serviceWorkerUrl, {
+    scope: appScope.pathname,
+    updateViaCache: "none",
+  }).catch((error) => {
     console.error("Service worker registration failed:", error);
   });
+  if (hadController) {
+    let reloadedForUpdate = false;
+    serviceWorker.addEventListener?.("controllerchange", () => {
+      if (reloadedForUpdate) return;
+      reloadedForUpdate = true;
+      location.reload();
+    });
+  }
 }
 
 boot().catch((error) => {

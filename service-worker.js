@@ -1,4 +1,4 @@
-const CACHE_NAME = "time-manager-shell-v6";
+const CACHE_NAME = "time-manager-shell-v34";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -19,6 +19,7 @@ const APP_SHELL = [
   "./src/core/agenda.js",
   "./src/core/dates.js",
   "./src/core/duration.js",
+  "./src/core/events.js",
   "./src/core/friends.js",
   "./src/core/qr.js",
   "./src/core/stats.js",
@@ -42,6 +43,7 @@ const APP_SHELL = [
   "./src/ui/friends.js",
   "./src/ui/header.js",
   "./src/ui/help.js",
+  "./src/ui/inputs.js",
   "./src/ui/modal.js",
   "./src/ui/scales.js",
   "./src/ui/statistics.js",
@@ -70,6 +72,17 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function revalidatedRequest(request) {
+  // Navigation requests cannot be re-created; all other same-origin GETs
+  // bypass the browser HTTP cache so a reload picks up the newest modules.
+  if (request.mode === "navigate") return request;
+  try {
+    return new Request(request, { cache: "no-store" });
+  } catch {
+    return request;
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const requestUrl = new URL(request.url);
@@ -77,7 +90,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || requestUrl.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(request).catch(async (networkError) => {
+    fetch(revalidatedRequest(request)).catch(async (networkError) => {
       const cachedResponse = await caches.match(request);
       if (cachedResponse) return cachedResponse;
 

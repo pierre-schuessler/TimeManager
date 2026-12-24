@@ -557,6 +557,38 @@ body {
     color: var(--text-muted);
 }
 
+/* Minimum agenda days: a plain chooser for the shortest agenda window. */
+.style-section-agenda {
+    padding: calc(var(--pad-unit) * 3.75) calc(var(--pad-unit) * 4.25);
+    border: 1px solid var(--border-light);
+    border-radius: 0.75rem;
+    background: var(--background2);
+}
+
+.style-agenda-days-value {
+    font-size: 0.84rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary);
+}
+
+.style-agenda-days-select,
+.style-agenda-week-start-select {
+    width: 100%;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.style-agenda-week-start-value {
+    font-size: 0.84rem;
+    font-weight: 800;
+    color: var(--primary);
+}
+
+.style-week-start-head {
+    margin-top: calc(var(--pad-unit) * 1.5);
+}
+
 /* Corner roundness slider: a continuous track with magnetic detents and tick
    marks at the five presets. Moving it restyles the page's border radii live. */
 .style-section-styling {
@@ -766,7 +798,7 @@ html[data-color="grey"] .btn:active {
     transform: translateY(1px) scale(0.985);
 }
 
-html[data-color="grey"] header .btn {
+html[data-color="grey"] header .btn:not(.btn-primary) {
     border: 1px solid transparent;
     color: #334155;
 }
@@ -3230,6 +3262,7 @@ html[data-style] .modal-content {
    the rest of the app, so each styling keeps the whole settings modal consistent. */
 html[data-style] .style-option,
 html[data-style] .style-section-padding,
+html[data-style] .style-section-agenda,
 html[data-style] .style-section-styling,
 html[data-style] .account-card,
 html[data-style] .style-option-preview {
@@ -3634,4 +3667,18 @@ html[data-color][data-style] .friend-task .task-progress-list > .task-progress-r
         grid-template-columns: minmax(0, 1fr);
         order: 2;
     }
+}
+
+/* Destructive actions stay red in every palette, even where the palette's
+   general .btn rule paints buttons white (forest green, plum) or dark blue. */
+html[data-color] .btn-danger {
+    border: 1px solid #b91c1c;
+    background-color: #dc2626;
+    color: #ffffff;
+}
+
+html[data-color] .btn-danger:hover {
+    border-color: #991b1b;
+    background-color: #b91c1c;
+    color: #ffffff;
 }
