@@ -93,8 +93,9 @@ const getCellBgStyles = (busy, totalSecondsWorked, requiredMs = 0, compactLeft =
   const requiredPercent = Math.min(100, Math.max(0, (requiredMs / 900000) * 100));
   const greenColor = `rgb(76, 255, 80)`;
   const requiredColor = `hsla(30, 100%, 50%, 0.51)`;
-  // When a calendar event overlays the cell, keep busy/work visuals in the
-  // left half so they stay readable beside (not under) the opaque event block.
+  // When a calendar event overlays the cell, keep work visuals in the left
+  // half so they stay readable beside the opaque event block. Busy cells stay
+  // fully coloured so the slot never turns white around or behind an event.
   const area = (layer) => (compactLeft ? `${layer} left top / ${EVENT_ZONE_COMPACT} 100% no-repeat` : layer);
   const requiredBackground = requiredPercent > 0
     ? area(`linear-gradient(to top, ${requiredColor} 0%, ${requiredColor} ${requiredPercent}%, transparent ${requiredPercent}%, transparent 100%)`)
@@ -104,18 +105,13 @@ const getCellBgStyles = (busy, totalSecondsWorked, requiredMs = 0, compactLeft =
     const sidePercentage = (100 - workPercentage) / 2;
     const stripes = area(`repeating-linear-gradient(45deg, rgba(240, 128, 128, 0.8) 0px, rgba(240, 128, 128, 0.8) 8px, transparent 8px, transparent 16px)`);
     const workLayer = area(`linear-gradient(90deg, lightcoral 0%, lightcoral ${sidePercentage}%, ${greenColor} ${sidePercentage}%, ${greenColor} ${sidePercentage + workPercentage}%, lightcoral ${sidePercentage + workPercentage}%, lightcoral 100%)`);
+    const busyBase = compactLeft ? ", linear-gradient(lightcoral, lightcoral)" : "";
     return {
-      background: `${stripes}, ${workLayer}`,
+      background: `${stripes}, ${workLayer}${busyBase}`,
       backgroundColor: "",
     };
   }
   if (busy) {
-    if (compactLeft) {
-      return {
-        background: area("linear-gradient(90deg, lightcoral 0%, lightcoral 100%)"),
-        backgroundColor: "transparent",
-      };
-    }
     return { background: "", backgroundColor: "lightcoral" };
   }
   if (hasWork) {

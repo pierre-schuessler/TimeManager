@@ -6515,8 +6515,8 @@ test('e2e / agenda', 'multiple same-day events collapse into compact bars that e
     const workCovered = cells.find((c) => c.dataset.iso === localIso(h, 9, 15));
     const busyFree = cells.find((c) => c.dataset.iso === localIso(h, 11, 0));
     const workFree = cells.find((c) => c.dataset.iso === localIso(h, 11, 15));
-    includes(busyCovered.style.background, '50% 100%', 'busy covered cell compacted left');
-    includes(busyCovered.style.background, 'lightcoral', 'busy color kept in left half');
+    eq(busyCovered.style.background, '', 'busy covered cell is not split into a left-half strip');
+    eq(busyCovered.style.backgroundColor, 'lightcoral', 'busy color fills the whole slot behind the event');
     includes(workCovered.style.background, '50% 100%', 'work covered cell compacted left');
     includes(workCovered.style.background, 'rgb(76, 255, 80)', 'logged work kept in left half');
     eq(busyFree.style.backgroundColor, 'lightcoral', 'uncovered busy cell unchanged');
