@@ -63,7 +63,7 @@ export function renderTaskProgressList(task, firstRender = false, inFocusedView 
         aria-expanded="${groupExpanded}">
         <span class="task-progress-expanded-content">
           <span class="task-progress-title">${escapeHtml(scale.name)}</span>
-          <span class="progress-bar task-progress-bar" data-progress="${circleProgress / 100}">
+          <span class="progress-bar task-progress-bar" data-progress="${circleProgress / 100}" data-indicator-percent="${progress}" data-indicator-label="${escapeHtml(indicatorLabel)}">
             <span class="progress-bar-fill" style="width: ${Math.min(progress, 100)}%;"></span>
             <svg class="progress-morph-shape" aria-hidden="true" focusable="false" preserveAspectRatio="none">
               <path class="progress-morph-track" fill-rule="evenodd"></path>

@@ -125,9 +125,13 @@ export function getWorkableTimeBetween(startMs, endMs, agendaData) {
   const slotDurationMs = 15 * 60 * 1000;
   let busyTimeMs = 0;
 
-  Object.values(agendaData || {}).forEach((block) => {
-    if (block && block.busy && block.iso) {
-      const blockStartMs = new Date(block.iso).getTime();
+  Object.entries(agendaData || {}).forEach(([key, block]) => {
+    if (block && block.busy) {
+      // Flat maps carry the slot's ISO instant as the KEY (see
+      // flattenAgendaDays); legacy v1 blocks also embed it as `block.iso`.
+      // Accept either — requiring `block.iso` made every normally-loaded
+      // busy slot invisible here, so workable time was always the raw span.
+      const blockStartMs = new Date(block.iso || key).getTime();
       const blockEndMs = blockStartMs + slotDurationMs;
       if (blockEndMs > startMs && blockStartMs < endMs) {
         busyTimeMs += Math.min(endMs, blockEndMs) - Math.max(startMs, blockStartMs);

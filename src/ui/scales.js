@@ -46,6 +46,54 @@ function loadedAgendaFlat() {
   return days ? flattenAgendaDays(days) : {};
 }
 
+// Days needed for workable/free-time math: from the earliest scale start
+// through the latest cycle end, plus a trailing day of slack. The agenda
+// view only lazy-loads its *visible* window, which can lag the union of the
+// scale windows (e.g. a scale that started earlier, or was shifted) — days
+// outside the loaded window then count as fully free, so a day renders as
+// 24 workable hours no matter what is busy. Ensure those days are loaded
+// before computing; once cached, `ensureAgendaRange` is a no-op lookup, so
+// the per-second refresh stays cheap.
+const agendaDayKey = (d) => `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+
+function agendaRangeForScales() {
+  const scales = Object.values(scalesMap());
+  if (!scales.length) return null;
+  const now = Date.now();
+  let fromMs = Infinity;
+  let toMs = -Infinity;
+  for (const scale of scales) {
+    const startMs = new Date(scale.start).getTime();
+    if (Number.isFinite(startMs)) fromMs = Math.min(fromMs, startMs);
+    const endMs = getCalendarDurationEnd(scale.start, Number(scale.duration) || 0);
+    if (Number.isFinite(endMs)) toMs = Math.max(toMs, endMs);
+  }
+  if (!Number.isFinite(fromMs)) fromMs = now;
+  if (!Number.isFinite(toMs)) toMs = now;
+  const from = new Date(fromMs);
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(Math.max(toMs, now));
+  to.setHours(0, 0, 0, 0);
+  to.setDate(to.getDate() + 1);
+  return { fromDash: agendaDayKey(from).replaceAll("/", "-"), toDash: agendaDayKey(to).replaceAll("/", "-") };
+}
+
+let ensuredScaleAgendaRange = null;
+let scaleAgendaLoadPromise = null;
+async function ensureScaleAgendaLoaded() {
+  if (app.previewAgenda || !app.store?.ensureAgendaRange) return;
+  const range = agendaRangeForScales();
+  if (!range) return;
+  const key = `${range.fromDash}..${range.toDash}`;
+  if (ensuredScaleAgendaRange === key) return;
+  if (scaleAgendaLoadPromise) return scaleAgendaLoadPromise;
+  scaleAgendaLoadPromise = app.store.ensureAgendaRange(range.fromDash, range.toDash)
+    .then(() => { ensuredScaleAgendaRange = key; })
+    .catch(() => { /* leave unmarked so the next refresh retries */ })
+    .finally(() => { scaleAgendaLoadPromise = null; });
+  return scaleAgendaLoadPromise;
+}
+
 // The running task's stored elapsed only updates once per timer tick (rounded
 // to whole seconds), while workable time shrinks continuously with the wall
 // clock. For free-time math both must be sampled at the same instant, so use
@@ -174,6 +222,26 @@ export function toggleDetails() {
 }
 
 export function updateTimeScalesRender(agendaData = null) {
+  // Load the agenda days the scales span first so busy slots outside the
+  // agenda view's visible window are not silently treated as free. Explicit
+  // `agendaData` (e.g. a brush preview) skips the load entirely; callers
+  // without it get a render now from whatever is already loaded (so the
+  // per-second refresh never stalls painting) plus a corrected re-render
+  // once the missing days arrive.
+  if (agendaData) {
+    updateTimeScalesRenderSync(agendaData);
+    return;
+  }
+  const range = agendaRangeForScales();
+  const rangeKey = range ? `${range.fromDash}..${range.toDash}` : null;
+  const missing = !app.previewAgenda && rangeKey && ensuredScaleAgendaRange !== rangeKey;
+  updateTimeScalesRenderSync();
+  if (missing) {
+    ensureScaleAgendaLoaded().then(() => updateTimeScalesRenderSync());
+  }
+}
+
+function updateTimeScalesRenderSync(agendaData = null) {
   checkTimeScaleDone();
   const flat = agendaData || loadedAgendaFlat();
   const nowMs = Date.now();

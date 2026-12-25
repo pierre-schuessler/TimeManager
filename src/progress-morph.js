@@ -319,7 +319,19 @@ export function updateProgressIndicator(bar, percentage, color, labelText = null
   bar.dataset.progress = progress;
   if (color) bar.style.setProperty("--progress-color", color);
   const label = bar.querySelector(".progress-indicator-value");
-  if (label) label.textContent = labelText ?? `${Math.round(progress * 100)}%`;
+  if (label) label.textContent = labelText ?? `${Math.max(0, Math.round(Number(percentage) || 0))}%`;
+  // Remember the uncapped value so re-attaching (which only has the capped
+  // data-progress) can restore the true label instead of clamping to 100%.
+  if (Number.isFinite(Number(percentage)) && Number(percentage) > 0) {
+    bar.dataset.indicatorPercent = Number(percentage);
+  } else {
+    delete bar.dataset.indicatorPercent;
+  }
+  if (labelText != null) {
+    bar.dataset.indicatorLabel = labelText;
+  } else {
+    delete bar.dataset.indicatorLabel;
+  }
   draw(bar);
 }
 
@@ -335,7 +347,12 @@ export function attachProgressHover(container, groupSelector, rootSelector) {
       } catch {
         color = "";
       }
-      updateProgressIndicator(bar, bar.dataset.progress * 100, color);
+      const uncapped = Number(bar.dataset.indicatorPercent);
+      const restorePercent = Number.isFinite(uncapped) && uncapped > 0
+        ? uncapped
+        : bar.dataset.progress * 100;
+      const restoreLabel = bar.dataset.indicatorLabel || null;
+      updateProgressIndicator(bar, restorePercent, color, restoreLabel);
     });
     const root = (rootSelector && group.closest(rootSelector)) || group;
     const doc = group.ownerDocument || (typeof document !== "undefined" ? document : null);

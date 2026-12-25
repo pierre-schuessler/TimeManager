@@ -860,20 +860,66 @@ check('buildTimeAlert: plenty / exactly enough / short / nothing fits', async ()
 });
 
 check('getWorkableTimeBetween subtracts busy 15-minute slots (flat-map input)', async () => {
-  const { getWorkableTimeBetween } = await v2mod('src/core/agenda.js', 'getWorkableTimeBetween');
-  const dayStart = new Date(2026, 0, 1, 0, 0).getTime();
-  const busyAt = (offsetMs) => ({ busy: true, iso: new Date(dayStart + offsetMs).toISOString() });
-  eq(getWorkableTimeBetween(dayStart, dayStart + 3600000, {}), 3600000, 'no busy blocks');
-  eq(getWorkableTimeBetween(dayStart, dayStart + 3600000, { a: busyAt(0) }), 2700000, 'one busy slot');
-  eq(getWorkableTimeBetween(dayStart + 900000, dayStart + 3600000, { a: busyAt(0) }), 2700000, 'partial overlap');
-  const agenda = {
-    idle: { busy: false, iso: new Date(dayStart).toISOString() },
-    later: busyAt(7200000),
-    noIso: { busy: true },
+  const a = await v2mod('src/core/agenda.js', 'getWorkableTimeBetween');
+  const { getWorkableTimeBetween } = a;
+  // REGRESSION GUARD: the app NEVER hands this function a slot with an
+  // embedded `iso` field. The real path is store day nodes ->
+  // flattenAgendaDays(), which keys slots by their ISO instant and copies
+  // the bare { busy, ... } value. An earlier version of this test built
+  // `{ busy: true, iso }` by hand, so it passed while production (which
+  // read only `block.iso`) subtracted nothing and counted 24h/day.
+  // Every busy fixture below is therefore built through flattenAgendaDays
+  // (asserted to carry NO embedded iso) — the genuine production shape.
+  const flatBusyDay = (dayKey, slotKeys) => {
+    const node = {};
+    for (const slot of slotKeys) node[slot] = { busy: true };
+    const flat = a.flattenAgendaDays({ [dayKey]: node });
+    for (const value of Object.values(flat)) {
+      eq(Object.prototype.hasOwnProperty.call(value, 'iso'), false,
+        'fixture carries no embedded iso (production flattenAgendaDays shape)');
+    }
+    return flat;
   };
-  eq(getWorkableTimeBetween(dayStart, dayStart + 3600000, agenda), 3600000, 'outside/idle ignored');
+  const dayStart = new Date(2026, 2, 10, 0, 0).getTime();
+  const hourMs = 3600000;
+  eq(getWorkableTimeBetween(dayStart, dayStart + hourMs, {}), hourMs, 'no busy blocks');
+  // The original failing case: one busy 15-min slot in the first hour.
+  eq(getWorkableTimeBetween(dayStart, dayStart + hourMs, flatBusyDay('2026/03/10', ['00:00'])),
+    hourMs - 900000, 'one flattened busy slot subtracts 15m');
+  // Partial overlap when the window starts mid-slot.
+  eq(getWorkableTimeBetween(dayStart + 900000, dayStart + 3600000, flatBusyDay('2026/03/10', ['00:00'])),
+    2700000 - 0, 'slot ending exactly at window start does not subtract');
+  eq(getWorkableTimeBetween(dayStart + 900000, dayStart + 3600000, flatBusyDay('2026/03/10', ['00:15'])),
+    2700000 - 900000, 'in-window slot subtracts fully');
+  // Sub-slot partial overlap: window starts 7.5 min into the busy slot.
+  eq(getWorkableTimeBetween(dayStart + 450000, dayStart + 3600000, flatBusyDay('2026/03/10', ['00:00'])),
+    3600000 - 450000 - 450000, 'half-overlapping slot subtracts only the overlapped half');
+  // Idle and outside-window busy slots are ignored.
+  const mixed = {
+    ...flatBusyDay('2026/03/10', ['02:00']),
+    ...a.flattenAgendaDays({ '2026/03/10': { '00:00': { busy: false } } }),
+  };
+  eq(getWorkableTimeBetween(dayStart, dayStart + hourMs, mixed), hourMs, 'outside/idle ignored');
+  // The reported symptom, pinned: a whole day of busy slots (96 x 15 min)
+  // must leave ZERO workable hours, not 24.
+  const allSlots = [];
+  for (let h = 0; h < 24; h += 1) for (const m of [0, 15, 30, 45]) {
+    allSlots.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+  }
+  eq(getWorkableTimeBetween(dayStart, dayStart + 86400000, flatBusyDay('2026/03/10', allSlots)),
+    0, 'a fully busy day has 0 workable ms (not 24h)');
+  // 8 busy hours (32 slots) leave exactly 16h.
+  const morning = allSlots.slice(0, 32);
+  eq(getWorkableTimeBetween(dayStart, dayStart + 86400000, flatBusyDay('2026/03/10', morning)),
+    16 * hourMs, '8 busy hours leave exactly 16 workable hours');
   eq(getWorkableTimeBetween(dayStart, dayStart, {}), 0, 'empty span');
   eq(getWorkableTimeBetween(dayStart + 10, dayStart, {}), 0, 'reversed span');
+  // Legacy v1 blocks (timestamp embedded as `iso`, key not a date) still work.
+  const busyAt = (offsetMs) => ({ busy: true, iso: new Date(dayStart + offsetMs).toISOString() });
+  eq(getWorkableTimeBetween(dayStart, dayStart + hourMs, { a: busyAt(0) }), 2700000,
+    'legacy embedded-iso slot still subtracts');
+  eq(getWorkableTimeBetween(dayStart, dayStart + hourMs, { a: { busy: true } }), hourMs,
+    'busy slot with no readable timestamp is skipped, not crashed on');
 });
 
 check('agenda day/slot helpers round-trip ISO <-> YYYY/MM/DD/HH:MM', async () => {
@@ -1283,9 +1329,10 @@ check('simulateWorkAllocation allocates deficits before cycle end and reports re
   const task = { id: 't1', name: 'T', times: { s1: { elapsed: 0, goal: 3600, sessions: 0, targetSessions: 1 } } };
   const scales = { s1: { id: 's1', name: 'Daily', duration: 1, start: midnight.toISOString() } };
   const lastSlotIso = new Date(2026, 2, 10, 23, 0, 0, 0).toISOString().split('.')[0] + 'Z';
+  // Production shape only: flattenAgendaDays output (ISO key, no embedded iso).
   const sim = a.simulateWorkAllocation({
     tasks: { t1: task }, timeScales: scales, nowMs, onlyScaleId: 's1',
-    agendaData: { [lastSlotIso]: { busy: true, iso: lastSlotIso } },
+    agendaData: a.flattenAgendaDays({ '2026/03/10': { '23:00': { busy: true } } }),
   });
   const totalRequired = [...sim.requiredSlotMs.values()].reduce((sum, value) => sum + value, 0);
   eq(totalRequired, 3600000, 'full 1h deficit allocated into non-busy slots');
@@ -1332,13 +1379,13 @@ check('simulateWorkAllocation respects getElapsed, onlyScaleId, horizon cycles a
   eq(future.requiredWorkTodayMs, 3600000, 'future cycle work is not counted as required today');
   eq(future.overflowJobs.length, 0);
 
-  const agendaData = {};
+  const busyNode = {};
   for (let h = 10; h < 24; h += 1) {
     for (const m of [0, 15, 30, 45]) {
-      const iso = new Date(2026, 2, 10, h, m, 0, 0).toISOString().split('.')[0] + 'Z';
-      agendaData[iso] = { busy: true, iso };
+      busyNode[`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`] = { busy: true };
     }
   }
+  const agendaData = a.flattenAgendaDays({ '2026/03/10': busyNode });
   const blocked = a.simulateWorkAllocation({
     tasks: { t1: task }, timeScales: { s1: scales.s1 }, agendaData, nowMs, onlyScaleId: 's1',
   });
@@ -1359,8 +1406,9 @@ check('getScaleFreeTimeMs subtracts required work and busy slots; ended scales a
   const timeScales = { s1: scale };
   const task = { id: 't1', times: { s1: { elapsed: 0, goal: 3600 } } };
   eq(a.getScaleFreeTimeMs(scale, { tasks: { t1: task }, timeScales, nowMs }), 46_800_000, '14h available - 1h goal');
-  const busyIso = new Date(2026, 2, 10, 10, 0, 0, 0).toISOString().split('.')[0] + 'Z';
-  const agendaData = { [busyIso]: { busy: true, iso: busyIso } };
+  // Production shape only (flattenAgendaDays) — see getWorkableTimeBetween
+  // regression guard above. Exact ms assertions: 15 busy minutes = 900_000.
+  const agendaData = a.flattenAgendaDays({ '2026/03/10': { '10:00': { busy: true } } });
   eq(a.getScaleFreeTimeMs(scale, { tasks: { t1: task }, timeScales, agendaData, nowMs }), 45_900_000,
     'one busy slot removes 15m of free time');
   eq(a.getScaleFreeTimeMs(scale, { tasks: { t1: task }, timeScales, agendaData, nowMs, getElapsed: () => 3600 }), 49_500_000,
@@ -1444,8 +1492,12 @@ check('updateProgressIndicator clamps, labels, colours, and draws safely without
   eq(bar.querySelector('.progress-indicator-value').textContent, '42%');
   eq(bar.style.getPropertyValue('--progress-color'), '#ff0000');
   m.updateProgressIndicator(bar, 250, '');
-  eq(Number(bar.dataset.progress), 1, 'clamped high');
-  eq(bar.querySelector('.progress-indicator-value').textContent, '100%');
+  eq(Number(bar.dataset.progress), 1, 'arc clamped high');
+  eq(bar.querySelector('.progress-indicator-value').textContent, '250%', 'label is not capped at 100%');
+  eq(bar.dataset.indicatorPercent, '250', 'uncapped percent remembered for re-attach');
+  eq(bar.dataset.indicatorLabel, undefined, 'no custom label stored');
+  m.updateProgressIndicator(bar, 42, '', '42%');
+  eq(bar.dataset.indicatorLabel, '42%', 'custom label remembered for re-attach');
   eq(bar.style.getPropertyValue('--progress-color'), '#ff0000', 'empty color does not overwrite');
   m.updateProgressIndicator(bar, -10, null, '3 / 4');
   eq(Number(bar.dataset.progress), 0, 'clamped low');
@@ -5190,6 +5242,89 @@ test('ui / rendering', 'timer ticks update progress in place without rebuilding 
     ok(cardOf(h, 't1') === card, 'task card element is preserved across ticks');
     ok(card.querySelector('.task-progress-bar') === bar, 'progress indicator element is preserved across ticks');
     ok(Number(bar.dataset.progress) > 0, 'progress updated in place');
+  });
+});
+
+test('ui / rendering', 'time scales subtract busy slots from the stored agenda (exact rendered totals)', async () => {
+  // Regression pin for "time scales count everything as non-busy / 24h per
+  // day". Busy data is seeded exactly as the app stores it (nested day
+  // nodes) and reaches the scale math only through
+  // store.getState().agendaDays -> flattenAgendaDays — there is NO
+  // hand-built embedded-`iso` fixture anywhere in this path.
+  //
+  // Window: one 1-day scale starting today (2026-03-10 00:00 local, the
+  // harness NOW is 10:00). 08:00-16:00 (32 slots = 8h) is busy, so:
+  //   total workable  = 24h - 8h              = 16:00:00
+  //   used workable   = 00:00-10:00 minus the 08:00-10:00 busy slots = 08:00:00
+  //   remaining       = 10:00-midnight minus the 10:00-16:00 busy slots = 08:00:00
+  //   Time %          = 8h / 16h * 100        = 50.0%
+  // With the old bug every busy slot was invisible and the "Time" block
+  // showed total 24:00:00, used 10:00:00, 41.7%.
+  const scaleStart = new Date(NOW);
+  scaleStart.setHours(0, 0, 0, 0);
+  const scales = { s1: { id: 's1', name: 'Daily', duration: 1, start: scaleStart.toISOString() } };
+  const busyNode = {};
+  for (let h = 8; h < 16; h += 1) {
+    for (const m of [0, 15, 30, 45]) {
+      busyNode[`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`] = { busy: true };
+    }
+  }
+  const tree = { '2026': { '03': { '10': busyNode } } };
+  await withApp({
+    now: NOW,
+    storage: { timeScales: scales, tasks: {}, statistics: {}, agenda: tree },
+  }, async (h) => {
+    await h.settle(6);
+    const block = (label) => h.document.querySelector(
+      `.time-scale[data-scale-id="s1"] [data-progress-label="${label}"]`,
+    );
+    ok(block('Time'), 'Time block rendered');
+    eq(block('Time').querySelector('.time-scale-progress-value')?.textContent, '50.0%',
+      'Time % = used 8h / workable 16h (busy 8h excluded)');
+    eq(block('Time').querySelector('.time-scale-progress-expanded')?.textContent, '08:00:00 / 16:00:00',
+      'Time expanded shows exact used / total workable hours');
+    eq(block('Time').querySelector('.time-scale-progress-remaining')?.textContent, '08:00:00 left',
+      'Time remaining = 16h workable - 8h used');
+    // Free time: no tasks => initial free = total workable (16h);
+    // current free = remaining workable (8h), so 8h of free time used.
+    eq(block('Free time used').querySelector('.time-scale-progress-expanded')?.textContent, '08:00:00 / 16:00:00',
+      'Free time expanded = 8h used of exactly 16h initial free');
+    includes(block('Free time used').querySelector('.time-scale-progress-remaining')?.textContent || '', '08:00:00 free left',
+      'Free time remaining reflects busy exclusion');
+  });
+});
+
+test('ui / rendering', 'time scales load busy days outside the visible agenda window', async () => {
+  // Companion pin: a 7-day scale starting 4 days ago spans days past the
+  // agenda view's 3-day visible window. The scale update must still load
+  // those days (safety net) AND subtract their busy slots. Busy day is
+  // offset +2 (2026-03-12, inside the cycle Mar 6 -> Mar 13), fully busy.
+  const scaleStart = new Date(NOW);
+  scaleStart.setDate(scaleStart.getDate() - 4);
+  scaleStart.setHours(0, 0, 0, 0);
+  const scales = { s1: { id: 's1', name: 'Week', duration: 7, start: scaleStart.toISOString() } };
+  const busyNode = {};
+  for (let h = 0; h < 24; h += 1) {
+    for (const m of [0, 15, 30, 45]) {
+      busyNode[`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`] = { busy: true };
+    }
+  }
+  const tree = { '2026': { '03': { '12': busyNode } } };
+  await withApp({
+    now: NOW,
+    storage: { timeScales: scales, tasks: {}, statistics: {}, agenda: tree },
+  }, async (h) => {
+    await h.settle(6);
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    const tailDay = ctx.app.store.getState().agendaDays?.['2026/03/12'];
+    ok(tailDay, 'tail day loaded into the store cache by the scale refresh');
+    eq(Object.values(tailDay || {}).filter((v) => v?.busy).length, 96, 'all 96 tail slots busy');
+    // Total workable over the 7-day cycle = 7*24h - 24h busy = 144h.
+    const expanded = h.document.querySelector(
+      '.time-scale[data-scale-id="s1"] [data-progress-label="Time"] .time-scale-progress-expanded',
+    )?.textContent || '';
+    includes(expanded, '/', 'time block shows used / total workable');
+    includes(expanded, '6:00:00', 'total workable is 144h (6 days), not 168h of 24h/day');
   });
 });
 
@@ -10112,6 +10247,7 @@ test('friends / core', 'remote view/profile/list shapes are sanitized defensivel
   eq(view.tasks.t1.scales.bad, undefined, 'null task-scale entries dropped');
   eq(view.tasks.t1.injected, undefined, 'unknown task fields dropped');
   eq(view.tasks.t3.scales.s1.done, true, 'task at/over goal is done');
+  eq(view.tasks.t3.scales.s1.percent, 125, 'task percent is not capped at 100%');
   eq(view.tasks['bad____key'].name, 'Bad key', 'unsafe keys are sanitized');
   deepEq(view.statistics, { totalWork: 30, finishedTasks: 1, finishedCycles: 1, bestStreak: 1 });
   eq(view.injected, undefined, 'unknown view fields dropped');

@@ -356,12 +356,16 @@ function scaleColor(index) {
   return SCALE_COLORS[((index % SCALE_COLORS.length) + SCALE_COLORS.length) % SCALE_COLORS.length];
 }
 
+function rawPercentOf(value) {
+  return Math.max(0, Math.round((Number(value) || 0) * 10) / 10);
+}
+
 function percentOf(value) {
-  return Math.max(0, Math.min(100, Math.round((Number(value) || 0) * 10) / 10));
+  return Math.min(100, rawPercentOf(value));
 }
 
 function shortenPercent(value) {
-  return `${Math.round(percentOf(value))}%`;
+  return `${Math.round(rawPercentOf(value))}%`;
 }
 
 function renderScaleRing(percent, color, label) {
@@ -456,7 +460,7 @@ function renderFriendCard(friend, now) {
           const taskScaleHtml = taskScales.length
             ? `<div class="task-progress-list${hoverOnly ? " hover-expanded" : ""}" data-friend-task-key="${escapeHtml(progressKey)}" role="group" aria-label="${escapeHtml(`${task.name} progress by time scale`)}">${taskScales.map(([scaleId, scale]) => {
                 const meta = metaForScale(scaleId);
-                const pct = percentOf(scale?.percent);
+                const pct = rawPercentOf(scale?.percent);
                 const elapsed = Math.max(0, Number(scale?.elapsed) || 0);
                 const goal = Math.max(0, Number(scale?.goal) || 0);
                 const isHabitScale = task.isHabit && Number(scale?.targetSessions) > 0;
@@ -487,7 +491,7 @@ function renderFriendCard(friend, now) {
                     aria-expanded="${groupExpanded}" title="${escapeHtml(title)}">
                     <span class="task-progress-expanded-content">
                       <span class="task-progress-title">${escapeHtml(meta.name)}</span>
-                      <span class="progress-bar task-progress-bar" data-progress="${circleProgress / 100}" style="--progress-color:${meta.color};">
+                      <span class="progress-bar task-progress-bar" data-progress="${circleProgress / 100}" data-indicator-percent="${pct}" data-indicator-label="${escapeHtml(indicatorLabel)}" style="--progress-color:${meta.color};">
                         <span class="progress-bar-fill" style="width: ${circleProgress}%; background: ${meta.color};"></span>
                         <svg class="progress-morph-shape" aria-hidden="true" focusable="false" preserveAspectRatio="none">
                           <path class="progress-morph-track" fill-rule="evenodd"></path>

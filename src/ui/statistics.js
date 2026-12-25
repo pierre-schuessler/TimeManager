@@ -180,9 +180,10 @@ export function openTimeScaleStatistics(scaleId) {
           let passedExcludedTimeMs = 0;
           const agendaDays = app.store?.getState?.()?.agendaDays;
           const agenda = agendaDays ? flattenAgendaDays(agendaDays) : {};
-          Object.values(agenda).forEach((block) => {
-            if (!block.iso || !block.busy) return;
-            const blockStartMs = new Date(block.iso).getTime();
+          Object.entries(agenda).forEach(([key, block]) => {
+            if (!block?.busy) return;
+            // Flat maps key slots by ISO instant; legacy blocks embed it.
+            const blockStartMs = new Date(block.iso || key).getTime();
             if (blockStartMs >= scaleStartMs && blockStartMs < scaleEndMs) {
               totalExcludedTimeMs += slotDurationMs;
               passedExcludedTimeMs += Math.max(0, Math.min(slotDurationMs, nowMs - blockStartMs));

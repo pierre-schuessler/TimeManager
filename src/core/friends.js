@@ -141,7 +141,7 @@ export function defaultDisplayName(email) {
 function clampPercent(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
+  return Math.max(0, Math.round(n * 10) / 10);
 }
 
 function toSeconds(value) {
@@ -255,7 +255,7 @@ export function buildFriendView({
         goal: toSeconds(taskGoal),
         sessions: toSeconds(time.sessions),
         targetSessions: toSeconds(time.targetSessions ?? 1),
-        percent: taskGoal > 0 ? clampPercent((Math.min(taskElapsed, taskGoal) / taskGoal) * 100) : 100,
+        percent: taskGoal > 0 ? clampPercent((taskElapsed / taskGoal) * 100) : 100,
         done: taskGoal > 0 && taskElapsed >= taskGoal,
       };
     }
