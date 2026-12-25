@@ -152,11 +152,15 @@ async function stageWork(taskId, fromMs, toMs) {
 export async function catchUpAgenda() {
   const task = runningTask();
   if (!task || !isTimerSessionActive(task)) return;
+  const generation = sessionGeneration;
   const now = Date.now();
   let lastRecorded = Number(app.lastTime);
   if (!Number.isFinite(lastRecorded)) lastRecorded = Number(app.startTime) || now;
   lastRecorded = Math.max(Number(app.startTime) || now, Math.min(now, lastRecorded));
   await stageWork(task.id, lastRecorded, now);
+  // A stop (or a new session) during the await above must not let this stale
+  // catch-up resurrect `lastTime` for a session that no longer exists.
+  if (generation !== sessionGeneration || !isTimerSessionActive(task)) return;
   app.lastTime = now;
 }
 
@@ -381,6 +385,7 @@ async function handleTick() {
     worker?.postMessage("stop");
     return;
   }
+  const generation = sessionGeneration;
 
   const now = Date.now();
   const elapsedTime = app.startTime ? Math.max(0, now - app.startTime) / 1000 : 0;
@@ -395,6 +400,17 @@ async function handleTick() {
   // Ticks only update the in-memory agenda cache and task progress; nothing
   // is written to localStorage/Firebase until the task stops.
   await stageWork(task.id, safeLast, now);
+
+  // Stopping a task (or switching to another) while this tick was awaiting
+  // agenda staging ends the session this tick belonged to. `stopTask` detaches
+  // the session synchronously and bumps the generation, so a stale tick must
+  // not recompute elapsed here: `app.startCounters` is gone (or belongs to a
+  // newer session) and `applySessionElapsed` would overwrite the stopped
+  // task's totals with baseline-less values — wiping today's work from every
+  // time scale while the agenda, committed from the session anchor, survives.
+  if (generation !== sessionGeneration || !isTimerSessionActive(task) || runningTask() !== task) {
+    return;
+  }
 
   const { wasAllCompleted, anyCrossed, isAllCompleted, scaleFinished } =
     applySessionElapsed(task, app.startCounters, elapsedTime);
@@ -459,6 +475,11 @@ function restoreTaskTimerFields(task, previous) {
 
 export async function startTask(task, { creditCatchUpFrom = null } = {}) {
   if (!task) return;
+  // Starting a task that is already running (a double-click, or the focused
+  // view re-clicking Start while a start is still in flight) must not run the
+  // start path a second time: it would recapture the baseline from the live,
+  // partially-counted times and silently drop the session's progress so far.
+  if (task.running) return;
   // Stop any other running task first so its session is committed. stopTask
   // updates state and rendering synchronously, so the new task can activate
   // immediately while the previous stop write persists in the background.
@@ -471,6 +492,10 @@ export async function startTask(task, { creditCatchUpFrom = null } = {}) {
 
   const previous = snapshotTaskTimerFields(task);
   const now = Date.now();
+  // Re-check after stopping other tasks: stopping one can only clear its own
+  // session, never start this one, but an awaited parallel start (remote
+  // snapshot resume) may have activated this task in the meantime.
+  if (task.running) return;
   task.running = true;
   task.startedAt = now;
   task.lastTimerUpdateAt = now;
@@ -593,18 +618,37 @@ export async function stopTask(task) {
   }
 }
 
-/** Card/focused-button timer toggle: start this task, or stop it if running. */
+// In-flight toggle guard: start/stop commit asynchronously, so a second
+// toggle landing while the first is still committing would toggle AGAIN off
+// the stale `running` flag and restart (or double-stop) the task with a fresh
+// baseline captured from half-committed times. One toggle per task at a time.
+let togglingTaskId = null;
+
+/**
+ * Card/focused-button timer toggle: start this task, or stop it if running.
+ * The re-entrancy guard below (`togglingTaskId`) is what stops a rapid
+ * second click — e.g. a focused-view Start click landing while the first
+ * start is still committing — from toggling the task a second time off its
+ * stale state and recapturing the baseline mid-session.
+ */
 export async function toggleTask(id) {
   const task = tasksMap()[id];
-  if (!task) return;
-  const wasRunning = !!task.running;
-  checkTimeScaleDone();
-  if (wasRunning) {
-    await stopTask(task);
-  } else {
-    await startTask(task);
+  if (!task || togglingTaskId === id) return;
+  togglingTaskId = id;
+  try {
+    const wasRunning = !!task.running;
+    checkTimeScaleDone();
+    // `checkTimeScaleDone` can flip flags/start a rollover without touching
+    // this task's running state, so re-read from the live task object.
+    if (task.running) {
+      await stopTask(task);
+    } else {
+      await startTask(task);
+    }
+  } finally {
+    if (togglingTaskId === id) togglingTaskId = null;
+    renderTimerViews();
   }
-  renderTimerViews();
 }
 
 export async function snapSession(taskId) {

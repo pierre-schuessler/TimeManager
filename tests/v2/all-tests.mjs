@@ -9525,6 +9525,63 @@ test('e2e / timer edge flows', 'starting another task stops the running one firs
   });
 });
 
+test('e2e / timer edge flows', 'stopping during an in-flight tick does not wipe the session totals', async () => {
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Only task today', 3600, 7200, { order: 0 }) } }),
+  }, async (h) => {
+    const doc = h.document;
+    const card = cardOf(h, 't1');
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'task running');
+    await h.advance(2000);
+    await h.settle();
+
+    // Fire a tick synchronously (no microtask flush in between), then stop
+    // the task in the same turn — the tick is mid-flight when the session is
+    // detached and the generation bumps.
+    h.worker.tick();
+    click(card, card.querySelector('.task-title'));
+    await h.settle();
+
+    const stored = readV2Tasks(h).t1;
+    eq(stored.running, false, 'task stopped');
+    ok(stored.times.s1.elapsed >= 3601 && stored.times.s1.elapsed <= 3603,
+      `session work committed to times, got ${stored.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 1 && agendaWorkTotal(h) <= 3,
+      `session work committed to the agenda, got ${agendaWorkTotal(h)}`);
+  });
+});
+
+test('e2e / timer edge flows', 'a rapid second toggle does not restart the task or recapture its baseline', async () => {
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Only task today', 3600, 7200, { order: 0 }) } }),
+  }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    const toggleA = timer.toggleTask('t1');
+    const toggleB = timer.toggleTask('t1');
+    await h.settle();
+    await Promise.all([toggleA, toggleB]);
+    eq(readV2Tasks(h).t1.running, true, 'first toggle started the task, second was ignored');
+    eq(readV2Tasks(h).t1.timerBaseline.s1.elapsed, 3600, 'baseline captured once from the pre-session times');
+
+    await h.advance(2000);
+    await h.settle();
+    const stopA = timer.toggleTask('t1');
+    const stopB = timer.toggleTask('t1');
+    await h.settle();
+    await Promise.all([stopA, stopB]);
+    const stored = readV2Tasks(h).t1;
+    eq(stored.running, false, 'first stop toggle stopped the task, second was ignored');
+    ok(stored.times.s1.elapsed >= 3601 && stored.times.s1.elapsed <= 3603,
+      `session work committed exactly once, got ${stored.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 1 && agendaWorkTotal(h) <= 3,
+      `agenda work committed once, got ${agendaWorkTotal(h)}`);
+  });
+});
+
 test('e2e / timer edge flows', 'cycle rollover snapshots the expired cycle, carries the running session, and persists once with a refreshed baseline', async () => {
   const todayMidnight = new Date(NOW);
   todayMidnight.setHours(0, 0, 0, 0);
