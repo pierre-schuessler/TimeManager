@@ -21,6 +21,7 @@ import { renderTasks, updateTasksRender, initTaskList } from "./ui/tasks.js";
 import { renderTimeScales, updateTimeScalesRender, toggleDetails, initTimeScales } from "./ui/scales.js";
 import { renderAgenda, initAgenda, updateAgendaRender } from "./ui/agenda.js";
 import { renderFocusedTask, openFocusedTask, closeFocusedTask, initFocusedView } from "./ui/focused.js";
+import { initObjectives, renderObjectivesHosts } from "./ui/objectives.js";
 import { openSignup, openLogin } from "./ui/auth-modals.js";
 import { openHelp } from "./ui/help.js";
 import { showModal, closeModal, initModalChrome, hideLoading } from "./ui/modal.js";
@@ -40,6 +41,7 @@ function renderAll() {
   renderTasks();
   renderTimeScales();
   renderAgenda();
+  renderObjectivesHosts();
   if (app.focusedTaskId) renderFocusedTask();
 }
 
@@ -283,6 +285,7 @@ async function boot() {
   initTimeScales();
   initAgenda();
   initFocusedView();
+  initObjectives();
   initTimer();
 
   document.getElementById("toggle-details-button")?.addEventListener("click", () => toggleDetails());

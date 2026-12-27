@@ -54,8 +54,13 @@ import {
   isDisplayNameEditorMounted,
   isFriendsPanelMounted,
 } from "./friends.js";
+import {
+  getObjectiveVariant,
+  renderVariantPickerHtml,
+  handleObjectivePanelClick,
+} from "./objectives.js";
 
-const SETTINGS_TABS = ["style", "profile"];
+const SETTINGS_TABS = ["style", "objectives", "profile"];
 const THEME_TRANSITION_CLASS = "theme-transition";
 const THEME_TRANSITION_MS = 1050;
 
@@ -373,21 +378,29 @@ function renderProfilePanel() {
   </div>`;
 }
 
+function renderObjectivesSettingsPanel() {
+  return `<div class="profile-panel" id="objectives-settings-panel">
+    ${renderVariantPickerHtml()}
+  </div>`;
+}
+
 export function renderSettingsPanel() {
   const tab = normalizeSettingsTab(activeSettingsTab);
   const styleActive = tab === "style";
+  const objectivesActive = tab === "objectives";
   const profileActive = tab === "profile";
   return `<div class="settings-panel" id="settings-panel">
     <aside class="settings-sidebar" aria-label="Settings sections">
       <nav class="settings-nav" aria-label="Settings sections">
         <button type="button" class="settings-tab${styleActive ? " active" : ""}" data-settings-tab="style"${styleActive ? ' aria-current="page"' : ""}>Style</button>
+        <button type="button" class="settings-tab${objectivesActive ? " active" : ""}" data-settings-tab="objectives"${objectivesActive ? ' aria-current="page"' : ""}>Objectives</button>
       </nav>
       <div class="settings-sidebar-bottom">
         <button type="button" class="settings-tab settings-tab-profile${profileActive ? " active" : ""}" data-settings-tab="profile"${profileActive ? ' aria-current="page"' : ""}>Profile</button>
       </div>
     </aside>
     <div class="settings-content" id="settings-content">
-      ${styleActive ? renderStylePanel() : renderProfilePanel()}
+      ${styleActive ? renderStylePanel() : objectivesActive ? renderObjectivesSettingsPanel() : renderProfilePanel()}
     </div>
   </div>`;
 }
@@ -673,6 +686,7 @@ function handlePanelClick(event) {
     handleSettingsAction(settingsAction.getAttribute("data-settings-action"));
     return;
   }
+  if (handleObjectivePanelClick(event)) return;
   const colorOption = target.closest("[data-color-id]");
   if (colorOption) {
     selectPalette(colorOption.getAttribute("data-color-id"));
@@ -787,6 +801,7 @@ function handlePanelKeydown(event) {
 export function initTheme() {
   if (initialized) return activeTheme;
   initialized = true;
+  getObjectiveVariant();
   const stored = readStoredTheme();
   activeAgendaMinDays = readStoredAgendaMinDays();
   activeAgendaWeekStart = readStoredAgendaWeekStart();

@@ -1,4 +1,4 @@
-:root {
+﻿:root {
     --progress-morph-duration: 750ms;
     --progress-morph-fade-duration: 0.8s;
     --background1: hsl(0, 0%, 82%);
@@ -1366,6 +1366,741 @@ h3 {
     color: #d32f2f;
     margin: 0;
     font-weight: 600;
+}
+
+/* Objectives (offline-only, modal only; see src/ui/objectives.js) */
+.objective-intro,
+.objective-variant-note {
+    margin: 0 0 calc(var(--pad-unit, 0.15rem) * 3);
+    font-size: 0.9em;
+    color: #374151;
+}
+
+.objective-variant-current {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--primary);
+}
+
+.objective-list {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+    margin-bottom: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-empty {
+    color: #64748b;
+    font-style: italic;
+    margin: 0;
+}
+
+.objective-card {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    padding: calc(var(--pad-unit, 0.15rem) * 3);
+    background: #fff;
+}
+
+/* "+ New objective" wears the same .task card chrome as "+ New Task". */
+.mgr-add-objective {
+    margin: 0 0 calc(var(--pad-unit, 0.15rem) * 3);
+    font-weight: 600;
+}
+
+.mgr-add-objective:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.objective-card-head {
+    display: flex;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.objective-card-main {
+    min-width: 0;
+    flex: 1;
+}
+
+.objective-title {
+    font-size: 0.95rem;
+}
+
+.objective-links {
+    margin: calc(var(--pad-unit, 0.15rem) * 1) 0 0;
+    padding-left: calc(var(--pad-unit, 0.15rem) * 7.333);
+    font-size: 0.85rem;
+    color: #374151;
+}
+
+.objective-notes {
+    font-size: 0.85rem;
+    color: #374151;
+    margin-top: calc(var(--pad-unit, 0.15rem) * 1.5);
+}
+
+.objective-actions {
+    display: flex;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+    flex-shrink: 0;
+}
+
+.objective-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+}
+
+.objective-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+    padding: calc(var(--pad-unit, 0.15rem) * 1) calc(var(--pad-unit, 0.15rem) * 2) calc(var(--pad-unit, 0.15rem) * 1) calc(var(--pad-unit, 0.15rem) * 3.333);
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.objective-chip-remove {
+    border: none;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0 calc(var(--pad-unit, 0.15rem) * 0.666);
+}
+
+.objective-children {
+    list-style: none;
+    margin: calc(var(--pad-unit, 0.15rem) * 2) 0 0;
+    padding: calc(var(--pad-unit, 0.15rem) * 3) 0 0 calc(var(--pad-unit, 0.15rem) * 4);
+    border-top: 1px solid var(--border-light);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-nested-child {
+    margin: 0;
+}
+
+.objective-sub-list {
+    margin-top: calc(var(--pad-unit, 0.15rem) * 2);
+}
+
+.objective-chip-sub {
+    background: #374151;
+}
+
+.objective-chip-draft {
+    background: #6d28d9;
+}
+
+.objective-draft {
+    border: 1px dashed var(--border-light);
+    border-radius: var(--radius-md);
+    padding: calc(var(--pad-unit, 0.15rem) * 3);
+    margin-top: calc(var(--pad-unit, 0.15rem) * 3);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+#objective-add-draft {
+    margin-top: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-warning p {
+    font-size: 1rem;
+    color: #d32f2f;
+    font-weight: 700;
+}
+
+/* Main-UI objectives board: inline cards, drag targets, subtask palette. */
+.objectives-board {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 2.666);
+}
+
+.board-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.board-head h3 {
+    margin: 0;
+}
+
+.board-list {
+    margin-bottom: 0;
+}
+
+.board-card {
+    border: 2px dashed var(--border-light);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.board-card:not(.board-card-invalid) {
+    border-style: solid;
+}
+
+.board-card-draft {
+    background: #fffbeb;
+}
+
+.board-card-invalid {
+    border-color: #fca5a5;
+}
+
+.mgr-warn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--pad-unit, 0.15rem) * 8.666);
+    height: calc(var(--pad-unit, 0.15rem) * 8.666);
+    font-size: 1.05rem;
+    line-height: 1;
+    color: #dc2626;
+    cursor: help;
+    flex-shrink: 0;
+}
+
+.mgr-warn:focus-visible {
+    outline: 2px solid #dc2626;
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+/* Optional info icon directly after a modal's title (see showModal's
+   titleInfoHtml); hovering shows the shared tooltip. */
+.modal-title-info {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: calc(var(--pad-unit, 0.15rem) * 2.666);
+    width: calc(var(--pad-unit, 0.15rem) * 9);
+    height: calc(var(--pad-unit, 0.15rem) * 9);
+    font-size: 1.05rem;
+    line-height: 1;
+    color: #64748b;
+    cursor: help;
+    vertical-align: middle;
+    border-radius: 50%;
+}
+
+.modal-title-info:hover {
+    color: #1d4ed8;
+}
+
+.modal-title-info:focus-visible {
+    outline: 2px solid #1d4ed8;
+    outline-offset: 2px;
+    border-radius: 50%;
+}
+
+@keyframes mgr-warn-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.18); }
+}
+
+.board-card-invalid .mgr-warn {
+    animation: mgr-warn-pulse 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .board-card-invalid .mgr-warn,
+    body.mgr-dragging .board-card.mgr-drop-target {
+        animation: none;
+    }
+}
+
+.board-title {
+    cursor: text;
+}
+
+.objective-board-title-input {
+    width: 100%;
+    font: inherit;
+    font-weight: 700;
+    padding: calc(var(--pad-unit, 0.15rem) * 1) calc(var(--pad-unit, 0.15rem) * 2);
+    border: 1px solid var(--primary);
+    border-radius: var(--radius-md);
+}
+
+.board-chips {
+    margin-top: calc(var(--pad-unit, 0.15rem) * 2);
+}
+
+.board-chip {
+    cursor: default;
+}
+
+.board-palette {
+    border: 1px dashed var(--border-light);
+    border-radius: var(--radius-md);
+    padding: calc(var(--pad-unit, 0.15rem) * 2.666);
+    background: #f8fafc;
+}
+
+.board-palette-label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+    margin-bottom: calc(var(--pad-unit, 0.15rem) * 2);
+}
+
+.board-palette-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+}
+
+.board-palette-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+    padding: calc(var(--pad-unit, 0.15rem) * 1.5) calc(var(--pad-unit, 0.15rem) * 2.666);
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid var(--border-light);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: grab;
+    user-select: none;
+}
+
+.board-palette-item small {
+    font-weight: 400;
+    color: #64748b;
+}
+
+.board-palette-item:active,
+.board-dragging {
+    opacity: 0.55;
+    cursor: grabbing;
+}
+
+.board-drag-handle {
+    display: inline-block;
+    margin-right: calc(var(--pad-unit, 0.15rem) * 2);
+    color: #94a3b8;
+    cursor: grab;
+    user-select: none;
+    letter-spacing: -0.15em;
+}
+
+/* Objectives manager modal: objectives dominate on the left; the task tree
+   is a narrower, clearly separated strip on the right. */
+.objectives-manager {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(calc(var(--pad-unit, 0.15rem) * 62), 1fr);
+    gap: 0;
+    align-items: start;
+}
+
+.mgr-left,
+.mgr-right {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 2.666);
+}
+
+.mgr-left {
+    padding-right: calc(var(--pad-unit, 0.15rem) * 5);
+}
+
+.mgr-right {
+    border-left: 2px solid var(--border-light);
+    padding-left: calc(var(--pad-unit, 0.15rem) * 5);
+    background: #fbfcfe;
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+.mgr-pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.mgr-list {
+    max-height: 52vh;
+    overflow-y: auto;
+    padding-right: calc(var(--pad-unit, 0.15rem) * 1);
+}
+
+.mgr-tree {
+    max-height: 52vh;
+    overflow-y: auto;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: #f8fafc;
+    padding: calc(var(--pad-unit, 0.15rem) * 2.666);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+}
+
+.mgr-tree-row {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+    padding: calc(var(--pad-unit, 0.15rem) * 2) calc(var(--pad-unit, 0.15rem) * 2.666);
+    border-radius: var(--radius-md);
+    background: #fff;
+    border: 1px solid var(--border-light);
+    font-size: 0.88rem;
+    cursor: grab;
+    user-select: none;
+}
+
+.mgr-tree-row:hover {
+    border-color: var(--primary);
+}
+
+.mgr-tree-row:active {
+    cursor: grabbing;
+}
+
+.mgr-tree-task {
+    font-weight: 700;
+}
+
+.mgr-tree-children {
+    margin: calc(var(--pad-unit, 0.15rem) * 1.5) 0 0 calc(var(--pad-unit, 0.15rem) * 4.666);
+    padding-left: calc(var(--pad-unit, 0.15rem) * 2.666);
+    border-left: 2px solid var(--border-light);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+}
+
+.mgr-tree-sub {
+    font-size: 0.83rem;
+}
+
+.mgr-tree-grip {
+    color: #94a3b8;
+    cursor: grab;
+    letter-spacing: -0.15em;
+    flex-shrink: 0;
+}
+
+.mgr-tree-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+    .objectives-manager {
+        grid-template-columns: 1fr;
+    }
+
+    .mgr-left {
+        padding-right: 0;
+    }
+
+    .mgr-right {
+        border-left: none;
+        border-top: 2px solid var(--border-light);
+        padding-left: 0;
+        padding-top: calc(var(--pad-unit, 0.15rem) * 4);
+        margin-top: calc(var(--pad-unit, 0.15rem) * 4);
+        border-radius: 0;
+    }
+
+    .mgr-list,
+    .mgr-tree {
+        max-height: 38vh;
+    }
+}
+
+/* Manager buttons + nesting affordances. */
+.mgr-trash {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--pad-unit, 0.15rem) * 8.666);
+    height: calc(var(--pad-unit, 0.15rem) * 8.666);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: #fff;
+    color: #b91c1c;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.mgr-trash:hover {
+    border-color: #b91c1c;
+    background: #fef2f2;
+}
+
+/* Drag cues: grips say "drag me", cards hover like drop zones, and while a
+   drag is live every drop target pulses so there's nowhere to wonder. */
+.mgr-grip {
+    flex-shrink: 0;
+    align-self: center;
+    color: var(--primary);
+    font-size: 1rem;
+    letter-spacing: -0.2em;
+    user-select: none;
+    cursor: grab;
+}
+
+.board-card[data-mgr-card]:hover {
+    border-color: var(--primary);
+    background: #f8fbff;
+}
+
+.mgr-drop-slot {
+    margin-top: calc(var(--pad-unit, 0.15rem) * 2);
+    padding: calc(var(--pad-unit, 0.15rem) * 2.5);
+    border: 2px dashed #93c5fd;
+    border-radius: var(--radius-md);
+    text-align: center;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #2563eb;
+    background: #eff6ff;
+}
+
+@keyframes mgr-drop-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.35); }
+    50% { box-shadow: 0 0 0 5px rgba(59, 130, 246, 0); }
+}
+
+body.mgr-dragging .board-card.mgr-drop-target {
+    border-color: #2563eb;
+    background: #eff6ff;
+    animation: mgr-drop-pulse 1s ease-in-out infinite;
+}
+
+body.mgr-dragging .board-card.mgr-drop-excluded {
+    opacity: 0.45;
+}
+
+.mgr-tree-row:hover {
+    border-color: var(--primary);
+    background: #f8fbff;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+.mgr-tree-grip {
+    color: var(--primary);
+}
+
+.board-card.board-drop-hover {
+    border-color: var(--primary);
+    background: #eef2ff;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+.board-card[data-mgr-card] {
+    cursor: grab;
+}
+
+.board-card[data-mgr-card]:active {
+    cursor: grabbing;
+}
+
+.board-card[data-mgr-card] button,
+.board-card[data-mgr-card] input {
+    cursor: pointer;
+}
+
+.board-card[data-mgr-card] input {
+    cursor: text;
+}
+
+/* Edit-objective layouts: stepper / tabs / accordion / minimal.
+   Calm, single-column chrome around the same picker blocks. */
+.objective-form {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 4);
+}
+
+.objective-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+}
+
+.objective-step {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+    padding: calc(var(--pad-unit, 0.15rem) * 1.5) calc(var(--pad-unit, 0.15rem) * 3);
+    border: 1px solid var(--border-light);
+    border-radius: 999px;
+    font-size: 0.85rem;
+    color: #64748b;
+    cursor: pointer;
+    background: #fff;
+    user-select: none;
+}
+
+.objective-step.active {
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: 700;
+}
+
+.objective-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--pad-unit, 0.15rem) * 6);
+    height: calc(var(--pad-unit, 0.15rem) * 6);
+    border-radius: 50%;
+    background: #e5e7eb;
+    color: #374151;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.objective-step.active .objective-step-num {
+    background: var(--primary);
+    color: #fff;
+}
+
+.objective-tabs {
+    display: flex;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+    border-bottom: 1px solid var(--border-light);
+}
+
+.objective-tab {
+    border: none;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    padding: calc(var(--pad-unit, 0.15rem) * 2) calc(var(--pad-unit, 0.15rem) * 3);
+    font-family: inherit;
+    font-size: 0.9rem;
+    color: #64748b;
+    cursor: pointer;
+}
+
+.objective-tab.active {
+    border-bottom-color: var(--primary);
+    color: var(--primary);
+    font-weight: 700;
+}
+
+.objective-pane {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-pane[hidden],
+.objective-section-body[hidden],
+.objective-minimal-body[hidden] {
+    display: none;
+}
+
+.objective-stepper-nav {
+    display: flex;
+    justify-content: space-between;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-section {
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: #fff;
+    overflow: hidden;
+}
+
+.objective-section-head {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: calc(var(--pad-unit, 0.15rem) * 3);
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: #111827;
+    cursor: pointer;
+    text-align: left;
+}
+
+.objective-section-summary {
+    flex: 1;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: #64748b;
+    text-align: right;
+}
+
+.objective-section-chevron {
+    color: #64748b;
+    font-size: 0.85rem;
+}
+
+.objective-section-body {
+    padding: 0 calc(var(--pad-unit, 0.15rem) * 3) calc(var(--pad-unit, 0.15rem) * 3);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-minimal-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+}
+
+.objective-minimal-block {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+    min-width: min(100%, 260px);
+    flex: 1;
+}
+
+.objective-minimal-body {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+.objective-layout-grid {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+}
+
+.objective-variant-desc {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: #64748b;
+    margin-top: calc(var(--pad-unit, 0.15rem) * 0.666);
 }
 
 #global-heatmap-tooltip,
@@ -2902,6 +3637,10 @@ textarea {
     .modal-footer {
         padding: calc(var(--pad-unit, 0.15rem) * 6.75);
     }
+}
+
+#modal:has(.objectives-manager) .modal-content {
+    max-width: 1080px;
 }
 
 #modal:has(.modal-body .form-group) .modal-content {

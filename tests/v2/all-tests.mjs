@@ -130,8 +130,9 @@ const V2_FILES = [
   'src/ui/modal.js', 'src/ui/inputs.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
   'src/ui/tasks.js', 'src/ui/focused.js', 'src/ui/scales.js',
   'src/ui/agenda.js', 'src/ui/statistics.js', 'src/ui/help.js',
-  'src/ui/debug.js', 'src/ui/friends.js', 'src/ui/theme.js',
-  'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js', 'src/io/theme.js',
+  'src/ui/debug.js', 'src/ui/friends.js', 'src/ui/theme.js', 'src/ui/objectives.js',
+  'src/core/objectives.js',
+  'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js', 'src/io/theme.js', 'src/io/objectives.js',
   'src/io/local-backend.js', 'src/io/firebase-backend.js', 'src/io/friends.js',
   'ARCHITECTURE.md',
 ];
@@ -2056,7 +2057,7 @@ check('signed-in store watches only sections, and day listeners only for watched
   }
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'only section listeners at activation (events are window-scoped)',
   );
   ok(!sdk.calls.onValue.some((c) => c.path === 'users/u9' || c.path === 'users/u9/agenda'),
@@ -2068,19 +2069,19 @@ check('signed-in store watches only sections, and day listeners only for watched
   store.watchAgendaDays(['2026/03/10']);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/agenda/2026/03/10', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/agenda/2026/03/10', 'users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'visible day watched',
   );
   store.watchAgendaDays(['2026/03/11']);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/agenda/2026/03/11', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/agenda/2026/03/11', 'users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'old day unsubscribed, new day watched',
   );
   store.watchAgendaDays([]);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'no day listeners for an empty window',
   );
   await store.activate(null);
@@ -2125,7 +2126,7 @@ check('re-activating a session resets watchers without leaking old agenda day li
   await flush();
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     're-login watches sections only, with no stale day listener',
   );
 });
@@ -3235,7 +3236,7 @@ check('createLocalBackend requires a storage object and exports the section cont
     else delete globalThis.localStorage;
   }
   eq(mod.V2_PREFIX, 'time-manager:v2:');
-  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'events', 'statistics', 'theme']);
+  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'events', 'statistics', 'theme', 'objectives']);
 });
 
 check('local backend migrates legacy bare keys to v2 on first load and removes the old keys', async () => {
@@ -12617,17 +12618,20 @@ test('theme / ui', 'Style button opens the Settings panel with stacked style con
   });
 });
 
-test('theme / ui', 'Settings sidebar has Style and Profile, with Profile pinned to the bottom', async () => {
+test('theme / ui', 'Settings sidebar has Style, Objectives and Profile, with Profile pinned to the bottom', async () => {
   await withApp({}, async (h) => {
     const doc = h.document;
     openStylePickerIn(h);
     const tabs = qa(doc, '.settings-tab');
-    eq(tabs.length, 2, 'only Style and Profile are listed');
+    eq(tabs.length, 3, 'only Style, Objectives and Profile are listed');
     const styleTab = doc.querySelector('.settings-tab[data-settings-tab="style"]');
+    const objectivesTab = doc.querySelector('.settings-tab[data-settings-tab="objectives"]');
     const profileTab = doc.querySelector('.settings-tab[data-settings-tab="profile"]');
     ok(styleTab, 'Style tab exists');
+    ok(objectivesTab, 'Objectives tab exists');
     ok(profileTab, 'Profile tab exists');
     eq(styleTab.textContent.trim(), 'Style');
+    eq(objectivesTab.textContent.trim(), 'Objectives');
     eq(profileTab.textContent.trim(), 'Profile');
     eq(styleTab.classList.contains('active'), true, 'Style is the default tab');
     eq(styleTab.getAttribute('aria-current'), 'page');

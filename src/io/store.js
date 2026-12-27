@@ -3,7 +3,7 @@
 // localStorage), loads sections/agenda days lazily on cache miss, and
 // notifies subscribers on local writes and remote snapshots.
 //
-// State shape: { tasks, timeScales, statistics, theme, agendaDays }
+// State shape: { tasks, timeScales, statistics, theme, objectives, agendaDays }
 //   - tasks/timeScales/statistics: section maps (statistics is null until loaded)
 //   - theme: normalized { color, style, padding } preference
 //   - agendaDays: null until the first day is ensured; then
@@ -24,11 +24,13 @@ import { normalizeEvent, normalizeEvents } from "../core/events.js";
 import { decodeTheme } from "./theme.js";
 import { createLocalBackend, cleanTask, cleanTasks, migrateAgendaValue } from "./local-backend.js";
 import { createFirebaseBackend, normalizeSdk } from "./firebase-backend.js";
+import { normalizeObjectives } from "../core/objectives.js";
+import { readLegacyObjectives, clearLegacyObjectives } from "./objectives.js";
 
-const SECTIONS = ["timeScales", "tasks", "statistics", "theme", "events"];
+const SECTIONS = ["timeScales", "tasks", "statistics", "theme", "events", "objectives"];
 // Events are loaded through the visible-day index rather than a whole-section
 // listener, so the eager boot listeners cover only the remaining sections.
-const REMOTE_SECTIONS = ["timeScales", "tasks", "statistics", "theme"];
+const REMOTE_SECTIONS = ["timeScales", "tasks", "statistics", "theme", "objectives"];
 
 function defaultTimeScales() {
   const id = crypto.randomUUID();
@@ -84,6 +86,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     statistics: null,
     theme: null,
     events: null,
+    objectives: null,
     agendaDays: null,
     agendaLoaded: false,
   };
@@ -159,6 +162,28 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.theme = decoded.valid ? decoded.theme : DEFAULT_THEME;
     } else if (section === "events") {
       cache.events = normalizeEvents(value);
+    } else if (section === "objectives") {
+      // Merge under anything already cached (a mutation may have seeded the
+      // cache while this load was in flight) instead of replacing it.
+      const pendingLocal = cache.objectives && Object.keys(cache.objectives).length
+        ? cache.objectives
+        : null;
+      cache.objectives = normalizeObjectives({ ...normalizeObjectives(value), ...(pendingLocal || {}) });
+      // One-time adoption: objectives saved before they were a synced section
+      // live under the legacy localStorage key; move them into the section
+      // (and drop the legacy key) so nothing is lost on upgrade.
+      if (Object.keys(cache.objectives).length === 0) {
+        const legacy = readLegacyObjectives();
+        if (Object.keys(legacy).length) {
+          cache.objectives = legacy;
+          queueMicrotask(() => {
+            enqueue(async () => {
+              await backend.saveSection("objectives", cache.objectives || {});
+              clearLegacyObjectives();
+            }).catch((error) => console.error("objectives legacy adoption failed:", error));
+          });
+        }
+      }
     }
     return cache[section];
   }
@@ -170,6 +195,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       statistics: cache.statistics,
       theme: cache.theme,
       events: cache.events,
+      objectives: cache.objectives,
       agenda: cache.agendaLoaded ? cache.agendaDays : null,
       agendaDays: cache.agendaDays,
     };
@@ -364,6 +390,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
           await backend.saveSection(section, data);
         }
       }
+      if (migratedSections.objectives !== undefined) clearLegacyObjectives();
     } catch (error) {
       console.error("store legacy remote migration failed:", error);
     }
@@ -422,6 +449,24 @@ export function createStore({ storage = null, sdk = null } = {}) {
       }
     } else if (section === "events") {
       cache.events = normalizeEvents(value);
+    } else if (section === "objectives") {
+      // Merge under anything already cached (a mutation may have seeded the
+      // cache this session) instead of replacing it — same guard as the
+      // lazy load path.
+      const pendingLocal = cache.objectives && Object.keys(cache.objectives).length
+        ? cache.objectives
+        : null;
+      cache.objectives = normalizeObjectives({ ...normalizeObjectives(value), ...(pendingLocal || {}) });
+      // Same one-time legacy adoption as the lazy load path. Only fires when
+      // the section is genuinely empty everywhere (not mid-session), and the
+      // legacy key is cleared once the migrated write lands.
+      if (!pendingLocal && Object.keys(cache.objectives).length === 0) {
+        const legacy = readLegacyObjectives();
+        if (Object.keys(legacy).length) {
+          cache.objectives = legacy;
+          migratedSections.objectives = cache.objectives;
+        }
+      }
     }
   }
 
@@ -516,7 +561,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     const migratedSections = {};
     // Apply in dependency order: tasks normalization needs the scales.
     if (sections.size) {
-      for (const section of ["timeScales", "tasks", "statistics", "theme", "events"]) {
+      for (const section of ["timeScales", "tasks", "statistics", "theme", "events", "objectives"]) {
         if (!sections.has(section)) continue;
         applySectionValue(section, sections.get(section), migratedSections);
       }
@@ -798,6 +843,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.statistics = null;
       cache.theme = null;
       cache.events = null;
+      cache.objectives = null;
       cache.timeScalesPersisted = false;
       cache.agendaDays = null;
       cache.agendaLoaded = false;
@@ -853,6 +899,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     if (data.statistics !== undefined) cache.statistics = data.statistics;
     if (data.theme !== undefined) cache.theme = normalizeTheme(data.theme);
     if (data.events !== undefined) cache.events = normalizeEvents(data.events);
+    if (data.objectives !== undefined) cache.objectives = normalizeObjectives(data.objectives);
     if (data.agenda !== undefined && data.agenda && typeof data.agenda === "object") {
       const days = {};
       for (const [y, months] of Object.entries(data.agenda)) {
@@ -872,6 +919,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       if (data.statistics !== undefined) payload.statistics = cache.statistics;
       if (data.theme !== undefined) payload.theme = cache.theme;
       if (data.events !== undefined) payload.events = cache.events;
+      if (data.objectives !== undefined) payload.objectives = cache.objectives;
       if (data.agendaDays !== undefined) payload.agenda = data.agendaDays;
       await backend.saveAll(payload);
       if (payload.timeScales !== undefined) cache.timeScalesPersisted = true;
@@ -966,6 +1014,86 @@ export function createStore({ storage = null, sdk = null } = {}) {
   }
 
   /**
+   * Persist one objective. The whole section is normalized as a set (dangling
+   * nested edges dropped, cycles broken) before writing, exactly like the
+   * old local-only store did. Works identically offline (local backend) and
+   * signed-in (Firebase `users/{uid}/objectives`).
+   *
+   * The cache is updated synchronously so callers can read the normalized
+   * copy back immediately; if the section had not loaded yet, the queued
+   * write first loads it and merges this mutation onto the loaded map, so a
+   * save racing the lazy load can never clobber stored objectives.
+   */
+  async function saveObjective(objective) {
+    if (!objective?.id) return null;
+    const wasUnloaded = cache.objectives === null || cache.objectives === undefined;
+    const candidate = normalizeObjectives({ ...(cache.objectives || {}), [objective.id]: objective });
+    const normalized = candidate[objective.id];
+    if (!normalized) return null;
+    cache.objectives = candidate;
+    await enqueue(async () => {
+      if (wasUnloaded) {
+        const loaded = normalizeObjectives((await backend.loadSection("objectives")) || {});
+        let base = loaded;
+        if (Object.keys(base).length === 0) {
+          const legacy = readLegacyObjectives();
+          if (Object.keys(legacy).length) base = legacy;
+        }
+        cache.objectives = normalizeObjectives({ ...base, ...cache.objectives });
+      }
+      await backend.saveSection("objectives", cache.objectives);
+    });
+    notify();
+    return normalized;
+  }
+
+  /** Persist a whole objectives map (used by load-time pruning). */
+  async function saveObjectives(objectives) {
+    const wasUnloaded = cache.objectives === null || cache.objectives === undefined;
+    const normalized = normalizeObjectives(objectives || {});
+    cache.objectives = normalized;
+    await enqueue(async () => {
+      if (wasUnloaded) {
+        // Same load-merge guard as saveObjective: never let a whole-map
+        // write derived from an empty cache clobber stored objectives.
+        const loaded = normalizeObjectives((await backend.loadSection("objectives")) || {});
+        let base = loaded;
+        if (Object.keys(base).length === 0) {
+          const legacy = readLegacyObjectives();
+          if (Object.keys(legacy).length) base = legacy;
+        }
+        cache.objectives = normalizeObjectives({ ...base, ...cache.objectives });
+      }
+      await backend.saveSection("objectives", cache.objectives);
+    });
+    notify();
+    return normalized;
+  }
+
+  async function deleteObjective(id) {
+    if (!id) return;
+    const wasUnloaded = cache.objectives === null || cache.objectives === undefined;
+    const next = { ...(cache.objectives || {}) };
+    delete next[id];
+    for (const objective of Object.values(next)) {
+      objective.subObjectives = (objective.subObjectives || []).filter((subId) => subId !== id);
+    }
+    cache.objectives = normalizeObjectives(next);
+    await enqueue(async () => {
+      if (wasUnloaded) {
+        const loaded = normalizeObjectives((await backend.loadSection("objectives")) || {});
+        delete loaded[id];
+        for (const objective of Object.values(loaded)) {
+          objective.subObjectives = (objective.subObjectives || []).filter((subId) => subId !== id);
+        }
+        cache.objectives = normalizeObjectives({ ...loaded, ...cache.objectives });
+      }
+      await backend.saveSection("objectives", cache.objectives);
+    });
+    notify();
+  }
+
+  /**
    * Update the in-memory agenda cache without persisting anything. Used by
    * the running timer to keep the UI live; the real write happens once when
    * the task is stopped.
@@ -1034,6 +1162,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     return enqueue(async () => {
       const snapshot = await local.snapshot();
       const remote = createFirebaseBackend({ sdk: firebaseSdk, uid: user.uid });
+      const legacyObjectives = readLegacyObjectives();
       const payload = {
         timeScales: normalizeScales(snapshot.timeScales),
         tasks: cleanTasks(snapshot.tasks || {}),
@@ -1041,6 +1170,9 @@ export function createStore({ storage = null, sdk = null } = {}) {
         agenda: treeForDays(snapshot.agendaDays || unnestTree(snapshot.agenda)),
         events: normalizeEvents(snapshot.events),
         theme: normalizeTheme(snapshot.theme),
+        objectives: normalizeObjectives(
+          Object.keys(snapshot.objectives || {}).length ? snapshot.objectives : legacyObjectives,
+        ),
       };
       if (Object.keys(payload.timeScales).length === 0) payload.timeScales = defaultTimeScales();
       // Normalize tasks against the migrated scales before writing.
@@ -1048,6 +1180,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       payload.tasks = cleanTasks(payload.tasks);
       await remote.saveAll(payload); // throws before wipe on failure
       await local.wipe();
+      clearLegacyObjectives();
       // Switch to the Firebase backend, keeping the migrated cache warm.
       stopRemote();
       session = { uid: user.uid, email: user.email };
@@ -1057,6 +1190,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.statistics = payload.statistics;
       cache.theme = payload.theme;
       cache.events = normalizeEvents(payload.events);
+      cache.objectives = payload.objectives;
       cache.timeScalesPersisted = true;
       cache.agendaDays = unnestTree(payload.agenda);
       cache.agendaLoaded = true;
@@ -1092,6 +1226,9 @@ export function createStore({ storage = null, sdk = null } = {}) {
     saveAgendaDays,
     saveEvent,
     deleteEvent,
+    saveObjective,
+    saveObjectives,
+    deleteObjective,
     stageAgendaDays,
     saveTaskAndAgendaDays,
     watchAgendaDays,

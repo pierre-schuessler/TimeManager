@@ -16,7 +16,7 @@ import {
 } from "./theme.js";
 
 export const V2_PREFIX = "time-manager:v2:";
-export const SECTIONS = ["timeScales", "tasks", "agenda", "events", "statistics", "theme"];
+export const SECTIONS = ["timeScales", "tasks", "agenda", "events", "statistics", "theme", "objectives"];
 
 const keyFor = (section) =>
   section === "theme" ? THEME_STORAGE_KEY : `${V2_PREFIX}${section}`;
@@ -368,6 +368,7 @@ export function createLocalBackend({ storage } = {}) {
       agenda: agendaTree(),
       events: normalizeEvents(readSectionRaw("events")),
       theme: readThemeSection(),
+      objectives: (await loadSection("objectives")) || {},
     };
   }
 
@@ -377,6 +378,7 @@ export function createLocalBackend({ storage } = {}) {
       store.removeItem(section); // legacy bare keys go too
     }
     store.removeItem(LEGACY_THEME_STORAGE_KEY);
+    store.removeItem("time-manager:objectives"); // pre-section objectives key
   }
 
   return {

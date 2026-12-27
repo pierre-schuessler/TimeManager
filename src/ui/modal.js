@@ -89,6 +89,7 @@ export function closeModal(id = "modal") {
     submitButton.onclick = null;
   }
   if (cancelButton) cancelButton.style.display = "";
+  clearModalTitleInfo();
   const closeButton = document.querySelector(".close-btn");
   if (closeButton) closeButton.style.display = "";
   document.getElementById(id)?.classList.remove("active", "time-alert");
@@ -132,15 +133,35 @@ export function initModalChrome() {
   document.querySelector(".close-btn")?.addEventListener("click", () => closeModal("modal"));
 }
 
+/** Remove any title-info icon left over from a previous modal. */
+export function clearModalTitleInfo() {
+  document.querySelector("[data-modal-title-info]")?.remove();
+}
+
 /**
  * Fill + show the shared modal. `onSubmit` is bound to #btn-submit;
  * `extraButtonsHtml` is inserted before #btn-submit (delete/move-up).
+ * `titleInfoHtml`, when given, renders an info icon directly after the
+ * title whose hover shows that HTML in the shared tooltip.
  */
-export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null, onClose = null }) {
+export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null, onClose = null, titleInfoHtml = null }) {
   modalOnClose = typeof onClose === "function" ? onClose : null;
   // A normal modal replaces any time-alert styling left on the shell.
   document.getElementById("modal")?.classList.remove("time-alert");
-  document.getElementById("modal-title").innerText = title;
+  clearModalTitleInfo();
+  const titleEl = document.getElementById("modal-title");
+  titleEl.innerText = title;
+  if (titleInfoHtml) {
+    const icon = document.createElement("span");
+    icon.className = "modal-title-info";
+    icon.setAttribute("data-modal-title-info", "");
+    icon.setAttribute("role", "img");
+    icon.setAttribute("tabindex", "0");
+    icon.setAttribute("aria-label", "About this dialog");
+    icon.textContent = "ⓘ";
+    titleEl.appendChild(icon);
+    Tooltip.bind(icon, titleInfoHtml);
+  }
   document.getElementById("modal-body").innerHTML = bodyHtml;
   const submit = document.getElementById("btn-submit");
   submit.style.display = "";

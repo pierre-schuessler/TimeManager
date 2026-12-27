@@ -200,7 +200,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
 
   async function saveAll(data = {}) {
     const updates = {};
-    for (const section of ["timeScales", "tasks", "statistics", "agenda", "events", "theme"]) {
+    for (const section of ["timeScales", "tasks", "statistics", "agenda", "events", "theme", "objectives"]) {
       if (section in data && data[section] !== undefined) {
         if (section === "events") {
           Object.assign(updates, buildEventUpdates(data[section]));
@@ -455,6 +455,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       agenda: await loadSection("agenda"),
       events: (await loadSection("events")) || {},
       theme: (await loadSection("theme")) || {},
+      objectives: (await loadSection("objectives")) || {},
     };
   }
 
