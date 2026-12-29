@@ -5501,7 +5501,7 @@ test('e2e / boot', 'objectives promo shows once on first boot, records seen, and
   await withApp({}, async (h) => {
     const doc = h.document;
     eq(doc.getElementById('modal').classList.contains('active'), false, 'promo is deferred, not instant');
-    await h.advance(800);
+    await h.advance(1400);
     await h.settle(4);
     eq(doc.getElementById('modal').classList.contains('active'), true, 'promo modal opens on first boot');
     eq(doc.getElementById('modal-title').textContent, 'New: Objectives');
@@ -5518,7 +5518,7 @@ test('e2e / boot', 'objectives promo shows once on first boot, records seen, and
     ok(doc.getElementById('objectives-manager-host'), 'manager host present');
   });
   await withApp({ storage: { 'time-manager:v2:settings': '{"seenPromos":{"objectives-2026":true}}' } }, async (h) => {
-    await h.advance(800);
+    await h.advance(1400);
     await h.settle(4);
     eq(h.document.getElementById('modal').classList.contains('active'), false, 'promo does not show again once seen');
   });

@@ -3140,6 +3140,8 @@ html:not(.app-ready) #profile-menu-wrap {
 #loading-overlay.hidden {
     opacity: 0;
     pointer-events: none;
+    visibility: hidden;
+    transition: opacity 1s ease-out, visibility 0s linear 1s;
 }
 
 .spinner {

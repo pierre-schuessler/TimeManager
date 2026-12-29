@@ -179,7 +179,10 @@ export async function maybeShowObjectivesPromo() {
   return true;
 }
 
-const PROMO_DELAY_MS = 800;
+// The boot sequence fades the full-screen loading overlay over 1s
+// (white, 40% opacity + blur, above the modal). Showing the promo inside
+// that window makes it look washed-out/translucent, so wait it out.
+const PROMO_DELAY_MS = 1400;
 const PROMO_RETRY_MS = 2000;
 let promoTimer = null;
 let promoQueued = false;
