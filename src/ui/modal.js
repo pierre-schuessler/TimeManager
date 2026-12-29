@@ -139,12 +139,28 @@ export function clearModalTitleInfo() {
 }
 
 /**
+ * Replay the shared dialog entrance animation. The modal shell's own
+ * transform transition can't play when content lands already active, so
+ * callers opt in with a scoped keyframe class: remove, force a reflow,
+ * re-add — every open animates, including back-to-back modal swaps.
+ */
+export function replayModalEnter(className = "mgr-modal-enter") {
+  const content = document.querySelector("#modal .modal-content");
+  if (!content?.classList) return;
+  content.classList.remove(className);
+  void content.offsetWidth;
+  content.classList.add(className);
+}
+
+/**
  * Fill + show the shared modal. `onSubmit` is bound to #btn-submit;
  * `extraButtonsHtml` is inserted before #btn-submit (delete/move-up).
  * `titleInfoHtml`, when given, renders an info icon directly after the
  * title whose hover shows that HTML in the shared tooltip.
+ * `enterClassName`, when given, replays that scoped entrance keyframe on
+ * the dialog (see replayModalEnter).
  */
-export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null, onClose = null, titleInfoHtml = null }) {
+export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtonsHtml = "", onOpen = null, onClose = null, titleInfoHtml = null, enterClassName = null }) {
   modalOnClose = typeof onClose === "function" ? onClose : null;
   // A normal modal replaces any time-alert styling left on the shell.
   document.getElementById("modal")?.classList.remove("time-alert");
@@ -177,5 +193,6 @@ export function showModal({ title, bodyHtml, submitLabel, onSubmit, extraButtons
     };
   }
   openModal("modal");
+  if (enterClassName) replayModalEnter(enterClassName);
   if (onOpen) onOpen();
 }

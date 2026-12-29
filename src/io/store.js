@@ -3,7 +3,7 @@
 // localStorage), loads sections/agenda days lazily on cache miss, and
 // notifies subscribers on local writes and remote snapshots.
 //
-// State shape: { tasks, timeScales, statistics, theme, objectives, agendaDays }
+// State shape: { tasks, timeScales, statistics, theme, objectives, settings, agendaDays }
 //   - tasks/timeScales/statistics: section maps (statistics is null until loaded)
 //   - theme: normalized { color, style, padding } preference
 //   - agendaDays: null until the first day is ensured; then
@@ -25,12 +25,13 @@ import { decodeTheme } from "./theme.js";
 import { createLocalBackend, cleanTask, cleanTasks, migrateAgendaValue } from "./local-backend.js";
 import { createFirebaseBackend, normalizeSdk } from "./firebase-backend.js";
 import { normalizeObjectives } from "../core/objectives.js";
+import { normalizeSettings } from "../core/settings.js";
 import { readLegacyObjectives, clearLegacyObjectives } from "./objectives.js";
 
-const SECTIONS = ["timeScales", "tasks", "statistics", "theme", "events", "objectives"];
+const SECTIONS = ["timeScales", "tasks", "statistics", "theme", "events", "objectives", "settings"];
 // Events are loaded through the visible-day index rather than a whole-section
 // listener, so the eager boot listeners cover only the remaining sections.
-const REMOTE_SECTIONS = ["timeScales", "tasks", "statistics", "theme", "objectives"];
+const REMOTE_SECTIONS = ["timeScales", "tasks", "statistics", "theme", "objectives", "settings"];
 
 function defaultTimeScales() {
   const id = crypto.randomUUID();
@@ -87,6 +88,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     theme: null,
     events: null,
     objectives: null,
+    settings: null,
     agendaDays: null,
     agendaLoaded: false,
   };
@@ -184,6 +186,14 @@ export function createStore({ storage = null, sdk = null } = {}) {
           });
         }
       }
+    } else if (section === "settings") {
+      // Merge under anything already cached (a save racing this load must
+      // win): loaded flags first, session-seeded flags on top.
+      const loadedSettings = normalizeSettings(value);
+      const pendingLocal = cache.settings ? normalizeSettings(cache.settings) : null;
+      cache.settings = pendingLocal
+        ? { seenPromos: { ...loadedSettings.seenPromos, ...pendingLocal.seenPromos } }
+        : loadedSettings;
     }
     return cache[section];
   }
@@ -196,6 +206,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       theme: cache.theme,
       events: cache.events,
       objectives: cache.objectives,
+      settings: cache.settings,
       agenda: cache.agendaLoaded ? cache.agendaDays : null,
       agendaDays: cache.agendaDays,
     };
@@ -467,6 +478,14 @@ export function createStore({ storage = null, sdk = null } = {}) {
           migratedSections.objectives = cache.objectives;
         }
       }
+    } else if (section === "settings") {
+      // Same merge guard as the lazy load: remote flags first, anything a
+      // session save already seeded on top (a seen promo must never un-see).
+      const incoming = normalizeSettings(value);
+      const pendingLocal = cache.settings ? normalizeSettings(cache.settings) : null;
+      cache.settings = pendingLocal
+        ? { seenPromos: { ...incoming.seenPromos, ...pendingLocal.seenPromos } }
+        : incoming;
     }
   }
 
@@ -561,7 +580,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     const migratedSections = {};
     // Apply in dependency order: tasks normalization needs the scales.
     if (sections.size) {
-      for (const section of ["timeScales", "tasks", "statistics", "theme", "events", "objectives"]) {
+      for (const section of ["timeScales", "tasks", "statistics", "theme", "events", "objectives", "settings"]) {
         if (!sections.has(section)) continue;
         applySectionValue(section, sections.get(section), migratedSections);
       }
@@ -844,6 +863,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.theme = null;
       cache.events = null;
       cache.objectives = null;
+      cache.settings = null;
       cache.timeScalesPersisted = false;
       cache.agendaDays = null;
       cache.agendaLoaded = false;
@@ -900,6 +920,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     if (data.theme !== undefined) cache.theme = normalizeTheme(data.theme);
     if (data.events !== undefined) cache.events = normalizeEvents(data.events);
     if (data.objectives !== undefined) cache.objectives = normalizeObjectives(data.objectives);
+    if (data.settings !== undefined) cache.settings = normalizeSettings(data.settings);
     if (data.agenda !== undefined && data.agenda && typeof data.agenda === "object") {
       const days = {};
       for (const [y, months] of Object.entries(data.agenda)) {
@@ -920,6 +941,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       if (data.theme !== undefined) payload.theme = cache.theme;
       if (data.events !== undefined) payload.events = cache.events;
       if (data.objectives !== undefined) payload.objectives = cache.objectives;
+      if (data.settings !== undefined) payload.settings = cache.settings;
       if (data.agendaDays !== undefined) payload.agenda = data.agendaDays;
       await backend.saveAll(payload);
       if (payload.timeScales !== undefined) cache.timeScalesPersisted = true;
@@ -944,6 +966,31 @@ export function createStore({ storage = null, sdk = null } = {}) {
     const write = enqueue(() => backend.saveSection("theme", theme));
     notify();
     return write;
+  }
+
+  /**
+   * Persist the synced settings section (app-level flags such as seen
+   * promos). Cache updates synchronously so callers can read the merged
+   * values back immediately; if the section had not loaded yet, the queued
+   * write first loads it and merges the save onto the loaded flags, so a
+   * save racing the lazy load can never drop stored flags.
+   */
+  async function saveSettings(value) {
+    const wasUnloaded = cache.settings === null || cache.settings === undefined;
+    const base = wasUnloaded ? normalizeSettings({}) : normalizeSettings(cache.settings);
+    const next = normalizeSettings({ seenPromos: { ...base.seenPromos, ...normalizeSettings(value).seenPromos } });
+    cache.settings = next;
+    await enqueue(async () => {
+      if (wasUnloaded) {
+        const loaded = normalizeSettings((await backend.loadSection("settings")) || {});
+        cache.settings = normalizeSettings({
+          seenPromos: { ...loaded.seenPromos, ...cache.settings.seenPromos },
+        });
+      }
+      await backend.saveSection("settings", cache.settings);
+    });
+    notify();
+    return cache.settings;
   }
 
   async function saveTask(task) {
@@ -1173,6 +1220,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
         objectives: normalizeObjectives(
           Object.keys(snapshot.objectives || {}).length ? snapshot.objectives : legacyObjectives,
         ),
+        settings: normalizeSettings(snapshot.settings),
       };
       if (Object.keys(payload.timeScales).length === 0) payload.timeScales = defaultTimeScales();
       // Normalize tasks against the migrated scales before writing.
@@ -1191,6 +1239,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
       cache.theme = payload.theme;
       cache.events = normalizeEvents(payload.events);
       cache.objectives = payload.objectives;
+      cache.settings = payload.settings;
       cache.timeScalesPersisted = true;
       cache.agendaDays = unnestTree(payload.agenda);
       cache.agendaLoaded = true;
@@ -1221,6 +1270,7 @@ export function createStore({ storage = null, sdk = null } = {}) {
     ensureAgendaRange,
     saveAll,
     saveTheme,
+    saveSettings,
     saveTask,
     saveSubtask,
     saveAgendaDays,

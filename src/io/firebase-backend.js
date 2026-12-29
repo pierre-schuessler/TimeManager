@@ -42,11 +42,18 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
   if (!uid) throw new Error("createFirebaseBackend requires a uid");
   const base = `users/${uid}`;
   const refFor = (path) => sdk.ref(sdk.db, path);
-  // Appearance preferences live under the user's settings node.
+  // Appearance preferences live under the user's settings node. The synced
+  // app-settings section (seen-promo flags) must use its own sibling leaf
+  // (`settings/app`) — writing the whole `settings` node would wipe
+  // `settings/theme` and the events-indexed flag.
   const sectionPath = (section) =>
-    section === "theme" ? `${base}/settings/theme` : `${base}/${section}`;
+    section === "theme" ? `${base}/settings/theme`
+    : section === "settings" ? `${base}/settings/app`
+    : `${base}/${section}`;
   const sectionUpdateKey = (section) =>
-    section === "theme" ? "settings/theme" : section;
+    section === "theme" ? "settings/theme"
+    : section === "settings" ? "settings/app"
+    : section;
   const EVENT_INDEX_FLAG = "settings/eventsIndexed";
   const eventIndexPath = (dayKey, id) => `eventDays/${dayKey}/${id}`;
 
@@ -200,7 +207,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
 
   async function saveAll(data = {}) {
     const updates = {};
-    for (const section of ["timeScales", "tasks", "statistics", "agenda", "events", "theme", "objectives"]) {
+    for (const section of ["timeScales", "tasks", "statistics", "agenda", "events", "theme", "objectives", "settings"]) {
       if (section in data && data[section] !== undefined) {
         if (section === "events") {
           Object.assign(updates, buildEventUpdates(data[section]));
@@ -456,6 +463,7 @@ export function createFirebaseBackend({ sdk: rawSdk, uid } = {}) {
       events: (await loadSection("events")) || {},
       theme: (await loadSection("theme")) || {},
       objectives: (await loadSection("objectives")) || {},
+      settings: (await loadSection("settings")) || {},
     };
   }
 

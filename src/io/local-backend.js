@@ -16,7 +16,7 @@ import {
 } from "./theme.js";
 
 export const V2_PREFIX = "time-manager:v2:";
-export const SECTIONS = ["timeScales", "tasks", "agenda", "events", "statistics", "theme", "objectives"];
+export const SECTIONS = ["timeScales", "tasks", "agenda", "events", "statistics", "theme", "objectives", "settings"];
 
 const keyFor = (section) =>
   section === "theme" ? THEME_STORAGE_KEY : `${V2_PREFIX}${section}`;
@@ -369,6 +369,7 @@ export function createLocalBackend({ storage } = {}) {
       events: normalizeEvents(readSectionRaw("events")),
       theme: readThemeSection(),
       objectives: (await loadSection("objectives")) || {},
+      settings: (await loadSection("settings")) || {},
     };
   }
 

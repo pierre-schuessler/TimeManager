@@ -22,6 +22,7 @@ import { renderTimeScales, updateTimeScalesRender, toggleDetails, initTimeScales
 import { renderAgenda, initAgenda, updateAgendaRender } from "./ui/agenda.js";
 import { renderFocusedTask, openFocusedTask, closeFocusedTask, initFocusedView } from "./ui/focused.js";
 import { initObjectives, renderObjectivesHosts } from "./ui/objectives.js";
+import { scheduleObjectivesPromo } from "./ui/whats-new.js";
 import { openSignup, openLogin } from "./ui/auth-modals.js";
 import { openHelp } from "./ui/help.js";
 import { showModal, closeModal, initModalChrome, hideLoading } from "./ui/modal.js";
@@ -176,6 +177,10 @@ async function handleSession(user) {
     bootstrapped = true;
     markAppReady();
     hideLoading();
+    // One-time announcement for the objectives update (records itself seen
+    // in the synced settings section, so it shows exactly once). Deferred
+    // briefly so it doesn't compete with first paint / the time alert.
+    scheduleObjectivesPromo();
   }
   try {
     await handleFriendLink();

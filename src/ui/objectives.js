@@ -753,6 +753,7 @@ export async function openObjectivesManager() {
     title: "Objectives",
     bodyHtml: `<div id="objectives-manager-host">${managerShellHtml()}</div>`,
     titleInfoHtml: OBJECTIVE_INFO_TOOLTIP_HTML,
+    enterClassName: "mgr-modal-enter",
     submitLabel: "Close",
     onSubmit: () => closeModal("modal"),
     onClose: () => mgrDemoStop(),

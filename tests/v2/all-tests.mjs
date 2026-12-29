@@ -130,8 +130,8 @@ const V2_FILES = [
   'src/ui/modal.js', 'src/ui/inputs.js', 'src/ui/header.js', 'src/ui/auth-modals.js',
   'src/ui/tasks.js', 'src/ui/focused.js', 'src/ui/scales.js',
   'src/ui/agenda.js', 'src/ui/statistics.js', 'src/ui/help.js',
-  'src/ui/debug.js', 'src/ui/friends.js', 'src/ui/theme.js', 'src/ui/objectives.js',
-  'src/core/objectives.js',
+  'src/ui/debug.js', 'src/ui/friends.js', 'src/ui/theme.js', 'src/ui/objectives.js', 'src/ui/whats-new.js',
+  'src/core/objectives.js', 'src/core/settings.js',
   'src/io/firebase.js', 'src/io/auth.js', 'src/io/store.js', 'src/io/theme.js', 'src/io/objectives.js',
   'src/io/local-backend.js', 'src/io/firebase-backend.js', 'src/io/friends.js',
   'ARCHITECTURE.md',
@@ -2057,7 +2057,7 @@ check('signed-in store watches only sections, and day listeners only for watched
   }
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/objectives', 'users/u9/settings/app', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'only section listeners at activation (events are window-scoped)',
   );
   ok(!sdk.calls.onValue.some((c) => c.path === 'users/u9' || c.path === 'users/u9/agenda'),
@@ -2069,19 +2069,19 @@ check('signed-in store watches only sections, and day listeners only for watched
   store.watchAgendaDays(['2026/03/10']);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/agenda/2026/03/10', 'users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/agenda/2026/03/10', 'users/u9/objectives', 'users/u9/settings/app', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'visible day watched',
   );
   store.watchAgendaDays(['2026/03/11']);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/agenda/2026/03/11', 'users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/agenda/2026/03/11', 'users/u9/objectives', 'users/u9/settings/app', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'old day unsubscribed, new day watched',
   );
   store.watchAgendaDays([]);
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/objectives', 'users/u9/settings/app', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     'no day listeners for an empty window',
   );
   await store.activate(null);
@@ -2126,7 +2126,7 @@ check('re-activating a session resets watchers without leaking old agenda day li
   await flush();
   deepEq(
     sdk.listenerPaths,
-    ['users/u9/objectives', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
+    ['users/u9/objectives', 'users/u9/settings/app', 'users/u9/settings/theme', 'users/u9/statistics', 'users/u9/tasks', 'users/u9/timeScales'],
     're-login watches sections only, with no stale day listener',
   );
 });
@@ -3236,7 +3236,7 @@ check('createLocalBackend requires a storage object and exports the section cont
     else delete globalThis.localStorage;
   }
   eq(mod.V2_PREFIX, 'time-manager:v2:');
-  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'events', 'statistics', 'theme', 'objectives']);
+  deepEq(mod.SECTIONS, ['timeScales', 'tasks', 'agenda', 'events', 'statistics', 'theme', 'objectives', 'settings']);
 });
 
 check('local backend migrates legacy bare keys to v2 on first load and removes the old keys', async () => {
@@ -4916,6 +4916,9 @@ function seedLocal({ tasks = {}, statistics = {}, scales } = {}) {
   return {
     timeScales: scales ?? dailyScale(),
     tasks, statistics, agenda: {},
+    // Suppress the one-time objectives promo in unrelated UI tests; the
+    // promo gets its own dedicated tests below.
+    settings: { seenPromos: { 'objectives-2026': true } },
   };
 }
 
@@ -5359,7 +5362,7 @@ test('ui / rendering', 'Firebase timer ticks patch progress in place and issue n
     now: NOW,
     firebase: {
       user: { uid: 'u9', email: 'r@example.com' },
-      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: task } } } },
+      data: { users: { u9: { timeScales: dailyScale(), tasks: { t1: task }, settings: { app: { seenPromos: { 'objectives-2026': true } } } } } },
     },
   }, async (h) => {
     await h.settle(4);
@@ -5490,7 +5493,34 @@ test('e2e / boot', 'empty storage boots to Daily scale, empty agenda grid, hidde
     eq(taskCards(h).length, 0);
     eq(qa(doc, '.agenda-cell').length, 288, 'agenda shows at least three days');
     eq(qa(doc, '.agenda-date-header').length, 3, 'three day columns even with a one-day scale');
-    deepEq(h.storage.toObject(), {}, 'boot alone writes nothing');
+    deepEq(h.storage.toObject(), {}, 'boot alone writes nothing (promo is deferred)');
+  });
+});
+
+test('e2e / boot', 'objectives promo shows once on first boot, records seen, and its button opens the objectives manager', async () => {
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    eq(doc.getElementById('modal').classList.contains('active'), false, 'promo is deferred, not instant');
+    await h.advance(800);
+    await h.settle(4);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'promo modal opens on first boot');
+    eq(doc.getElementById('modal-title').textContent, 'New: Objectives');
+    ok(doc.querySelector('.promo-body'), 'promo body rendered');
+    ok(doc.querySelector('.promo-body').textContent.includes('capture your main objectives for the new year'), 'promo promotes objectives');
+    eq(doc.getElementById('btn-submit').textContent, 'Try Objectives', 'promo primary button label');
+    eq(doc.getElementById('modal-cancel').textContent, 'Not now', 'promo secondary button label');
+    ok(doc.querySelector('.modal-content').classList.contains('mgr-modal-enter'), 'promo reuses the objectives entrance animation');
+    eq(h.storage.getItem('time-manager:v2:settings'), '{"seenPromos":{"objectives-2026":true}}', 'seen flag persisted at show time');
+    click(doc.getElementById('btn-submit'));
+    await h.advance(0);
+    eq(doc.getElementById('modal').classList.contains('active'), true, 'objectives manager still open');
+    includes(doc.getElementById('modal-title').textContent, 'Objectives', 'manager replaced the promo');
+    ok(doc.getElementById('objectives-manager-host'), 'manager host present');
+  });
+  await withApp({ storage: { 'time-manager:v2:settings': '{"seenPromos":{"objectives-2026":true}}' } }, async (h) => {
+    await h.advance(800);
+    await h.settle(4);
+    eq(h.document.getElementById('modal').classList.contains('active'), false, 'promo does not show again once seen');
   });
 });
 
@@ -5773,6 +5803,7 @@ test('e2e / boot', 'a remote task start activates the local timer and background
           },
         },
         statistics: {},
+        settings: { app: { seenPromos: { 'objectives-2026': true } } },
       },
     },
   });
@@ -6053,7 +6084,7 @@ test('e2e / timer', 'signed-in timer performs exactly one start write, zero tick
       user: { uid: 'u9', email: 'r@example.com' },
       data: {
         users: {
-          u9: { timeScales: dailyScale(), tasks: { t1: task }, statistics: {}, agenda: {} },
+          u9: { timeScales: dailyScale(), tasks: { t1: task }, statistics: {}, agenda: {}, settings: { app: { seenPromos: { 'objectives-2026': true } } } },
         },
       },
     },
@@ -8080,6 +8111,7 @@ test('e2e / persistence', 'stopping a legacy running task credits only the unrec
       '2026': { '03': { '10': { '09:45': { busy: false, tasksWorked: { t1: 360 } } } } },
     }),
     'time-manager:v2:statistics': JSON.stringify({}),
+    'time-manager:v2:settings': JSON.stringify({ seenPromos: { 'objectives-2026': true } }),
   };
   await withApp({ now: NOW, storage }, async (h) => {
     ok(h.document.body.classList.contains('active'), 'legacy running task resumed as active');
@@ -9970,6 +10002,7 @@ test('e2e / remote sync', 'a task started on another device resumes in memory an
         tasks: { t1: runningTask },
         statistics: {},
         agenda: {},
+        settings: { app: { seenPromos: { 'objectives-2026': true } } },
       },
     },
   };
@@ -11355,6 +11388,7 @@ test('friends / e2e', 'a signed-out ?friend= link remembers the code, strips it,
 test('friends / e2e', 'timer start/stop with a friend writes only the task with no public snapshot and zero writes during ticks', async () => {
   const data = friendsBaseData();
   data.users.u9.tasks = { t1: mkTask('t1', 'Cloud focus', 0, 3600) };
+  data.users.u9.settings = { app: { seenPromos: { 'objectives-2026': true } } };
   const since = '2026-03-01T00:00:00.000Z';
   data.users.u9.friends = { u2: { since, code: 'EFGH2345' } };
   addFriendUser(data, 'u2', 'EFGH2345', 'Bella', { friends: { u9: { since, code: 'ABCD2345' } } });
@@ -12289,7 +12323,7 @@ test('theme / ui', 'fresh boot applies Grey + Rounded without writing anything t
     eq(button.dataset.theme, 'grey:rounded');
     eq(button.getAttribute('aria-label'), 'Settings: Grey colour with Rounded corners, 100% padding');
     eq(button.title, 'Open settings. Current style: Grey + Rounded corners, 100% padding.');
-    deepEq(h.storage.toObject(), {}, 'boot writes nothing');
+    deepEq(h.storage.toObject(), {}, 'boot writes nothing (promo is deferred)');
   });
 });
 
@@ -13262,7 +13296,7 @@ test('theme / ui', 'unrelated keys do nothing in the picker', async () => {
     }
     eq(doc.documentElement.getAttribute('data-color'), 'grey');
     eq(doc.documentElement.getAttribute('data-style'), 'rounded');
-    deepEq(h.storage.toObject(), {});
+    deepEq(h.storage.toObject(), {}, 'unrelated keys write nothing');
     eq(doc.getElementById('modal').classList.contains('active'), true, 'modal still open');
   });
 });
@@ -13398,7 +13432,7 @@ test('theme / ui', 'applyTheme persist:false repaints without writing, and inval
 });
 
 test('theme / ui', 'selectPalette and selectStyling work independently without opening the modal', async () => {
-  await withApp({}, async (h) => {
+  await withApp({ storage: { settings: { seenPromos: { 'objectives-2026': true } } } }, async (h) => {
     const doc = h.document;
     const mod = await import(h.moduleUrl('src/ui/theme.js'));
     deepEq(mod.selectPalette('midnight'), { color: 'dark-blue', style: 'rounded', padding: 100 });
@@ -13436,7 +13470,7 @@ test('theme / ui', 'selectPadding applies, normalizes and preserves colour and s
 });
 
 test('theme / ui', 'selectTheme normalizes pairs and legacy ids without opening the modal', async () => {
-  await withApp({}, async (h) => {
+  await withApp({ storage: { settings: { seenPromos: { 'objectives-2026': true } } } }, async (h) => {
     const doc = h.document;
     const mod = await import(h.moduleUrl('src/ui/theme.js'));
     deepEq(mod.selectTheme({ color: 'ocean-blue', style: 'square', padding: 100 }), { color: 'ocean-blue', style: 'square', padding: 100 });
@@ -13450,7 +13484,7 @@ test('theme / ui', 'selectTheme normalizes pairs and legacy ids without opening 
 });
 
 test('theme / ui', 'cyclePalette, cycleStyling and cycleTheme work without opening the modal', async () => {
-  await withApp({}, async (h) => {
+  await withApp({ storage: { settings: { seenPromos: { 'objectives-2026': true } } } }, async (h) => {
     const doc = h.document;
     const mod = await import(h.moduleUrl('src/ui/theme.js'));
     deepEq(mod.cyclePalette(1), { color: 'dark-blue', style: 'rounded', padding: 100 });
