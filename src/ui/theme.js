@@ -60,6 +60,7 @@ import {
   handleObjectivePanelClick,
 } from "./objectives.js";
 
+
 const SETTINGS_TABS = ["style", "objectives", "profile"];
 const THEME_TRANSITION_CLASS = "theme-transition";
 const THEME_TRANSITION_MS = 1050;
@@ -375,6 +376,7 @@ function renderProfilePanel() {
   return `<div class="profile-panel" id="profile-panel">
     ${renderAccountPanel()}
     <div id="profile-name-panel" class="profile-name-panel"></div>
+    <p class="legal-link-row"><button type="button" class="btn btn-secondary btn-sm" data-legal-link>Informations légales</button></p>
   </div>`;
 }
 
@@ -679,6 +681,12 @@ function handlePanelClick(event) {
   const settingsTab = target.closest("[data-settings-tab]");
   if (settingsTab) {
     selectSettingsTab(settingsTab.getAttribute("data-settings-tab"));
+    return;
+  }
+  const legalLink = target.closest("[data-legal-link]");
+  if (legalLink) {
+    const opened = globalThis.open?.("./legal.html", "_blank", "noopener");
+    if (!opened) location.assign?.("./legal.html"); // popup blocked: same-tab fallback
     return;
   }
   const settingsAction = target.closest("[data-settings-action]");

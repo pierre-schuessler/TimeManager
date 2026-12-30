@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, follow">
+    <title>Informations légales — Time Manager</title>
+    <meta name="description" content="Informations légales de Time Manager : mentions légales, politique de confidentialité, cookies et accessibilité.">
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      body { margin: 0; line-height: 1.6; }
+      main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+      .legal-section { display: flex; flex-direction: column; gap: 0.9rem; }
+      .legal-section h5 { font-size: 1.1rem; margin: 1.2rem 0 0; }
+      .legal-section p, .legal-section ul { margin: 0; }
+      .legal-updated { opacity: 0.7; font-size: 0.9rem; }
+      .legal-table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+      .legal-table th, .legal-table td { border: 1px solid #888; padding: 0.45rem 0.6rem; text-align: left; vertical-align: top; }
+    </style>
+</head>
+<body>
+    <main>
+        <p><a href="./index.html">← Retour à Time Manager</a></p>
+        <h1>Informations légales</h1>
+        <div id="legal-root"></div>
+    </main>
+    <script type="module">
+      import { renderLegalSection } from "./src/ui/legal.js";
+      document.getElementById("legal-root").innerHTML = renderLegalSection();
+    </script>
+</body>
+</html>

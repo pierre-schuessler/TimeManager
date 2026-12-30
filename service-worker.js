@@ -1,8 +1,9 @@
-const CACHE_NAME = "time-manager-shell-v108";
+const CACHE_NAME = "time-manager-shell-v114";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./offline.html",
+  "./legal.html",
   "./style.css",
   "./themes.css",
   "./timerWorker.js",
@@ -47,6 +48,7 @@ const APP_SHELL = [
   "./src/ui/header.js",
   "./src/ui/help.js",
   "./src/ui/inputs.js",
+  "./src/ui/legal.js",
   "./src/ui/modal.js",
   "./src/ui/objectives.js",
   "./src/ui/scales.js",

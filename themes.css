@@ -238,6 +238,10 @@ body {
     display: none;
 }
 
+.legal-link-row {
+    margin: 0;
+}
+
 .account-panel {
     display: flex;
     flex-direction: column;

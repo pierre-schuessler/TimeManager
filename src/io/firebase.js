@@ -3,7 +3,6 @@
 // of io/ as a plain `sdk` bag, so the store/backends/auth never import the
 // CDN themselves and can be driven by a fake SDK in tests.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-app.js";
-import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-analytics.js";
 import {
   getAuth,
   onAuthStateChanged,
@@ -34,7 +33,6 @@ export const firebaseConfig = {
   storageBucket: "task-timer-5707f.firebasestorage.app",
   messagingSenderId: "92789344543",
   appId: "1:92789344543:web:708c7e15e3353e8f7a882a",
-  measurementId: "G-0Z2XZ4R834",
 };
 
 let cachedSdk = null;
@@ -131,11 +129,6 @@ export function resetFirebaseStats() {
 export function initFirebase() {
   if (cachedSdk) return cachedSdk;
   const app = initializeApp(firebaseConfig);
-  try {
-    getAnalytics(app);
-  } catch {
-    // Analytics is optional (blocked in some environments); ignore failures.
-  }
   const auth = getAuth(app);
   const db = getDatabase(app);
   cachedSdk = {

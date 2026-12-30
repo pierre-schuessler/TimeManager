@@ -2868,7 +2868,9 @@ check('firebase stats ignores non-function subscribers, caps operations at 40, a
     const sdk = fb.initFirebase();
     eq(fb.initFirebase(), sdk, 'initFirebase returns the cached singleton');
     eq(fake.calls.initializeApp.length, 1, 'initialized once');
-    eq(fake.calls.getAnalytics.length, 1, 'analytics requested once');
+    // No analytics at all: Time Manager uses no audience-measurement tracker
+    // (hence no cookie consent banner is needed).
+    eq(fake.calls.getAnalytics.length, 0, 'analytics never requested');
     const noop = fb.subscribeFirebaseStats(null);
     eq(typeof noop, 'function', 'non-function subscriber returns noop unsubscribe');
     noop();
@@ -7622,6 +7624,7 @@ test('e2e / auth', 'Sign up migrates local data to Firebase, wipes local, and si
     eq(h.document.getElementById('modal-title').textContent, 'Sign up');
     h.document.getElementById('email-input').value = 'new@example.com';
     h.document.getElementById('password-input').value = 'secret123';
+    h.document.getElementById('terms-checkbox').checked = true;
     click(h.document.getElementById('btn-submit'));
     await h.settle();
     eq(h.sdk.calls.signUp.length, 1, 'account created');
@@ -7680,6 +7683,7 @@ test('e2e / auth', 'switching from Log in to Sign up lets the user create the ac
     eq(h.document.getElementById('modal-title').textContent, 'Sign up');
     eq(h.document.getElementById('email-input').value, 'fresh@example.com', 'email carried over');
     h.document.getElementById('password-input').value = 'secret123';
+    h.document.getElementById('terms-checkbox').checked = true;
     click(h.document.getElementById('btn-submit'));
     await h.settle();
     eq(h.sdk.accounts.length, 1, 'account created after switching');
@@ -7697,6 +7701,7 @@ test('e2e / auth', 'signing up with an existing email offers a button to switch 
     eq(h.document.getElementById('modal-title').textContent, 'Sign up');
     h.document.getElementById('email-input').value = 'a@example.com';
     h.document.getElementById('password-input').value = 'secret123';
+    h.document.getElementById('terms-checkbox').checked = true;
     click(h.document.getElementById('btn-submit'));
     await h.settle();
     ok(h.document.getElementById('btn-signup'), 'still signed out after duplicate signup');
@@ -8279,6 +8284,27 @@ test('ui / auth modals', 'login with no matching account offers Sign up instead 
   }
 });
 
+test('ui / auth modals', 'sign up requires explicit acceptance of the terms and privacy policy', async () => {
+  await withApp({}, async (h) => {
+    click(h.document.getElementById('btn-signup'));
+    await h.settle(2);
+    const checkbox = h.document.getElementById('terms-checkbox');
+    ok(checkbox, 'terms checkbox present on the sign-up form');
+    const links = [...h.document.querySelectorAll('#modal-body a')].map((a) => a.getAttribute('href'));
+    ok(links.includes('./legal.html'), 'legal info linked from the checkbox');
+    h.document.getElementById('email-input').value = 'noconsent@example.com';
+    h.document.getElementById('password-input').value = 'secret123';
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    eq(h.sdk.calls.signUp.length, 0, 'no account created without acceptance');
+    includes(h.document.getElementById('auth-error').textContent, 'accept the terms', 'acceptance error shown');
+    checkbox.checked = true;
+    click(h.document.getElementById('btn-submit'));
+    await h.settle();
+    eq(h.sdk.calls.signUp.length, 1, 'account created once accepted');
+  });
+});
+
 test('ui / auth modals', 'signup errors include the local-data notice; weak passwords get no switch, duplicate emails get Log in instead', async () => {
   const cap = quietConsoleErrors();
   try {
@@ -8292,6 +8318,7 @@ test('ui / auth modals', 'signup errors include the local-data notice; weak pass
       await h.settle(2);
       h.document.getElementById('email-input').value = 'weak@example.com';
       h.document.getElementById('password-input').value = '123';
+      h.document.getElementById('terms-checkbox').checked = true;
       click(h.document.getElementById('btn-submit'));
       await h.settle();
       const errorEl = h.document.getElementById('auth-error');
@@ -8306,6 +8333,7 @@ test('ui / auth modals', 'signup errors include the local-data notice; weak pass
       await h.settle(2);
       h.document.getElementById('email-input').value = 'dup@example.com';
       h.document.getElementById('password-input').value = 'secret123';
+      h.document.getElementById('terms-checkbox').checked = true;
       click(h.document.getElementById('btn-submit'));
       await h.settle();
       const errorEl = h.document.getElementById('auth-error');
