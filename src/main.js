@@ -34,6 +34,7 @@ import {
   isTimerSessionActive,
   toggleTask,
 } from "./timer.js";
+import { initFocusBar } from "./ui/focus.js";
 import { ring } from "./audio.js";
 import { getGiveUpEvents } from "./core/stats.js";
 
@@ -292,6 +293,7 @@ async function boot() {
   initFocusedView();
   initObjectives();
   initTimer();
+  initFocusBar();
 
   document.getElementById("toggle-details-button")?.addEventListener("click", () => toggleDetails());
   document.getElementById("btn-friends")?.addEventListener("click", () => openFriends());

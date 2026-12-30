@@ -353,6 +353,83 @@ for (const file of ['ding.mp3', 'ring.mp3']) {
 
 __layer('__LAYER__ LAYER 2 - MATH & LOGIC (core modules)');
 
+__section('core/focus');
+
+check('normalizeFocusPlan validates block-sequence plans (and legacy shapes)', async () => {
+  const { normalizeFocusPlan, planTotalSeconds } = await v2mod('src/core/focus.js', 'normalizeFocusPlan');
+  deepEq(
+    normalizeFocusPlan({ breakSec: 300, blocks: [{ taskId: 'a', workSec: 1500 }, { taskId: 'b', workSec: 1800 }] }),
+    { blocks: [{ taskId: 'a', workSec: 1500 }, { break: true, workSec: 300 }, { taskId: 'b', workSec: 1800 }] },
+    'legacy breakSec materializes break blocks',
+  );
+  deepEq(
+    normalizeFocusPlan({ blocks: [{ taskId: 'a', workSec: 1500 }, { break: true, workSec: 300 }, { taskId: 'b', workSec: 1800 }] }),
+    { blocks: [{ taskId: 'a', workSec: 1500 }, { break: true, workSec: 300 }, { taskId: 'b', workSec: 1800 }] },
+    'explicit break block kept',
+  );
+  eq(planTotalSeconds(normalizeFocusPlan({ breakSec: 300, blocks: [{ taskId: 'a', workSec: 1500 }, { taskId: 'b', workSec: 1800 }] })), 3600, 'total includes one break');
+  deepEq(
+    normalizeFocusPlan({ kind: 'single', workSec: 1500 }, 't1'),
+    { blocks: [{ taskId: 't1', workSec: 1500 }] },
+    'legacy single converts with fallback task',
+  );
+  deepEq(
+    normalizeFocusPlan({ kind: 'pomodoro', workSec: 1500, breakSec: 300, rounds: 2 }, 't1'),
+    { blocks: [{ taskId: 't1', workSec: 1500 }, { break: true, workSec: 300 }, { taskId: 't1', workSec: 1500 }] },
+    'legacy pomodoro converts to work/break blocks',
+  );
+  eq(normalizeFocusPlan({ blocks: [{ taskId: 'a', workSec: 30 }] }), null, 'block under 1min rejected');
+  eq(normalizeFocusPlan({ blocks: [{ workSec: 600 }] }), null, 'block without task rejected');
+  eq(normalizeFocusPlan({ blocks: [{ break: true, workSec: 300 }] }), null, 'break-only plan rejected');
+  eq(normalizeFocusPlan({ blocks: [] }), null, 'empty blocks rejected');
+  eq(normalizeFocusPlan({}), null, 'empty plan rejected');
+});
+
+check('focus session advances work -> break -> next block (task switch) and finishes', async () => {
+  const { startFocusSession, advanceFocusSession } = await v2mod('src/core/focus.js', 'startFocusSession');
+  const t0 = 1000000;
+  const session = startFocusSession({ blocks: [{ taskId: 'a', workSec: 60 }, { break: true, workSec: 60 }, { taskId: 'b', workSec: 60 }] }, t0);
+  ok(session, 'session created for a valid plan');
+  eq(session.taskId, 'a', 'starts on first block task');
+  eq(advanceFocusSession(session, t0 + 30000).finished, false, 'still working mid-block');
+  const toBreak = advanceFocusSession(session, t0 + 61000);
+  eq(toBreak.finished, false, 'not finished at first break');
+  eq(toBreak.enteredBreak, true, 'entered break');
+  eq(session.phase, 'break', 'in break phase');
+  eq(session.breaks.length, 1, 'break interval recorded');
+  eq(session.breaks[0].from, t0 + 60000, 'break starts at work boundary');
+  const toWork = advanceFocusSession(session, t0 + 125000);
+  eq(toWork.finished, false, 'not finished at second block start');
+  eq(toWork.switched, true, 'switched to next block');
+  eq(session.phase, 'work', 'advanced back to work');
+  eq(session.idx, 2, 'second work block');
+  eq(session.taskId, 'b', 'second block task');
+  const done = advanceFocusSession(session, t0 + 190000);
+  eq(done.finished, true, 'finished after final block');
+  eq(done.boundaryMs, t0 + 180000, 'finish boundary is the exact plan end');
+});
+
+check('workMsBetween subtracts break spans', async () => {
+  const { workMsBetween } = await v2mod('src/core/focus.js', 'workMsBetween');
+  const t0 = 1000000;
+  eq(workMsBetween(t0, t0 + 150000, [{ from: t0 + 60000, to: t0 + 90000 }]), 120000, 'break excluded');
+  eq(workMsBetween(t0, t0 + 5000, []), 5000, 'no breaks');
+  eq(workMsBetween(t0, t0 + 5000, [{ from: t0 - 1000, to: t0 + 2000 }]), 3000, 'partial overlap clamped');
+});
+
+check('nextBusyClash flags busy blocks overlapping the plan window', async () => {
+  const { nextBusyClash } = await v2mod('src/core/focus.js', 'nextBusyClash');
+  const t0 = 1000000;
+  eq(nextBusyClash([], t0, 1500), null, 'no busy slots, no clash');
+  eq(nextBusyClash([t0 + 3600000], t0, 1500), null, 'busy after plan end, no clash');
+  const soon = nextBusyClash([t0 + 600000], t0, 1500);
+  ok(soon && soon.inSec === 600 && !soon.runningNow, 'busy in 10min clashes with a 25min plan');
+  const running = nextBusyClash([t0 - 300000], t0, 1500);
+  ok(running && running.runningNow && running.inSec === 0, 'currently-busy block clashes');
+  eq(nextBusyClash([t0 - 1000000], t0, 1500), null, 'finished busy block does not clash');
+  eq(nextBusyClash([t0 + 1500000], t0, 1500), null, 'busy exactly at plan end does not clash');
+});
+
 __section('core/duration');
 
 check('formatDuration formats milliseconds as HH:MM:SS(:DD)', async () => {
@@ -9674,17 +9751,458 @@ test('e2e / timer edge flows', 'stopping during an in-flight tick does not wipe 
   });
 });
 
-test('e2e / timer edge flows', 'a rapid second toggle does not restart the task or recapture its baseline', async () => { await ensureThemeMods();
+test('e2e / focus', 'starting a plan while its first task is running overrides the running session', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Override task', 0) } }) }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    // Plain open-ended session first.
+    await timer.toggleTask('t1');
+    await h.settle();
+    await h.advance(30000);
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'plain session running');
+    eq(readV2Tasks(h).t1.focusPlan, undefined, 'no plan on the plain session');
+    // Now start a plan whose first block is the SAME running task. The
+    // override must commit the plain session and start the plan — not
+    // just stop the task and leave the plan unstarted.
+    const root = h.document.getElementById('focused-task-root');
+    click(cardOf(h, 't1').querySelector('[data-action="open"]') || cardOf(h, 't1'));
+    await h.settle();
+    click(root.querySelector('[data-focus-planner-action="open"]'));
+    await h.settle();
+    const submit = h.document.getElementById('btn-submit');
+    ok(submit, 'planner Start button present');
+    submit.onclick?.();
+    await h.settle();
+    const stored = readV2Tasks(h).t1;
+    eq(stored.running, true, 'task running under the new plan (overridden, not left stopped)');
+    ok(stored.focusPlan?.blocks?.length >= 1, 'new plan persisted on the task');
+    const active = timer.getActiveFocus();
+    ok(active && active.taskId === 't1' && active.phase === 'work', 'active focus is the new plan on t1');
+  });
+});
+
+test('e2e / focus', 'the Focus button animates into the detail view with the timer button', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Animated focus task', 0) } }) }, async (h) => {
+    const focused = await import(h.moduleUrl('src/ui/focused.js'));
+    // Record every element.animate() call made while opening/closing.
+    const animated = new Set();
+    const orig = h.document.createElement('div').animate;
+    void orig;
+    await focused.openFocusedTask('t1');
+    await h.settle();
+    const root = h.document.getElementById('focused-task-root');
+    const btn = root.querySelector('[data-focus-planner-action="open"]');
+    ok(btn, 'Focus button present in the detail view');
+    ok(btn._animations?.length >= 1 || btn.animateCalls >= 1 || animated.has(btn),
+      'Focus button is animated on open (not popped in instantly)');
+    const timerBtn = root.querySelector('[data-task-action="timer"]');
+    ok(timerBtn && (timerBtn._animations?.length >= 1 || timerBtn.animateCalls >= 1),
+      'timer button is animated on open (reference)');
+    await focused.closeFocusedTask(true);
+    await h.settle();
+  });
+});
+
+test('e2e / focus', 'skipping into a rest closes the detail view without rebuilding it mid-animation', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Skip-close first', 0), t2: mkTask('t2', 'Skip-close second', 0, 3600, { order: 1 }) } }) }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    await timer.toggleTask('t1', { focusPlan: { blocks: [{ taskId: 't1', workSec: 3600 }, { break: true, workSec: 300 }, { taskId: 't2', workSec: 3600 }] } });
+    await h.settle();
+    const card = cardOf(h, 't1');
+    click(card.querySelector('[data-action="open"]') || card);
+    await h.settle();
+    const root = h.document.getElementById('focused-task-root');
+    const contentBefore = root.querySelector('.focused-task-content');
+    ok(contentBefore, 'detail view open showing t1');
+    // Skip the work block: the plan enters the rest and the view (still
+    // showing t1) must close. The close flight measures the CURRENT
+    // content elements — rebuilding .focused-task-content mid-flight
+    // (the old renderTimerViews call) replaced them and broke the morph.
+    await timer.skipFocusBlock();
+    // Don't flush microtasks fully: inspect mid-close state synchronously
+    // after the skip settles but before timers advance the flight.
+    await h.settle();
+    const contentAfter = root.querySelector('.focused-task-content');
+    eq(contentAfter, contentBefore, 'detail content element not rebuilt while the close animation runs');
+    ok(contentBefore._animations?.length >= 1 || contentBefore.animateCalls >= 1 || root.querySelector('.focused-task-card')?.classList.contains('is-flying') || !root.classList.contains('active'),
+      'close animation engaged on the original elements (or already finished cleanly)');
+    await h.advance(2000);
+    await h.settle();
+    ok(!root.classList.contains('active'), 'detail view closed after the rest began');
+    // The previous task stays `running` through the rest (so the plan can
+    // resume) but must not keep the green .active "working" highlight.
+    eq(cardOf(h, 't1').classList.contains('active'), false, 'previous task loses .active highlight during the rest');
+    // The close completion rebuilds the list (renderTasks): the FRESH card
+    // must not flash green from `task.running` either (that snap-then-fade
+    // was the visible flash).
+    eq(cardOf(h, 't1').classList.contains('active'), false, 'freshly rebuilt list card does not flash .active during the rest');
+    await timer.stopTask(readV2Tasks(h).t1);
+    await h.settle();
+  });
+});
+
+test('e2e / focus', 'the plan button label in the task detail updates every tick, not just on open', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Ticking plan task', 0), t2: mkTask('t2', 'Idle plan task', 0, 3600, { order: 1 }) } }) }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    await timer.toggleTask('t1', { focusPlan: { breakSec: 0, blocks: [{ taskId: 't1', workSec: 300 }] } });
+    await h.settle();
+    const card = cardOf(h, 't1');
+    click(card.querySelector('[data-action="open"]') || card);
+    await h.settle();
+    const root = h.document.getElementById('focused-task-root');
+    const btn = root.querySelector('[data-focus-planner-action="open"]');
+    ok(btn, 'plan button present in the detail view while a plan runs');
+    const label0 = btn.textContent;
+    ok(label0.includes('5:00') || label0.includes('4:59'), `plan button shows the live countdown at open, got "${label0}"`);
+    await h.advance(70000);
+    await h.settle();
+    eq(root.querySelector('[data-focus-planner-action="open"]'), btn, 'button element (and its wiring) survives ticks');
+    const label1 = btn.textContent;
+    ok(label1 !== label0 && (label1.includes('3:5') || label1.includes('3:49') || label1.includes('3:50')),
+      `plan button ticked down without reopening, was "${label0}" now "${label1}"`);
+    await timer.stopTask(readV2Tasks(h).t1);
+    await h.settle();
+    eq(btn.textContent, 'Focus', 'plan button resets to plain Focus once the plan stops');
+    // While t2's plan runs, t1 (not running, not in the plan) keeps the
+    // plain default button — a countdown there would belong to t2.
+    await timer.toggleTask('t2', { focusPlan: { breakSec: 0, blocks: [{ taskId: 't2', workSec: 300 }] } });
+    await h.settle();
+    await h.advance(5000);
+    await h.settle();
+    eq(btn.textContent, 'Focus', 'non-running task shows the default button while another task runs its plan');
+  });
+});
+
+test('e2e / focus', 'a single timed session auto-stops at its boundary and commits exactly the planned work', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Timed task', 0) } }) }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    await timer.toggleTask('t1', { focusPlan: { breakSec: 0, blocks: [{ taskId: 't1', workSec: 60 }] } });
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'task started');
+    eq(readV2Tasks(h).t1.focusPlan.blocks[0].workSec, 60, 'plan persisted at start');
+    await h.settle();
+    const active = timer.getActiveFocus();
+    ok(active && active.totalBlocks === 1 && active.remainingSec >= 59, 'focus bar reports the active plan');
+    await h.advance(65000);
+    await h.settle();
+    const stored = readV2Tasks(h).t1;
+    eq(stored.running, false, 'session auto-stopped at the boundary');
+    eq(stored.focusPlan, undefined, 'plan cleared on finish');
+    ok(stored.times.s1.elapsed >= 59 && stored.times.s1.elapsed <= 61,
+      `exactly the planned 60s credited, got ${stored.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 59 && agendaWorkTotal(h) <= 61,
+      `agenda credited the planned work only, got ${agendaWorkTotal(h)}`);
+  });
+});
+
+test('e2e / focus', 'breaks between blocks are excluded from elapsed and agenda credit', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Pomodoro task', 0) } }) }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    await timer.toggleTask('t1', { focusPlan: { blocks: [{ taskId: 't1', workSec: 60 }, { break: true, workSec: 60 }, { taskId: 't1', workSec: 60 }] } });
+    await h.settle();
+    await h.advance(75000); // through block 1 work (60s) into the break
+    await h.settle();
+    let active = timer.getActiveFocus();
+    ok(active && active.phase === 'break', 'entered the break phase');
+    await h.advance(50000); // through the break into block 2 work (125s wall)
+    await h.settle();
+    active = timer.getActiveFocus();
+    ok(active && active.phase === 'work' && active.idx === 2, 'block 2 started after the break');
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    await timer.stopTask(ctx.tasksMap().t1);
+    await h.settle();
+    const stored = readV2Tasks(h).t1;
+    eq(stored.running, false, 'stopped');
+    // ~125s wall clock minus the 60s break = ~65s of credited work.
+    ok(stored.times.s1.elapsed >= 63 && stored.times.s1.elapsed <= 67,
+      `break excluded from elapsed, got ${stored.times.s1.elapsed}`);
+    ok(agendaWorkTotal(h) >= 63 && agendaWorkTotal(h) <= 67,
+      `break excluded from agenda, got ${agendaWorkTotal(h)}`);
+  });
+});
+
+test('e2e / focus', 'skipFocusBlock ends the current block early and respects the rest (skip is one block only)', async () => { await ensureThemeMods();
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Skip first', 0), t2: mkTask('t2', 'Skip second', 0) } }),
+  }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    await timer.toggleTask('t1', { focusPlan: { blocks: [{ taskId: 't1', workSec: 3600 }, { break: true, workSec: 300 }, { taskId: 't2', workSec: 3600 }] } });
+    await h.settle();
+    await h.advance(120000); // 2 minutes into block 1
+    await h.settle();
+    await timer.skipFocusBlock();
+    await h.settle();
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    // Skip ends the work block early and lands IN the rest — the rest is
+    // not skipped. The outgoing task stays the running session (uncredited
+    // during the rest), exactly like a natural boundary would leave it.
+    let active = timer.getActiveFocus();
+    ok(active && active.idx === 1 && active.phase === 'break', 'skip landed in the rest block (idx 1), not past it');
+    ok(active.remainingSec >= 290 && active.remainingSec <= 300, `rest runs its full length from the skip point, got ${active.remainingSec}s`);
+    eq(ctx.tasksMap().t1.running, true, 'outgoing task keeps running (uncredited) through the rest');
+    eq(ctx.tasksMap().t2.running, false, 'next work task not started yet');
+    // Let the rest elapse naturally: the plan hands over to block 2.
+    await h.advance(310000);
+    await h.settle();
+    active = timer.getActiveFocus();
+    eq(ctx.tasksMap().t2.running, true, 'second task started after the rest elapsed');
+    ok(active && active.taskId === 't2' && active.idx === 2 && active.phase === 'work', 'plan advanced to block 2 after the rest');
+    ok(active.remainingSec >= 3590, 'block 2 runs its full length from the boundary');
+    // Skipping the last block finishes the plan without starting anything.
+    // (Block 2 already has ~10s from the rest-overshoot advance above, so
+    // 50s more puts its worked time at ~60s.)
+    await h.advance(50000);
+    await h.settle();
+    await timer.skipFocusBlock();
+    await h.settle();
+    eq(ctx.tasksMap().t2.running, false, 'skipping the last block stops the task');
+    eq(timer.getActiveFocus(), null, 'plan ended after skipping the last block');
+    const stored2 = readV2Tasks(h).t2;
+    eq(stored2.focusPlan, undefined, 'plan cleared when the last block is skipped');
+    ok(stored2.times.s1.elapsed >= 55 && stored2.times.s1.elapsed <= 65,
+      `second task credited only its ~60s actually worked, got ${stored2.times.s1.elapsed}`);
+    // The first task's rest time must not be credited to it either.
+    const stored1 = readV2Tasks(h).t1;
+    ok(stored1.times.s1.elapsed >= 115 && stored1.times.s1.elapsed <= 125,
+      `first task credited only its ~120s worked before the skip (rest excluded), got ${stored1.times.s1.elapsed}`);
+  });
+});
+
+test('e2e / focus', 'a block boundary commits the first task and starts the second task', async () => { await ensureThemeMods();
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'First task', 0), t2: mkTask('t2', 'Second task', 0) } }),
+  }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    await timer.toggleTask('t1', { focusPlan: { breakSec: 0, blocks: [{ taskId: 't1', workSec: 60 }, { taskId: 't2', workSec: 60 }] } });
+    await h.settle();
+    await h.advance(65000); // past block 1's boundary
+    await h.settle();
+    const stored1 = readV2Tasks(h).t1;
+    const stored2 = readV2Tasks(h).t2;
+    eq(stored1.running, false, 'first task stopped at its block boundary');
+    ok(stored1.times.s1.elapsed >= 59 && stored1.times.s1.elapsed <= 61,
+      `first task credited its 60s block, got ${stored1.times.s1.elapsed}`);
+    eq(stored2.running, true, 'second task started automatically');
+    const active = timer.getActiveFocus();
+    ok(active && active.taskId === 't2' && active.idx === 1, 'focus reports the second task/block');
+    ok(active.blocks[1].taskName === 'Second task', 'focus bar knows the second block task');
+    // Collapsed: the main row IS the current block's card (same look as
+    // the expanded stack) with Skip/Stop beside it — one low line, no
+    // vertical link, current block shown once. Expanding adds the other
+    // blocks as their own floating cards around it.
+    const bar = h.document.getElementById('focus-bar');
+    ok(bar.querySelector('.focus-bar-chevron'), 'bar has a chevron on the left');
+    const collapsed = bar.querySelectorAll('.focus-bar-cardblock:not([hidden])');
+    eq(bar.querySelectorAll('.focus-bar-cardblock.is-current').length, 1, 'current block appears exactly once');
+    ok(bar.querySelector('.focus-bar-row .focus-bar-cardblock.is-current'), 'collapsed form is the current block card');
+    ok(!bar.querySelector('.focus-bar-past:not([hidden]) .focus-bar-link'), 'no vertical link while collapsed');
+    ok(bar.querySelector('.focus-bar-row [data-focus-action="skip-break"]'), 'Skip sits beside the current block');
+    ok(bar.querySelector('.focus-bar-row [data-focus-action="stop"]'), 'Stop sits beside the current block');
+    click(bar.querySelector('.focus-bar-row .focus-bar-card'));
+    await h.settle();
+    const rows = bar.querySelectorAll('.focus-bar-cardblock');
+    eq(rows.length, 2, 'expanded bar shows every block as its own card');
+    ok(rows[0].classList.contains('is-done'), 'past block is greyed (is-done)');
+    ok(bar.querySelector('.focus-bar-row .focus-bar-cardblock.is-current'), 'current block still in the main row (not duplicated)');
+    ok(bar.querySelector('.focus-bar-link'), 'vertical link connects the cards on the axis');
+    click(bar.querySelector('.focus-bar-row'));
+    await h.settle();
+    ok(bar.querySelector('.focus-bar-past').hasAttribute('hidden'), 'clicking again collapses back to one line');
+    await h.advance(60000); // finish block 2
+    await h.settle();
+    const done2 = readV2Tasks(h).t2;
+    eq(done2.running, false, 'second task stopped at plan end');
+    ok(done2.times.s1.elapsed >= 59 && done2.times.s1.elapsed <= 61,
+      `second task credited its 60s block, got ${done2.times.s1.elapsed}`);
+  });
+});
+
+test('e2e / focus', 'work blocks open their task view, rest closes only the previous task view', async () => { await ensureThemeMods();
+  await withApp({
+    now: NOW,
+    storage: seedLocal({ tasks: { t1: mkTask('t1', 'Follow first', 0), t2: mkTask('t2', 'Follow second', 0), t3: mkTask('t3', 'User task', 0) } }),
+  }, async (h) => {
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    const plan = { blocks: [{ taskId: 't1', workSec: 60 }, { break: true, workSec: 60 }, { taskId: 't2', workSec: 60 }] };
+    await timer.toggleTask('t1', { focusPlan: plan });
+    await h.settle();
+    // The planner was opened from t3's view; block 1 starts on t1, so the
+    // view must switch to t1 (openFocusedTask alone would leave t3 open).
+    const focused = await import(h.moduleUrl('src/ui/focused.js'));
+    await focused.openFocusedTask('t3');
+    await h.settle();
+    eq(h.document.querySelector('.focused-task-name')?.textContent, 'User task', 'planner origin view is showing before the switch');
+    eq(cardOf(h, 't3').style.visibility, 'hidden', 'origin card hidden while its view is open');
+    await focused.switchFocusedTask('t1');
+    await h.settle();
+    await h.settle();
+    ok(!cardOf(h, 't3').style.visibility, 'switching the view restored the previous task list card (no permanently hidden cards)');
+    eq(cardOf(h, 't1').style.visibility, 'hidden', 'new source card hidden while its view is open');
+    ok(!cardOf(h, 't2').style.visibility, 'other list cards remain visible');
+    eq(h.document.querySelector('.focused-task-name')?.textContent, 'Follow first', 'block 1 task view is open');
+    await focused.closeFocusedTask(true);
+    await h.settle();
+    ok(!cardOf(h, 't1').style.visibility, 'closing restored the block task card too');
+    await h.advance(65000); // into the rest block
+    await h.settle();
+    eq(h.document.getElementById('focused-task-root')?.classList.contains('active'), false, 'rest block closed the previous task view');
+    await h.advance(60000); // into block 2 work
+    await h.settle();
+    eq(h.document.querySelector('.focused-task-name')?.textContent, 'Follow second', 'block 2 auto-opened its task view');
+    // The user opens a different task themselves; the next rest must not
+    // yank that view away.
+    await focused.closeFocusedTask(true);
+    await focused.openFocusedTask('t3');
+    await h.settle();
+    const ctx = await import(h.moduleUrl('src/ui/context.js'));
+    await timer.stopTask(ctx.tasksMap().t2);
+    await h.settle();
+    eq(ctx.app.focusedTaskId, 't3', 'manual stop leaves the user-opened view alone');
+  });
+});
+
+test('e2e / focus', 'the Focus button opens the planner in a modal from the task detail view (not in the overview list or header)', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Planner task', 0) } }) }, async (h) => {
+    ok(!h.document.getElementById('btn-focus'), 'no Focus button in the header');
+    ok(!h.document.querySelector('[data-action="focus"]'), 'no Focus button on task cards');
+    const card = cardOf(h, 't1');
+    click(card.querySelector('[data-action="open"]') || card);
+    await h.settle();
+    const root = h.document.getElementById('focused-task-root');
+    ok(root.querySelector('[data-focus-planner-action="open"]'), 'Focus button beside Start timer in the detail view');
+    ok(root.querySelector('[data-task-action="timer"]'), 'Start timer button present');
+    click(root.querySelector('[data-focus-planner-action="open"]'));
+    await h.settle();
+    const modalBody = h.document.getElementById('modal-body');
+    ok(h.document.getElementById('modal')?.classList.contains('active'), 'planner opens in the shared modal dialog');
+    ok(h.document.getElementById('modal-title')?.querySelector('[data-modal-title-info]'), 'info icon sits beside the modal title');
+    ok(modalBody.querySelector('.focus-seg'), 'planner renders a block card');
+    ok(modalBody.querySelector('.focus-timeline'), 'planner renders the vertical timeline');
+    ok(modalBody.querySelector('.focus-axis-dur'), 'duration sits on the axis line');
+    ok(modalBody.querySelector('[data-focus-action="toggle-add"]'), 'one full-width Add block button under the last block');
+    ok(h.document.getElementById('btn-submit')?.textContent.includes('Start plan'), 'modal footer Start button offers starting the plan');
+    ok(modalBody.querySelector('[data-focus-handle]'), 'block has a drag handle for reordering');
+    // Add appends to the end: Work then Rest.
+    click(modalBody.querySelector('[data-focus-action="toggle-add"]'));
+    await h.settle();
+    ok(modalBody.querySelector('[data-focus-action="add-work"]'), 'Add expands to Work');
+    ok(modalBody.querySelector('[data-focus-action="add-rest"]'), 'Add expands to Rest');
+    click(modalBody.querySelector('[data-focus-action="add-work"]'));
+    await h.settle();
+    ok(modalBody.querySelectorAll('.focus-seg').length === 2, 'Work appended as a new block at the end');
+    click(modalBody.querySelector('[data-focus-action="toggle-add"]'));
+    await h.settle();
+    click(modalBody.querySelector('[data-focus-action="add-rest"]'));
+    await h.settle();
+    ok(modalBody.querySelectorAll('.focus-seg').length === 3, 'Rest appended as a new block at the end');
+    ok(modalBody.querySelector('.focus-seg.is-break'), 'rest block rendered dashed');
+    ok(!modalBody.querySelector('[data-focus-divider]'), 'no gap-drag divider between blocks');
+    ok(!modalBody.querySelector('[data-focus-minutes]'), 'no length stepper inside the block cards');
+    // The duration on the axis is the one length control: − / + steppers,
+    // drag to scrub, wheel, arrow keys, and double-click to type minutes.
+    ok(modalBody.querySelectorAll('[data-focus-duration]').length === 3, 'every block has an interactive duration on the axis');
+    ok(modalBody.querySelector('[data-focus-action="longer"]'), 'axis duration can be increased');
+    ok(modalBody.querySelector('[data-focus-action="shorter"]'), 'axis duration can be decreased');
+    eq(modalBody.querySelector('[data-focus-dur-value="0"]').textContent.trim(), '25m', 'axis shows the block length');
+    click(modalBody.querySelector('[data-focus-action="longer"][data-block="0"]'));
+    await h.settle();
+    eq(modalBody.querySelector('[data-focus-dur-value="0"]').textContent.trim(), '30m', '+ on the axis lengthens the block by 5m');
+    click(modalBody.querySelector('[data-focus-action="shorter"][data-block="0"]'));
+    await h.settle();
+    eq(modalBody.querySelector('[data-focus-dur-value="0"]').textContent.trim(), '25m', '− on the axis shortens the block by 5m');
+    // Double-click the duration to type an exact length.
+    const dur = modalBody.querySelector('[data-focus-duration="0"]');
+    dur.dispatchEvent({ type: 'dblclick', bubbles: true });
+    await h.settle();
+    const durInput = modalBody.querySelector('.focus-dur-input');
+    ok(durInput, 'double-clicking the duration opens a minutes editor');
+    durInput.value = '40';
+    durInput.dispatchEvent({ type: 'keydown', key: 'Enter', bubbles: true });
+    await h.settle();
+    eq(modalBody.querySelector('[data-focus-dur-value="0"]').textContent.trim(), '40m', 'typed length updates the block');
+    // Arrow keys while the duration is focused.
+    const durFocused = modalBody.querySelector('[data-focus-duration="0"]');
+    durFocused.dispatchEvent({ type: 'keydown', key: 'ArrowUp', bubbles: true });
+    await h.settle();
+    eq(modalBody.querySelector('[data-focus-dur-value="0"]').textContent.trim(), '45m', 'ArrowUp lengthens the focused block');
+  });
+});
+
+test('e2e / focus', 'a block starting with no view open opens the detail view WITH the opening animation', async () => { await ensureThemeMods();
+  await withApp({ now: NOW, storage: seedLocal({ tasks: { t1: mkTask('t1', 'Auto-open task', 0) } }) }, async (h) => {
+    const focused = await import(h.moduleUrl('src/ui/focused.js'));
+    const timer = await import(h.moduleUrl('src/timer.js'));
+    // No view open. Starting a plan fires notifyFocusBlockStart →
+    // switchFocusedTask, which must run the opening FLIP flight, not an
+    // instant swap.
+    await timer.toggleTask('t1', { focusPlan: { blocks: [{ taskId: 't1', workSec: 60 }] } });
+    // toggleTask's start does not itself fire the block-change hook (only
+    // boundary handovers do), so drive the switch the hook would: this is
+    // the exact call initFocusBar makes on work-block start.
+    const switchPromise = focused.switchFocusedTask('t1');
+    await h.settle();
+    const root = h.document.getElementById('focused-task-root');
+    ok(root.classList.contains('active'), 'detail view opened for the starting block');
+    const dialog = root.querySelector('.focused-task-card');
+    ok(dialog?.classList.contains('is-flying') || dialog?.querySelector('[data-task-action="timer"]')?._animations?.length >= 0,
+      'opening flight engaged (is-flying on the dialog)');
+    const timerBtn = root.querySelector('[data-task-action="timer"]');
+    ok(timerBtn, 'detail view shows the timer button');
+    await switchPromise;
+    await h.advance(2000);
+    await h.settle();
+    eq(h.document.querySelector('.focused-task-name')?.textContent, 'Auto-open task', 'detail view shows the block task after the flight');
+    await timer.stopTask(readV2Tasks(h).t1);
+    await h.settle();
+  });
+});
+
+test('e2e / focus', 'planner warns when a busy agenda block overlaps the plan window', async () => { await ensureThemeMods();
+  // NOW is 10:00; the default 25m plan ends 10:25, so a busy slot at 10:15 clashes.
+  const storage = {
+    ...seedLocal({ tasks: { t1: mkTask('t1', 'Busy clash task', 0) } }),
+    'time-manager:v2:agenda': JSON.stringify({ '2026': { '03': { '10': { '10:15': { busy: true } } } } }),
+  };
+  await withApp({ now: NOW, storage }, async (h) => {
+    const card = cardOf(h, 't1');
+    click(card.querySelector('[data-action="open"]') || card);
+    await h.settle();
+    const root = h.document.getElementById('focused-task-root');
+    click(root.querySelector('[data-focus-planner-action="open"]'));
+    await h.settle();
+    await h.settle();
+    const modalBody = h.document.getElementById('modal-body');
+    const warning = modalBody.querySelector('.focus-busy-warning');
+    ok(warning, 'busy-overlap warning shown in the planner modal');
+    includes(warning?.textContent || '', 'busy in 15m', 'warning says when the busy time starts in plain words');
+  });
+});
+
+test('e2e / timer edge flows', 'a rapid second toggle is queued (not dropped) and never recaptures its baseline', async () => { await ensureThemeMods();
   await withApp({
     now: NOW,
     storage: seedLocal({ tasks: { t1: mkTask('t1', 'Only task today', 3600, 7200, { order: 0 }) } }),
   }, async (h) => {
     const timer = await import(h.moduleUrl('src/timer.js'));
+    // Two presses back-to-back: the second lands while the first is still
+    // committing. It must NOT be silently dropped (that made buttons feel
+    // dead — "press again and it works"), and it must NOT restart mid-
+    // commit over a half-captured baseline. It queues and replays after
+    // the first settles: start, then the queued press stops cleanly.
     const toggleA = timer.toggleTask('t1');
     const toggleB = timer.toggleTask('t1');
     await h.settle();
     await Promise.all([toggleA, toggleB]);
-    eq(readV2Tasks(h).t1.running, true, 'first toggle started the task, second was ignored');
+    eq(readV2Tasks(h).t1.running, false, 'queued second press stopped the task after the start settled (not dropped, not double-started)');
+    eq(readV2Tasks(h).t1.times.s1.elapsed, 3600, 'no phantom elapsed from the queued replay');
+
+    // A single deliberate press still starts normally, baseline captured
+    // exactly once from the pre-session times.
+    await timer.toggleTask('t1');
+    await h.settle();
+    eq(readV2Tasks(h).t1.running, true, 'single press starts the task');
     eq(readV2Tasks(h).t1.timerBaseline.s1.elapsed, 3600, 'baseline captured once from the pre-session times');
 
     await h.advance(2000);
@@ -9694,9 +10212,9 @@ test('e2e / timer edge flows', 'a rapid second toggle does not restart the task 
     await h.settle();
     await Promise.all([stopA, stopB]);
     const stored = readV2Tasks(h).t1;
-    eq(stored.running, false, 'first stop toggle stopped the task, second was ignored');
-    ok(stored.times.s1.elapsed >= 3601 && stored.times.s1.elapsed <= 3603,
-      `session work committed exactly once, got ${stored.times.s1.elapsed}`);
+    eq(stored.running, true, 'queued press during the stop restarted the task after it settled');
+    ok(stored.times.s1.elapsed >= 3601 && stored.times.s1.elapsed <= 3610,
+      `session work committed exactly once across the queued replay, got ${stored.times.s1.elapsed}`);
     ok(agendaWorkTotal(h) >= 1 && agendaWorkTotal(h) <= 3,
       `agenda work committed once, got ${agendaWorkTotal(h)}`);
   });

@@ -37,6 +37,7 @@ export const app = {
     updateTimeScales: () => {},
     updateAgenda: () => {},
     focused: () => {},
+    updateFocusBar: () => {},
   },
   actions: {},
 };

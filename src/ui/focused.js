@@ -5,7 +5,8 @@
 import { app, tasksMap } from "./context.js";
 import { escapeHtml } from "../core/tasks.js";
 import { getLocalYYYYMMDD } from "../core/dates.js";
-import { toggleTask, snapSession } from "../timer.js";
+import { toggleTask, snapSession, isActivelyWorking } from "../timer.js";
+import { renderFocusButton, wireFocusButton } from "./focus.js";
 import { ease, attachProgressHover, flyProgress } from "../progress-morph.js";
 import {
   renderTaskProgressList,
@@ -23,6 +24,17 @@ let focusedTaskClosing = false;
 let focusedViewAnimating = false;
 let focusedViewAnimationVersion = 0;
 let focusedCardResizeObserver = null;
+// The list card hidden while its detail view is open. Tracked by element
+// (not re-looked-up by the current focusedTaskId) so that SWITCHING the
+// view to another task — plan start / block boundary — restores the
+// previous task's card instead of leaving it invisible forever.
+let hiddenSourceCard = null;
+
+function restoreHiddenSourceCard() {
+  if (!hiddenSourceCard) return;
+  hiddenSourceCard.style.visibility = "";
+  hiddenSourceCard = null;
+}
 
 function renderFocusedSubtasks(task) {
   const subtasks = Object.values(task.subtasks || {}).sort((a, b) => {
@@ -161,13 +173,19 @@ function setPageInert(on) {
 }
 
 export function renderFocusedTask({ preserveScroll = true } = {}) {
+  // A close/open flight is running: rebuilding the content now would
+  // replace the very elements the animation measured and is flying, so
+  // the morph lands on garbage. Skip the rebuild — the flight's own
+  // completion path re-renders (close) or stopTask/updateTasksRender
+  // refresh the live bits (open) once it settles.
+  if (focusedViewAnimating || focusedTaskClosing) return;
   const focusedRoot = document.getElementById("focused-task-root");
   const task = app.focusedTaskId ? tasksMap()[app.focusedTaskId] : null;
   if (!focusedRoot || !task) return;
   const { card, content } = ensureFocusedTaskElements(focusedRoot);
   const scrollTop = preserveScroll ? card.scrollTop : 0;
 
-  card.classList.toggle("active", !!task.running);
+  card.classList.toggle("active", isActivelyWorking(task));
   card.dataset.taskId = task.id;
   content.innerHTML = `
     <div class="focused-task-header">
@@ -175,6 +193,7 @@ export function renderFocusedTask({ preserveScroll = true } = {}) {
       <h2 class="focused-task-name">${escapeHtml(task.name)}</h2>
       <div class="focused-task-actions">
         <button type="button" class="btn btn-primary focused-task-timer" data-task-action="timer">${task.running ? "Stop timer" : "Start timer"}</button>
+        ${renderFocusButton(task)}
         ${task.isHabit ? `<button type="button" class="btn btn-secondary btn-snap" data-task-action="snap">+1</button>` : ""}
         <button type="button" class="focused-task-gear" data-task-action="edit" aria-label="Edit task">⚙</button>
       </div>
@@ -194,8 +213,15 @@ export function renderFocusedTask({ preserveScroll = true } = {}) {
   observeFocusedCard(card);
   card.scrollTop = scrollTop;
   syncGlass();
+  // Restore the PREVIOUS source card first: switching the view to a new
+  // task (plan start / block boundary) must not leave the old task's
+  // list card permanently hidden.
+  restoreHiddenSourceCard();
   const source = findMainTaskCard(task.id);
-  if (source) source.style.visibility = "hidden";
+  if (source) {
+    source.style.visibility = "hidden";
+    hiddenSourceCard = source;
+  }
   setPageInert(true);
   wireFocusedContent(content, task.id);
 }
@@ -206,6 +232,7 @@ function wireFocusedContent(content, taskId) {
     await toggleTask(taskId);
     renderFocusedTask();
   });
+  wireFocusButton(content, tasksMap()[taskId]);
   content.querySelector('[data-task-action="snap"]')?.addEventListener("click", async () => {
     await snapSession(taskId);
     renderFocusedTask();
@@ -266,7 +293,16 @@ function animateFocusedView(card, opening) {
 
   const animationVersion = ++focusedViewAnimationVersion;
   focusedViewAnimating = true;
-  if (!opening) cancelFocusedViewAnimations(root);
+  if (!opening) {
+    cancelFocusedViewAnimations(root);
+    // The green "running" highlight comes OFF at the START of the close
+    // flight, not the end: while closing, the glass tint (:has(.active))
+    // would otherwise stay green for the whole morph and then snap to
+    // white at the end, and the list card it flies back to flashes green
+    // too. Removing it now lets the glass fade to its neutral tint as
+    // the flight begins.
+    view.classList.remove("active");
+  }
 
   const content = view.querySelector(".focused-task-content");
   const scrollTop = view.scrollTop;
@@ -439,6 +475,11 @@ function animateFocusedView(card, opening) {
     addDelta(timerEl,
       card.querySelector(".timer")?.getBoundingClientRect() || cardRideRect(timerEl));
   }
+  // The Focus/plan button beside the timer has no counterpart on the list
+  // card either (cards carry no focus button), so it rides the card like
+  // the timer button does instead of popping in place.
+  const focusBtnEl = view.querySelector(".focused-task-focus");
+  if (focusBtnEl) addDelta(focusBtnEl, cardRideRect(focusBtnEl));
   // (progress rows travel via their paint animation above — a transform
   // there must stay translate-only so flyProgress's stroke math is safe)
   view.querySelectorAll(".focused-subtask-entry").forEach((entry) => {
@@ -452,7 +493,7 @@ function animateFocusedView(card, opening) {
     addDelta(entry, cardEntry?.getBoundingClientRect() || cardRideRect(entry));
   });
   const entries = [...view.querySelectorAll(".focused-subtask-entry")];
-  const arriving = [view.querySelector(".focused-task-timer"), ...entries].filter(Boolean);
+  const arriving = [view.querySelector(".focused-task-timer"), view.querySelector(".focused-task-focus"), ...entries].filter(Boolean);
   const revealDuration = time ? Math.min(time, 220) : 0;
   arriving.forEach((element) => {
     const rowIndex = element.matches(".focused-subtask-entry") ? entries.indexOf(element) : 0;
@@ -511,6 +552,45 @@ export async function openFocusedTask(taskId) {
   return true;
 }
 
+/**
+ * Show `taskId` in the focused view (used when a focus plan moves to its
+ * next block, where the view was left showing the planner's origin task
+ * or the previous block — and when a block starts with no view open).
+ *
+ * Animated like a normal open: when the view is closed, it opens with
+ * the full opening flight (`animateFocusedView(card, true)`). When it
+ * is already showing a DIFFERENT task, the swap is instant — re-running
+ * the open flight from the incoming task's card while the dialog shows
+ * another task would morph from the wrong source.
+ */
+export async function switchFocusedTask(taskId) {
+  if (!tasksMap()[taskId] || document.querySelector("main")?.classList.contains("give-up-locked")) return false;
+  // A close flight (e.g. a rest closing the previous block's view) is
+  // still running: wait for it to settle, then open — don't drop the
+  // open entirely (a block starting right after a rest would vanish).
+  while (focusedTaskClosing) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (app.focusedTaskId === taskId && !focusedTaskClosing) break;
+  }
+  if (!tasksMap()[taskId]) return false;
+  if (app.focusedTaskId === taskId) {
+    renderFocusedTask({ preserveScroll: false });
+    return true;
+  }
+  const wasOpen = !!app.focusedTaskId;
+  app.focusedTaskId = taskId;
+  renderFocusedTask({ preserveScroll: false });
+  const root = document.getElementById("focused-task-root");
+  root?.querySelector(".focused-task-back")?.focus({ preventScroll: true });
+  if (!wasOpen) {
+    const card = findMainTaskCard(taskId);
+    if (card) await animateFocusedView(card, true);
+    if (app.focusedTaskId !== taskId || focusedTaskClosing) return false;
+  }
+  updateTasksRender();
+  return true;
+}
+
 export async function closeFocusedTask(instant = false, renderMain = true) {
   if (!app.focusedTaskId || (focusedTaskClosing && !instant)) return;
   const taskId = app.focusedTaskId;
@@ -535,6 +615,9 @@ export async function closeFocusedTask(instant = false, renderMain = true) {
   dialog?.querySelectorAll(".focused-subtask-entry").forEach((row) => { row.style.clipPath = ""; });
   root?.classList.remove("active");
   dialog?.classList.remove("active");
+  // Restore the exact card we hid. Looking it up by the current
+  // focusedTaskId would miss the previous task's card after a switch.
+  restoreHiddenSourceCard();
   const source = findMainTaskCard(taskId);
   if (source) source.style.visibility = "";
   focusedCardResizeObserver?.disconnect();

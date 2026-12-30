@@ -23,7 +23,8 @@ import {
   attachProgressHover,
 } from "../progress-morph.js";
 import { showModal, closeModal, Tooltip } from "./modal.js";
-import { toggleTask, snapSession } from "../timer.js";
+import { toggleTask, snapSession, isActivelyWorking } from "../timer.js";
+import { updateFocusButtonLabel } from "./focus.js";
 
 const fmtHMS = (secs) => new Date(Math.max(0, secs) * 1000).toISOString().substring(11, 19);
 
@@ -134,7 +135,7 @@ export function updateTasksRender() {
   cards.forEach((card, index) => {
     const task = tasks[index];
     if (!task) return;
-    card.classList.toggle("active", !!task.running);
+    card.classList.toggle("active", isActivelyWorking(task));
     updateTaskProgress(task, card);
   });
 
@@ -143,12 +144,21 @@ export function updateTasksRender() {
   if (focusedCard && app.focusedTaskId) {
     const task = tasksMap()[app.focusedTaskId];
     if (task) {
-      focusedCard.classList.toggle("active", !!task.running);
+      // While the view is flying (open/close animation), don't flip
+      // .active: the green glass (:has(.active)) would snap mid-morph.
+      // The flight's end-state render settles the highlight instead.
+      if (!focusedCard.classList.contains("is-flying")) {
+        focusedCard.classList.toggle("active", isActivelyWorking(task));
+      }
       focusedCard.dataset.taskId = task.id;
       const nameEl = focusedCard.querySelector(".focused-task-name");
       if (nameEl) nameEl.textContent = task.name;
       const timerBtn = focusedCard.querySelector('[data-task-action="timer"]');
       if (timerBtn) timerBtn.textContent = task.running ? "Stop timer" : "Start timer";
+      // The Focus/plan button beside it shows the live plan countdown;
+      // refresh its label too (the planner wiring lives on the button
+      // element, so only its text changes, never a full re-render).
+      updateFocusButtonLabel(focusedCard, task.id);
       updateTaskProgress(task, focusedCard);
     }
   }
@@ -172,7 +182,10 @@ export function renderTasks() {
   const cards = tasks
     .map((task) => {
       const sTaskId = escapeHtml(task.id);
-      return `<div class="task ${task.running ? "active" : ""}" data-task-id="${sTaskId}" style="cursor:pointer;">
+      // Highlight follows WORK phase, not raw `running`: during a plan's
+      // rest the task is still running but must not flash green on the
+      // fresh render (the next tick removing it would fade it to white).
+      return `<div class="task ${isActivelyWorking(task) ? "active" : ""}" data-task-id="${sTaskId}" style="cursor:pointer;">
         <div class="task-main-content">
           <div class="task-title-row">
             <h3 class="task-title">${escapeHtml(task.name)}</h3>

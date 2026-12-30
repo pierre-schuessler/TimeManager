@@ -2705,6 +2705,29 @@ textarea {
     min-height: 80px;
 }
 
+/* General dropdowns: base look shared by every <select> on the page.
+   More specific rules (time picker, date picker, themes, focus planner)
+   still override these where they need a different layout. */
+select {
+    background-color: var(--background3);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+select:hover {
+    border-color: var(--primary);
+}
+
+select:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+select option {
+    background-color: var(--background3);
+    color: var(--text-primary);
+}
+
 .progress-bar {
     position: relative;
     width: 100%;
@@ -4998,4 +5021,449 @@ button {
     .spinner {
         animation: none;
     }
+}
+
+/* Floating countdown bar for planned focus sessions (ui/focus.js). */
+.focus-bar {
+    --focus-dur-w: calc(var(--spacing-xl) * 3.5);
+    --focus-card-w: min(15rem, 45vw);
+    /* Chevron + its gap inside the main card; the stacks indent by the
+       same amount so their duration boxes line up with the main card's. */
+    --focus-chevron-w: 1em;
+    --focus-stack-indent: calc(var(--focus-chevron-w) + var(--spacing-lg));
+    position: fixed;
+    left: 50%;
+    bottom: var(--spacing-xl);
+    transform: translateX(-50%);
+    z-index: 9000;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    width: max-content;
+    max-width: calc(100vw - 2 * var(--spacing-xl));
+    cursor: pointer;
+    font-size: var(--font-base);
+}
+
+/* `display:flex` above would override the `hidden` attribute's default
+   hiding, so re-assert it for the collapsed stacks. */
+.focus-bar-past[hidden],
+.focus-bar-future[hidden] {
+    display: none;
+}
+
+/* The main row IS the current block's floating card (same durations/
+   name look as the expanded cards), with the chevron leaving the line
+   and Skip/Stop right beside it. One low line, sized to its content.
+   In the expanded stack the row sits FULL-WIDTH: its grey highlight
+   band extends right to include Skip/Stop on the same horizontal line,
+   while the duration + task card stay in the shared left columns. */
+.focus-bar-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-lg);
+    white-space: nowrap;
+    padding: var(--spacing-xs) var(--spacing-sm);
+    margin: 0 calc(var(--spacing-sm) * -1);
+    border-radius: var(--radius-lg);
+    /* Grey highlight band in BOTH forms (user's choice). Collapsed it
+       wraps just the one line; expanded align-self:stretch extends it
+       right to Skip/Stop on the current block's line. */
+    background: var(--background2);
+    box-shadow: inset 0 0 0 1px var(--border-color, rgba(0, 0, 0, 0.12));
+}
+
+.focus-bar.is-expanded .focus-bar-row {
+    align-self: stretch;
+}
+
+.focus-bar-row .focus-bar-cardblock {
+    flex: none;
+}
+
+.focus-bar-row .focus-bar-card {
+    font-weight: 700;
+}
+
+/* Collapsed, the current block reads as plain text (time + name on one
+   low line). Expanded, it becomes a full mini card like the ones around
+   it — so the two forms are visibly different at a glance. */
+.focus-bar:not(.is-expanded) .focus-bar-row .focus-bar-dur,
+.focus-bar:not(.is-expanded) .focus-bar-row .focus-bar-card {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+.focus-bar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-lg);
+    flex: none;
+}
+
+/* Chevron ">" inside the main (current block) card, before its duration
+   box: points right when collapsed, rotates up while the block cards
+   are open. In flow (not absolute), so the stacks indent by the same
+   amount to keep their duration boxes aligned with the main card's. */
+.focus-bar-chevron {
+    width: var(--focus-chevron-w);
+    height: 1em;
+    flex: none;
+    align-self: center;
+    transition: transform var(--transition);
+}
+
+.focus-bar.is-expanded .focus-bar-chevron {
+    transform: rotate(-90deg);
+}
+
+.focus-bar-dur {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    flex: none;
+}
+
+/* Expanded: the other blocks as their own little floating cards around
+   the current one (planner look: time on the left axis, vertical link
+   between cards). Past cards greyed; upcoming below the current.
+   Left-aligned (not stretched): the duration boxes and task cards keep
+   the same fixed columns as the current row, so everything lines up. */
+.focus-bar-past,
+.focus-bar-future {
+    display: flex;
+    flex-direction: column;
+    align-self: flex-start;
+    margin-left: var(--focus-stack-indent);
+    max-height: 40vh;
+    overflow-y: auto;
+}
+
+.focus-bar-link {
+    position: relative;
+    height: var(--spacing-md);
+    margin-left: calc(var(--focus-dur-w) / 2);
+    transform: translateX(-50%);
+    width: 2px;
+    background: var(--background3);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+    opacity: 0.6;
+    pointer-events: none;
+}
+
+.focus-bar-cardblock {
+    display: flex;
+    align-items: stretch;
+    gap: var(--spacing-lg);
+    font-size: var(--font-sm);
+    white-space: nowrap;
+}
+
+.focus-bar-cardblock .focus-bar-dur {
+    width: var(--focus-dur-w);
+    flex: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: var(--background3);
+    border: var(--border-standard);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.focus-bar-card {
+    flex: none;
+    width: var(--focus-card-w);
+    box-sizing: border-box;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-height: 2.5em;
+    padding: var(--spacing-xs) var(--spacing-lg);
+    background: var(--background3);
+    border: var(--border-standard);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.focus-bar-cardblock.is-break .focus-bar-card {
+    border-style: dashed;
+}
+
+.focus-bar-cardblock.is-done {
+    color: var(--text-secondary, #888);
+    opacity: 0.55;
+}
+
+.focus-bar-cardblock.is-current .focus-bar-card {
+    font-weight: 700;
+}
+
+/* Skip button: label + inline SVG skip-next icon (triangle + bar). */
+.focus-bar-skip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.focus-bar-skip-icon {
+    width: 1em;
+    height: 1em;
+    flex: none;
+}
+
+.focus-preset {
+    cursor: pointer;
+}
+
+/* Focus planner modal (ui/focus.js). The shared dialog footer holds one
+   full-width Start button while this modal is open. */
+#modal.focus-modal-open #btn-submit {
+    flex: 1;
+}
+
+.focus-planner-sub {
+    margin-top: 0;
+}
+
+.focus-busy-warning {
+    margin: var(--spacing-md) 0 0;
+    padding: var(--spacing-md) var(--spacing-lg);
+    border: 1px solid var(--warning-color, #d97706);
+    border-radius: var(--radius-md);
+    background: rgba(217, 119, 6, 0.1);
+    color: var(--warning-color, #b45309);
+    font-weight: 600;
+    text-align: center;
+}
+
+.focus-planner-hint {
+    font-size: var(--font-sm);
+    color: #555;
+}
+
+/* Focus planner (ui/focus.js): vertical stack along one continuous axis
+   line on the left; durations sit on the line, cards to its right. */
+.focus-timeline {
+    --focus-axis-x: calc(var(--spacing-xl) * 2 + var(--spacing-lg));
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: var(--spacing-md);
+    user-select: none;
+}
+
+/* The one big axis: runs the full height of the stack at the centre of the
+   duration column; cards and gaps interrupt it naturally. */
+.focus-timeline::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--focus-axis-x);
+    width: 2px;
+    transform: translateX(-50%);
+    background: currentColor;
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+/* Vertical connector in the duration column between blocks: a short line
+   in the gap above each block (except the first), running right where the
+   durations are written so consecutive durations read as one axis. */
+.focus-axis-link {
+    position: relative;
+    height: var(--spacing-lg);
+    margin-left: var(--focus-axis-x);
+    width: 2px;
+    transform: translateX(-50%);
+    background: currentColor;
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+.focus-row {
+    display: flex;
+    align-items: stretch;
+    gap: var(--spacing-lg);
+}
+
+/* Duration control centred on the axis line; the line passes behind it.
+   This is the one place to change a block's length: − / + steppers,
+   drag up/down to scrub, scroll wheel, arrow keys, type-in on focus. */
+.focus-axis-dur {
+    width: calc(var(--focus-axis-x) * 2);
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-xs);
+    text-align: center;
+    font-size: var(--font-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    background: var(--background2);
+    position: relative;
+    z-index: 1;
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    border-radius: var(--radius-md);
+    outline: none;
+}
+
+.focus-axis-dur:hover,
+.focus-axis-dur:focus-visible {
+    background: var(--background3);
+    box-shadow: inset 0 0 0 2px var(--primary-color, #4a6);
+}
+
+.focus-axis-dur.is-scrubbing {
+    cursor: grabbing;
+    background: var(--background3);
+    box-shadow: inset 0 0 0 2px var(--primary-color, #4a6);
+}
+
+.focus-dur-value {
+    min-width: calc(var(--spacing-xl) * 3);
+    font-weight: 600;
+}
+
+.focus-dur-btn {
+    flex: none;
+    width: calc(var(--spacing-xl) * 1.75);
+    height: calc(var(--spacing-xl) * 1.75);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-size: var(--font-base);
+    line-height: 1;
+    background: transparent;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.focus-dur-btn:hover,
+.focus-dur-btn:focus-visible {
+    border-color: var(--primary-color, #4a6);
+    background: var(--background3);
+}
+
+.focus-dur-btn:active {
+    transform: translateY(1px);
+}
+
+.focus-dur-input {
+    width: calc(var(--spacing-xl) * 3.5);
+    padding: var(--spacing-xs) var(--spacing-sm);
+    text-align: center;
+    font-size: var(--font-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+.focus-seg {
+    flex: 1;
+    min-width: 0;
+    min-height: 2.75em;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-sm) var(--spacing-lg);
+    background: var(--background3);
+    border: var(--border-standard);
+    border-radius: var(--radius-lg);
+}
+
+.focus-seg.is-break {
+    background: transparent;
+    border-style: dashed;
+}
+
+.focus-row.is-dragging .focus-seg {
+    opacity: 0.45;
+}
+
+/* The one insertion line — exactly where the dragged block will land. */
+.focus-drop-line {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    transform: translateY(-50%);
+    background: var(--primary-color, #4a6);
+    border-radius: var(--radius-sm);
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Task select centred in the remaining card space. */
+.focus-seg-task {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    font-size: var(--font-base);
+}
+
+.focus-seg-label {
+    flex: 1;
+    text-align: center;
+    font-size: var(--font-base);
+    font-weight: 500;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.focus-seg-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    flex: none;
+}
+
+.focus-seg-handle {
+    cursor: grab;
+    padding: var(--spacing-xs) var(--spacing-sm);
+    opacity: 0.6;
+    touch-action: none;
+}
+
+.focus-seg-handle:active {
+    cursor: grabbing;
+}
+
+.focus-seg-handle:focus-visible {
+    outline: 2px solid var(--primary-color, #4a6);
+    border-radius: var(--radius-sm);
+}
+
+/* Full-width add area under the last block. */
+.focus-add-toggle {
+    width: 100%;
+    margin: var(--spacing-sm) 0;
+}
+
+.focus-add-row {
+    display: flex;
+    gap: var(--spacing-md);
+    margin: var(--spacing-sm) 0;
+}
+
+.focus-add-btn {
+    flex: 1;
 }
