@@ -37,10 +37,6 @@ body {
     
 }
 
-body.active{
-    background: hsla(120, 73%, 60%, 0.4) !important;
-}
-
 header {
     border-radius: var(--radius-xl);
     border: var(--border-standard);
@@ -2181,8 +2177,6 @@ body.mgr-dragging .board-card.mgr-drop-excluded {
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    transform: translateY(20px);
-    transition: transform var(--transition);
 }
 
 #modal.time-alert .modal-content {
@@ -2204,7 +2198,7 @@ body.mgr-dragging .board-card.mgr-drop-excluded {
 }
 
 .modal-overlay.active .modal-content {
-    transform: translateY(0);
+    transform: none;
 }
 
 .modal-header {
@@ -2486,6 +2480,17 @@ body.focused-task-open {
 
 #focused-task-root .focused-task-card.is-flying {
     overflow: visible !important;
+}
+
+/* The focused card is transparent and the flying glass carries its shadow.
+   The generic .task rules in themes.css still give it a theme box-shadow
+   with a 0.2s transition: on open that transition interpolates the shadow
+   to `none` while .is-flying applies (a destination-box border flash for
+   the first ~200ms); on close the reverse fade lingers at the destination
+   while everything else flies back. Neutralize both, always. */
+#focused-task-root .focused-task-card {
+    box-shadow: none !important;
+    transition: none !important;
 }
 
 #focused-task-root:has(.focused-task-card.active) .focused-glass {
@@ -4919,13 +4924,29 @@ button {
         transform: translateY(1px) scale(0.98);
     }
 
-    #modal.active .modal-content {
+    /* Entrance is animation-driven (not the old translateY(20px) base +
+       transition): the base transform snapped the dialog down 20px the
+       instant .active was removed, so its shadow sat shifted for the whole
+       backdrop fade and then vanished — the visible "snap". Keyframing both
+       directions keeps box, shadow and backdrop in sync. Opt-in modals
+       (objectives/promo) carry .mgr-modal-enter and use their own entrance;
+       the exit below is shared by every modal. */
+    #modal.active .modal-content:not(.mgr-modal-enter) {
         animation: modalContentIn 0.22s ease both;
+    }
+
+    #modal:not(.active) .modal-content {
+        animation: modalContentOut 0.18s ease both;
     }
 
     @keyframes modalContentIn {
         from { opacity: 0; transform: translateY(14px) scale(0.985); }
         to { opacity: 1; transform: none; }
+    }
+
+    @keyframes modalContentOut {
+        from { opacity: 1; transform: none; }
+        to { opacity: 0; transform: translateY(10px) scale(0.99); }
     }
 }
 
@@ -4950,6 +4971,14 @@ button {
     .friend-task,
     .friend-scale {
         transition: none;
+    }
+
+    /* Entrance/exit are keyframe-driven now, so reduced motion must stop
+       the animations themselves, not just transitions. */
+    #modal.active .modal-content,
+    #modal:not(.active) .modal-content,
+    #modal.active .modal-content.mgr-modal-enter {
+        animation: none;
     }
 
     .agenda-event,

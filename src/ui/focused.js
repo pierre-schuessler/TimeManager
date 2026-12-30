@@ -356,6 +356,40 @@ function animateFocusedView(card, opening) {
       });
     }
 
+    // The rows' own background/border paint is not part of the morph: it
+    // sits at the destination for the whole flight and pops in instantly.
+    // Cross-fade just the paint (background + border colour) across the
+    // flight, and on close also translate the row toward its card row so
+    // the paint travels while fading instead of lingering in place.
+    // Never the row opacity (would dim the morphing stroke) and never a
+    // scale/transform on the list (would double-apply flyProgress's
+    // ring↔bar geometry). Card-closed only: when the card is expanded its
+    // rows already fly element-by-element.
+    if (!cardOpen && group.isConnected && typeof getComputedStyle === "function") {
+      const cardRowsById = new Map([...cardGroup.querySelectorAll(".task-progress-row")]
+        .map((r) => [r.dataset.scaleId, r.getBoundingClientRect()]));
+      group.querySelectorAll(".task-progress-row").forEach((row) => {
+        const cs = getComputedStyle(row);
+        const bg = cs.backgroundColor, bc = cs.borderTopColor;
+        const hiddenPaint = { backgroundColor: "rgba(0, 0, 0, 0)", borderTopColor: "rgba(0, 0, 0, 0)", borderRightColor: "rgba(0, 0, 0, 0)", borderBottomColor: "rgba(0, 0, 0, 0)", borderLeftColor: "rgba(0, 0, 0, 0)" };
+        const visiblePaint = { backgroundColor: bg, borderTopColor: bc, borderRightColor: bc, borderBottomColor: bc, borderLeftColor: bc };
+        const endTransform = opening
+          ? { transform: "none" }
+          : (() => {
+              const src = cardRowsById.get(row.dataset.scaleId);
+              if (!src) return { transform: "none" };
+              const vr = row.getBoundingClientRect();
+              return { transform: `translate(${Math.round(src.left - vr.left)}px, ${Math.round(src.top - vr.top)}px)` };
+            })();
+        const startPaint = opening ? hiddenPaint : visiblePaint;
+        const endPaint = opening ? visiblePaint : hiddenPaint;
+        row.animate(
+          opening
+            ? [{ ...startPaint, transform: "none" }, { ...endPaint, transform: "none" }]
+            : [{ ...startPaint, transformOrigin: "0 0", transform: "none" }, { ...endPaint, transformOrigin: "0 0", ...endTransform }],
+          { duration: time, easing, fill: opening ? "backwards" : "both" });
+      });
+    }
     const base = view.getBoundingClientRect();
     const boxes = new Map([...cardGroup.querySelectorAll(".task-progress-row")].flatMap((row) => {
       const bar = row.querySelector(".task-progress-bar");
@@ -371,19 +405,78 @@ function animateFocusedView(card, opening) {
     running.push(flyProgress(group, boxes, cardOpen, opening, time));
   }
 
+  // Pieces that fade instead of flying (timer, subtask rows, progress-row
+  // paint) must still *travel* with the card on close: ride the same
+  // card→dialog FLIP delta as the flying elements, fading out over the
+  // first 220ms, instead of sitting at the destination until the end.
+  const flightDeltas = [];
+  const addDelta = (element, sourceRect) => {
+    if (!element || !sourceRect) return;
+    const viewRect = element.getBoundingClientRect();
+    flightDeltas.push([element,
+      sourceRect.left - viewRect.left, sourceRect.top - viewRect.top,
+      viewRect.width > 0 ? sourceRect.width / viewRect.width : 1,
+      viewRect.height > 0 ? sourceRect.height / viewRect.height : 1]);
+  };
+  // Fallback travel target: where the element would land if it simply rode
+  // the dialog→card flight (same relative spot inside the card that it had
+  // inside the dialog). Used when the card has no counterpart element —
+  // the list card renders no subtask rows and no timer button, only the
+  // "+ New subtask" placeholder.
+  const cardRideRect = (element) => {
+    const r = element.getBoundingClientRect();
+    const sx = dialogRect.width > 0 ? cardRect.width / dialogRect.width : 1;
+    const sy = dialogRect.height > 0 ? cardRect.height / dialogRect.height : 1;
+    return {
+      left: cardRect.left + (r.left - dialogRect.left) * sx,
+      top: cardRect.top + (r.top - dialogRect.top) * sy,
+      width: r.width * sx,
+      height: r.height * sy,
+    };
+  };
+  const timerEl = view.querySelector(".focused-task-timer");
+  if (timerEl) {
+    addDelta(timerEl,
+      card.querySelector(".timer")?.getBoundingClientRect() || cardRideRect(timerEl));
+  }
+  // (progress rows travel via their paint animation above — a transform
+  // there must stay translate-only so flyProgress's stroke math is safe)
+  view.querySelectorAll(".focused-subtask-entry").forEach((entry) => {
+    // Match by subtask id, not index: the dialog sorts by deadline while
+    // the card keeps its own order (and index 0 there is "+ New subtask").
+    // When the card has no subtask row (the normal case), ride the card.
+    const sid = entry.querySelector(".subtask-checkbox")?.dataset.subtaskId;
+    const cardEntry = sid
+      ? card.querySelector(`.subtask-area > .task .subtask-checkbox[data-subtask-id="${String(sid).replace(/["\\]/g, "\\$&")}"]`)?.closest(".task")
+      : null;
+    addDelta(entry, cardEntry?.getBoundingClientRect() || cardRideRect(entry));
+  });
   const entries = [...view.querySelectorAll(".focused-subtask-entry")];
   const arriving = [view.querySelector(".focused-task-timer"), ...entries].filter(Boolean);
   const revealDuration = time ? Math.min(time, 220) : 0;
   arriving.forEach((element) => {
     const rowIndex = element.matches(".focused-subtask-entry") ? entries.indexOf(element) : 0;
     const delay = opening ? time + rowIndex * 45 : 0;
-    const hidden = element.matches(".focused-subtask-entry")
-      ? { opacity: 0, transform: "translateY(8px)" }
-      : { opacity: 0 };
-    const visible = element.matches(".focused-subtask-entry")
-      ? { opacity: 1, transform: "translateY(0)" }
-      : { opacity: 1 };
-    play(element, hidden, visible, {
+    const delta = flightDeltas.find(([el]) => el === element);
+    const isEntry = element.matches(".focused-subtask-entry");
+    const baseHidden = isEntry ? { opacity: 0, transform: "translateY(8px)" } : { opacity: 0 };
+    const baseVisible = isEntry ? { opacity: 1, transform: "translateY(0)" } : { opacity: 1 };
+    // On close the piece starts at its dialog spot and travels toward the
+    // source card while fading. The transform runs the *full* flight
+    // duration (same easing as the glass) so it doesn't rush ahead; the
+    // opacity fade still completes in the first 220ms.
+    if (!opening && delta) {
+      const travel = `translate(${delta[1]}px, ${delta[2]}px) scale(${delta[3]}, ${delta[4]})`;
+      element.animate(
+        [{ opacity: 1, transform: "none", transformOrigin: "0 0" },
+         { opacity: 1, transform: travel, transformOrigin: "0 0" }],
+        { duration: time, easing, fill: "both" });
+      element.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { duration: revealDuration, easing, fill: "both" });
+      return;
+    }
+    play(element, baseHidden, baseVisible, {
       ...options,
       duration: revealDuration,
       delay,

@@ -5741,7 +5741,7 @@ test('e2e / boot', 'a remote task start activates the local timer and background
     const updatesBefore = h.sdk.calls.update.length;
     h.sdk.replaceData(baseData(true));
     await h.settle(4);
-    ok(h.document.body.classList.contains('active'), 'page background turns green on remote start');
+    ok(h.document.body.classList.contains('active'), 'body flagged active on remote start (no background rule paints it)');
     ok(cardOf(h, 't1')?.classList.contains('active'), 'task card turns green too');
     eq(h.worker.messagesFromApp.at(-1), 'start', 'local timer starts for the remote running task');
     await h.advance(2000);
@@ -14683,52 +14683,43 @@ test('themes / css', 'the old refined-only entrance animation is gone', () => {
   eq(/\brefined\b/i.test(THEMES_CSS), false, 'no refined wording in selectors/rules');
 });
 
-const ACTIVE_TASK_EXPECTATIONS = {
-  grey: { base: '#c9f4d9', border: '#1f9d55', hover: '#b8efcd', hoverBorder: '#17864a', title: '#0b5a35' },
-  'dark-blue': { base: '#14532d', border: '#34d399', hover: '#166534', hoverBorder: '#6ee7b7', title: '#d1fae5' },
-  'paper-orange': { base: '#d9efd5', border: '#3f8a4c', hover: '#c9e8c4', hoverBorder: '#2f7340', title: '#1f4d28' },
-  'ocean-blue': { base: '#cdf5e2', border: '#0f9f6a', hover: '#b9f0d4', hoverBorder: '#0b8458', title: '#07503a' },
-  'forest-green': { base: '#d4efdc', border: '#1f9d55', hover: '#c3e8cf', hoverBorder: '#17864a', title: '#0b5a35' },
-  plum: { base: '#ecd9f5', border: '#9333ea', hover: '#e2c8ee', hoverBorder: '#7e22ce', title: '#581c87' },
-};
-
-test('themes / css', 'every palette gives the running task a distinct highlighted card', () => {
-  const backgrounds = new Set();
+test('themes / css', 'the running task is the same green in every theme', () => {
+  // No palette may recolor the running task. The plain .task.active rule in
+  // style.css loses to themed .task backgrounds (themes.css loads later and
+  // its selectors are stronger), so themes.css carries one shared rule keyed
+  // on both data attributes — that outranks every palette/styling .task and
+  // .task:hover background, whatever the theme.
   for (const id of EXPECTED_PALETTE_IDS) {
-    const expected = ACTIVE_TASK_EXPECTATIONS[id];
-    const active = cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active`);
-    ok(active, `${id} active task rule`);
-    includes(active, `background: ${expected.base}`, `${id} active background`);
-    includes(active, `border-color: ${expected.border}`, `${id} active border`);
-    includes(active, 'box-shadow:', `${id} active card shadow`);
-    eq(active.includes('inset'), false, `${id} active card has no left stripe`);
-    backgrounds.add(expected.base);
+    eq(cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active`), '', `${id} has no active-task override`);
+    eq(cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active:hover`), '', `${id} has no active-task hover override`);
+    eq(cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active .task-title`), '', `${id} has no active-task title override`);
   }
-  eq(backgrounds.size, 6, 'each palette has its own active-task colour');
+  const active = cssRule(STYLE_CSS_CLEAN, '.task.active');
+  ok(active, 'shared active task rule');
+  includes(active, 'background: hsl(120, 73%, 75%)', 'running task is green');
+  const hover = cssRule(STYLE_CSS_CLEAN, '.task.active:hover');
+  ok(hover, 'shared active hover rule');
+  includes(hover, 'background: hsl(120, 73%, 70%)', 'running task hover stays green');
+  const themed = cssRule(THEMES_CSS, 'html[data-color][data-style] .task.active');
+  ok(themed, 'themed active task rule outranks palette backgrounds');
+  includes(themed, 'background: hsl(120, 73%, 75%)', 'themed running task is the same green');
+  const themedHover = cssRule(THEMES_CSS, 'html[data-color][data-style] .task.active:hover');
+  ok(themedHover, 'themed active hover rule outranks palette hovers');
+  includes(themedHover, 'background: hsl(120, 73%, 70%)', 'themed running task hover stays green');
+  eq(/\.task\.active[^}]*#[0-9a-fA-F]{3,8}/.test(THEMES_CSS), false, 'no palette hex sneaks into a running-task rule');
+  ok(THEMES_CSS_RAW.indexOf('html[data-color][data-style] .task.active') > THEMES_CSS_RAW.indexOf('html[data-style] .task:hover'), 'running-task rule sits after the styling hovers so it wins ties');
 });
 
-test('themes / css', 'every palette keeps the running task distinct on hover', () => {
+test('themes / css', 'a running task never repaints the app background', () => {
+  eq(/body\.active/.test(STYLE_CSS_CLEAN), false, 'style.css has no body.active rule');
+  eq(/body\.active/.test(THEMES_CSS), false, 'themes.css has no body.active rule');
   for (const id of EXPECTED_PALETTE_IDS) {
-    const expected = ACTIVE_TASK_EXPECTATIONS[id];
-    const hover = cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active:hover`);
-    ok(hover, `${id} active hover rule`);
-    includes(hover, `background: ${expected.hover}`, `${id} hover background`);
-    includes(hover, `border-color: ${expected.hoverBorder}`, `${id} hover border`);
-    includes(hover, 'box-shadow:', `${id} hover card shadow`);
-    eq(hover.includes('inset'), false, `${id} hover card has no left stripe`);
-  }
-});
-
-test('themes / css', 'every palette gives the running task title a readable strong colour', () => {
-  for (const id of EXPECTED_PALETTE_IDS) {
-    const title = cssRule(PALETTE_CSS, `html[data-color="${id}"] .task.active .task-title`);
-    ok(title, `${id} active title rule`);
-    includes(title, `color: ${ACTIVE_TASK_EXPECTATIONS[id].title}`, `${id} active title colour`);
+    eq(cssRule(PALETTE_CSS, `html[data-color="${id}"] body.active`), '', `${id} does not tint the page while running`);
   }
 });
 
 test('themes / css', 'task indicator layout sits after palette and styling blocks so it wins the cascade', () => {
-  const palettePos = THEMES_CSS_RAW.indexOf('html[data-color="grey"] .task.active');
+  const palettePos = THEMES_CSS_RAW.indexOf('html[data-color="grey"] body {');
   const styleTaskPos = THEMES_CSS_RAW.lastIndexOf('html[data-style] .task-progress-list');
   const layoutPos = THEMES_CSS_RAW.indexOf('/* --- Task indicator layout');
   const layoutRulePos = THEMES_CSS_RAW.indexOf('html[data-color][data-style] .task-title-row > .task-progress-list');
@@ -14905,11 +14896,37 @@ test('polish / css', 'press feedback scales buttons down under no-preference mot
 test('polish / css', 'modals fade and lift in only under no-preference motion', () => {
   const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
   const noPref = polish.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
-  includes(noPref, '#modal.active .modal-content');
+  includes(noPref, '#modal.active .modal-content:not(.mgr-modal-enter)');
   includes(noPref, 'animation: modalContentIn 0.22s ease both');
   includes(noPref, '@keyframes modalContentIn');
   includes(noPref, 'from { opacity: 0; transform: translateY(14px) scale(0.985); }');
   includes(noPref, 'to { opacity: 1; transform: none; }');
+});
+
+test('polish / css', 'modals sink and fade out on close instead of snapping down', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const noPref = polish.match(/@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  includes(noPref, '#modal:not(.active) .modal-content');
+  includes(noPref, 'animation: modalContentOut 0.18s ease both');
+  includes(noPref, '@keyframes modalContentOut');
+  includes(noPref, 'from { opacity: 1; transform: none; }');
+  includes(noPref, 'to { opacity: 0; transform: translateY(10px) scale(0.99); }');
+  // The old base offset + transform transition snapped the dialog (and its
+  // shadow) 20px down the moment .active was removed, then it vanished with
+  // the backdrop. Both must stay gone.
+  const base = STYLE_CSS_CLEAN.match(/\.modal-content\s*\{([^}]*)\}/)?.[1] || '';
+  eq(base.includes('translateY(20px)'), false, 'modal-content base has no resting offset');
+  eq(base.includes('transition: transform'), false, 'modal-content has no transform transition to snap');
+});
+
+test('polish / css', 'reduced motion disables the modal entrance and exit animations', () => {
+  const polish = STYLE_CSS.slice(STYLE_CSS.indexOf('/* --- Polish:'));
+  const reduce = polish.slice(polish.indexOf('@media (prefers-reduced-motion: reduce)'));
+  includes(reduce, '#modal.active .modal-content,');
+  includes(reduce, '#modal:not(.active) .modal-content,');
+  includes(reduce, '#modal.active .modal-content.mgr-modal-enter');
+  const rule = reduce.match(/#modal\.active \.modal-content,\s*#modal:not\(\.active\) \.modal-content,\s*#modal\.active \.modal-content\.mgr-modal-enter\s*\{([^}]*)\}/)?.[1] || '';
+  includes(rule, 'animation: none');
 });
 
 test('polish / css', 'reduced-motion removes smooth scrolling', () => {
