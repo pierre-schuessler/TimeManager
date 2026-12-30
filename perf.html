@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Time Manager — performance suite</title>
+<style>
+  :root {
+    --bg: #0f1220; --panel: #171b2e; --panel2: #1e2438; --line: #2b3252;
+    --ink: #e8eaf4; --dim: #9aa3c0; --accent: #9b7ff2; --accent2: #ff8a70;
+    --good: #7bd88f; --bad: #ff8a8a; --warn: #ffd479;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 18px 24px 8px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--dim); max-width: 880px; }
+  main { padding: 8px 24px 40px; max-width: 1240px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 14px 0; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; }
+  label.field { display: grid; gap: 3px; font-size: 12px; color: var(--dim); }
+  select, input[type="number"], input[type="text"] {
+    background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 9px; font: inherit; min-width: 120px;
+  }
+  button {
+    background: var(--accent); color: #16101f; border: 0; border-radius: 8px;
+    padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity: .45; cursor: wait; }
+  button.danger { background: var(--accent2); }
+  .hint { color: var(--dim); font-size: 12.5px; }
+  .status { min-height: 1.4em; color: var(--accent); font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { padding: 6px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--dim); font-weight: 600; }
+  td.num, th.num { font-variant-numeric: tabular-nums; }
+  .scrollx { overflow-x: auto; }
+  .barwrap { position: relative; height: 18px; background: var(--panel2); border-radius: 4px; min-width: 140px; }
+  .bar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--accent); }
+  .bar.avg { background: var(--accent2); }
+  .delta-good { color: var(--good); } .delta-bad { color: var(--bad); } .delta-flat { color: var(--dim); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 20px; font-size: 11.5px; font-weight: 700; }
+  .b-good { background: #12351d; color: var(--good); } .b-warn { background: #3a2d08; color: var(--warn); }
+  .b-bad { background: #3d1512; color: var(--bad); } .b-dim { background: var(--panel2); color: var(--dim); }
+  .runhead td { background: var(--panel2); font-weight: 700; }
+  .weak { color: var(--warn); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  ul.tight { margin: 6px 0; padding-left: 18px; } ul.tight li { margin: 3px 0; }
+  .hidden { display: none !important; }
+  #app-stage { position: absolute; left: -100000px; top: 0; width: 1100px; visibility: hidden; }
+  .checkrow { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .check { font-size: 13px; }
+  .check input { accent-color: var(--accent); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  .run-tab { background: var(--panel2); color: var(--dim); border: 1px solid var(--line); border-radius: 20px; padding: 4px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .run-tab.active { background: var(--accent); color: #16101f; border-color: var(--accent); }
+  .run-tab.avg-tab.active { background: var(--accent2); border-color: var(--accent2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Time Manager — performance suite</h1>
+  <p class="sub">The one test suite: every app test runs (in a background worker with a fake DOM/clock,
+  exactly like <code>npm test</code>) and is timed as it runs — a test you can run is a test you can
+  time, and vice versa. Each test repeats a few times so its row shows a real median, not one noisy
+  reading. Runs are labelled and saved; stack several and average them to cancel noise, then compare
+  any two runs (or the average). Your real data is never touched.</p>
+</header>
+<main>
+  <section class="card">
+    <div class="row">
+      <label class="field">Repetitions per test (timing samples)
+        <input type="number" id="samples" value="3" min="1" max="10">
+      </label>
+      <button id="run-btn">Run suite</button>
+      <button id="quick-btn" class="secondary" title="One pass, no repetitions — just correctness">Quick pass (1×)</button>
+    </div>
+    <div class="status" id="status" role="status"></div>
+    <p class="hint">Method: every test runs once for pass/fail; runtime tests then repeat up to the repetition
+    count so their rows report median / p95 / min. Static completeness checks (file existence, parsing,
+    CSS/source assertions) never run in production, so they are reported untimed. Stack multiple runs and
+    use <em>Average of selected</em> to smooth machine noise.</p>
+  </section>
+
+  <section class="card" id="runs-card">
+    <h2>Runs <span class="hint">(one tab per run — the live run streams into its tab as it goes)</span></h2>
+    <div class="row" style="margin-bottom:10px">
+      <label class="field">Show
+        <select id="app-tests-filter">
+          <option value="all" selected>All tests</option>
+          <option value="fail">Failing only</option>
+          <option value="pass">Passing only</option>
+          <option value="slow">Slowest first</option>
+        </select>
+      </label>
+      <span class="hint" id="app-tests-summary"></span>
+    </div>
+    <div class="barwrap" style="margin:0 0 4px">
+      <div class="bar" id="app-tests-progress" style="width:0%"></div>
+    </div>
+    <div class="status" id="app-tests-status" role="status"></div>
+    <div class="tabs" id="run-tabs" role="tablist" aria-label="Runs"></div>
+    <div id="runs-body"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="avg-btn" class="secondary">Average selected runs</button>
+      <button id="clear-btn" class="danger">Delete selected runs</button>
+      <button id="export-btn" class="secondary">Export JSON</button>
+      <span class="hint" id="avg-note"></span>
+    </div>
+  </section>
+
+</main>
+<!-- io/firebase.js imports the real SDK from https://www.gstatic.com.
+     Redirect those imports to the dependency-free TEST shim
+     (tests/v2/firebase-sdk-shim.mjs, served from this origin — no network),
+     so the worker's app boots exercise the real auth/database code paths
+     against a fully functional fake SDK. -->
+<script>
+  const __fbBase = "https://www.gstatic.com/firebasejs/12.16.0/";
+  const __fbShim = new URL("./tests/v2/firebase-sdk-shim.mjs", location.href).href;
+  const __fbMap = {
+    imports: {
+      [__fbBase + "firebase-app.js"]: __fbShim,
+      [__fbBase + "firebase-analytics.js"]: __fbShim,
+      [__fbBase + "firebase-auth.js"]: __fbShim,
+      [__fbBase + "firebase-database.js"]: __fbShim,
+    },
+  };
+  document.write('<script type="importmap">' + JSON.stringify(__fbMap) + '<\/script>');
+</script>
+<script type="module" src="perf.js"></script>
+</body>
+</html>

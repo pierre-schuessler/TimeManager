@@ -3,7 +3,16 @@
  * test suite. It intentionally implements only the browser surface that the
  * app and the tests touch.
  */
-import { readFileSync } from 'node:fs';
+// Browser support: node:fs is loaded lazily only in Node (below); in the
+// browser createFakeDocument() receives already-fetched HTML text.
+// Browser/worker detection: also true inside a Web Worker (no window/document
+// but importScripts exists), which is where the perf.html app-test suite runs.
+const _IS_BROWSER_DOM_EARLY = typeof window !== 'undefined' || typeof document !== 'undefined' || typeof importScripts === 'function';
+const readFileSync = _IS_BROWSER_DOM_EARLY ? null : (await import('node:fs')).readFileSync;
+// Browser support: createFakeDocument() also serves the harness's
+// fetch-backed document in perf.html (no node:fs there). Node path below
+// is unchanged.
+const IS_BROWSER_DOM = _IS_BROWSER_DOM_EARLY;
 
 const VOID_TAGS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link',
@@ -1156,6 +1165,12 @@ export class FakeDocument {
 }
 
 export function createFakeDocument(htmlPath) {
+  if (IS_BROWSER_DOM) {
+    // perf.html loads index.html separately (fetch) and passes the text;
+    // a path here in the browser is treated as already-resolved HTML text
+    // by the harness, so there is nothing to read.
+    return new FakeDocument(typeof htmlPath === 'string' ? htmlPath : '');
+  }
   const html = htmlPath ? readFileSync(htmlPath, 'utf8') : '';
   return new FakeDocument(html);
 }

@@ -2,6 +2,9 @@
  * Deterministic clock, timer queue and animation-frame scheduler used by the
  * legacy-current-code test suite. No production file knows about it.
  */
+/** Real setTimeout pinned at module load (tests swap the global for the fake clock). */
+const _realSetTimeout = globalThis.setTimeout;
+
 export function createFakeClock({ now = Date.UTC(2026, 2, 10, 10, 0, 0), reducedMotion = true } = {}) {
   const RealDate = Date;
   const origin = now;
@@ -143,7 +146,17 @@ export async function flushMicrotasks(turns = 8) {
   for (let i = 0; i < turns; i += 1) {
     await Promise.resolve();
   }
-  await new Promise((resolve) => setImmediate(resolve));
+  // setImmediate exists in Node but NOT in Web Workers, and a bare
+  // reference throws ReferenceError there — which would freeze every
+  // harness settle() in the worker-based browser runner. Fall back to a
+  // macrotask via a REAL setTimeout captured at module load (tests swap
+  // the global for the fake clock while running).
+  const si = globalThis.setImmediate;
+  if (typeof si === 'function') {
+    await new Promise((resolve) => si(resolve));
+  } else {
+    await new Promise((resolve) => _realSetTimeout(resolve, 0));
+  }
   for (let i = 0; i < 4; i += 1) {
     await Promise.resolve();
   }
