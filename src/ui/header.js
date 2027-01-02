@@ -9,12 +9,86 @@ import { closeModal } from "./modal.js";
 
 export const GIVE_UP_LOCKOUT_MS = 7 * 24 * 60 * 60 * 1000;
 
+const HEADER_ACTION_SELECTOR = ".header-icon-btn";
+const HEADER_HOVER_HALO_PX = 20;
+
 let giveUpLockoutInterval = null;
+let expandedHeaderAction = null;
+let hoverBoundHeaderActions = null;
+
+function setExpandedHeaderAction(button) {
+  if (expandedHeaderAction === button) return;
+  expandedHeaderAction?.classList?.remove("is-expanded");
+  expandedHeaderAction = button || null;
+  expandedHeaderAction?.classList?.add("is-expanded");
+}
+
+function isInsideHeaderActions(node, headerActions) {
+  if (!node) return false;
+  if (typeof headerActions.contains === "function") return headerActions.contains(node);
+  for (let current = node; current; current = current.parentNode) {
+    if (current === headerActions) return true;
+  }
+  return false;
+}
+
+function headerActionFromTarget(target, headerActions) {
+  const button = target?.closest?.(HEADER_ACTION_SELECTOR);
+  return button && isInsideHeaderActions(button, headerActions) ? button : null;
+}
+
+function pointerNearHeaderActions(event, headerActions) {
+  const rect = headerActions.getBoundingClientRect?.();
+  if (!rect || (!rect.width && !rect.height)) return false;
+  const x = Number(event?.clientX);
+  const y = Number(event?.clientY);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  return x >= rect.left - HEADER_HOVER_HALO_PX
+    && x <= rect.right + HEADER_HOVER_HALO_PX
+    && y >= rect.top - HEADER_HOVER_HALO_PX
+    && y <= rect.bottom + HEADER_HOVER_HALO_PX;
+}
+
+// Keep the most recently hovered header action expanded while the pointer is
+// on or near the action cluster. Leaving that region clears the sticky class,
+// and hovering a different action moves it there.
+function bindHeaderActionHover(headerActions) {
+  if (hoverBoundHeaderActions === headerActions) return;
+  hoverBoundHeaderActions = headerActions;
+
+  const isTouch = (event) => event?.pointerType === "touch";
+
+  headerActions.addEventListener("pointerover", (event) => {
+    if (isTouch(event)) return;
+    const button = headerActionFromTarget(event.target, headerActions);
+    if (button) setExpandedHeaderAction(button);
+  });
+
+  document.addEventListener("pointermove", (event) => {
+    if (isTouch(event)) return;
+    const button = headerActionFromTarget(event.target, headerActions);
+    if (button) {
+      setExpandedHeaderAction(button);
+      return;
+    }
+    if (!expandedHeaderAction) return;
+    if (isInsideHeaderActions(event.target, headerActions)) return;
+    if (!pointerNearHeaderActions(event, headerActions)) setExpandedHeaderAction(null);
+  });
+
+  const clearExpandedAction = () => setExpandedHeaderAction(null);
+  document.documentElement?.addEventListener?.("pointerleave", clearExpandedAction);
+  document.documentElement?.addEventListener?.("mouseleave", clearExpandedAction);
+  if (typeof window !== "undefined") window.addEventListener?.("blur", clearExpandedAction);
+}
 
 export function renderHeader() {
   const user = app.auth?.currentUser?.() || null;
   const headerActions = document.querySelector("header > div:last-child") || document.querySelector("header div");
   if (!headerActions) return;
+
+  bindHeaderActionHover(headerActions);
+  setExpandedHeaderAction(null);
 
   // Remove any previous auth controls, then rebuild. Static buttons
   // (toggle-details, give-up, help, reset) are wired by index.html/main.js;
@@ -109,10 +183,10 @@ export function renderHeader() {
   } else {
     if (loginButton) loginButton.style.display = "";
     const signupButton = document.createElement("button");
-    signupButton.className = "btn btn-primary";
+    signupButton.className = "btn btn-primary header-icon-btn header-text-btn is-always-expanded";
     signupButton.id = "btn-signup";
     signupButton.title = "Create an account to save your progress.";
-    signupButton.textContent = "Save progress";
+    signupButton.innerHTML = `<span class="header-btn-label">Save progress</span>`;
     signupButton.addEventListener("click", () => app.actions.openSignup?.());
     headerActions.appendChild(signupButton);
   }

@@ -5007,6 +5007,35 @@ test('ui / boot rendering', 'signed-in boot keeps the loader up until Firebase r
   });
 });
 
+test('ui / boot rendering', 'the last hovered header action stays expanded near the cluster and collapses after leaving it', async () => { await ensureThemeMods();
+  await withApp({}, async (h) => {
+    const doc = h.document;
+    const actions = doc.querySelector('header > div');
+    const friends = doc.getElementById('btn-friends');
+    const objectives = doc.getElementById('btn-objectives');
+    const title = doc.querySelector('header > h3');
+    actions._rect = { left: 700, top: 10, width: 400, height: 40 };
+
+    fireEvent(friends, 'pointerover', { pointerType: 'mouse' });
+    ok(friends.classList.contains('is-expanded'), 'hovered action is marked expanded');
+    fireEvent(doc, 'pointermove', { target: title, pointerType: 'mouse', clientX: 800, clientY: 0 });
+    ok(friends.classList.contains('is-expanded'), 'stays expanded just above the action cluster');
+    fireEvent(doc, 'pointermove', { target: title, pointerType: 'mouse', clientX: 200, clientY: 30 });
+    eq(friends.classList.contains('is-expanded'), false, 'collapses after leaving the region');
+
+    fireEvent(friends, 'pointerover', { pointerType: 'mouse' });
+    fireEvent(objectives, 'pointerover', { pointerType: 'mouse' });
+    eq(friends.classList.contains('is-expanded'), false, 'previous action collapses when another is hovered');
+    ok(objectives.classList.contains('is-expanded'), 'newly hovered action is expanded');
+
+    fireEvent(doc, 'pointermove', { target: title, pointerType: 'mouse', clientX: 800, clientY: 90 });
+    eq(objectives.classList.contains('is-expanded'), false, 'collapses below the hover halo');
+
+    fireEvent(friends, 'pointerover', { pointerType: 'touch' });
+    eq(friends.classList.contains('is-expanded'), false, 'touch input never leaves a sticky expansion');
+  });
+});
+
 test('ui / boot rendering', 'boots without navigator.serviceWorker and does not throw', async () => { await ensureThemeMods();
   await withApp({ serviceWorker: false }, async (h) => {
     eq(h.swRegistrations.length, 0);
@@ -15689,10 +15718,11 @@ test('themes / integration', 'index.html keeps theme presentation in the externa
 test('themes / integration', 'header markup includes a single Settings button with a helpful title', () => {
   const html = readText('index.html');
   eq((html.match(/id="btn-style"/g) || []).length, 1);
-  const button = html.match(/<button[^>]*id="btn-style"[^>]*>[^<]*<\/button>/)?.[0] || '';
-  includes(button, 'class="btn"');
+  const button = html.match(/<button[^>]*id="btn-style"[^>]*>[\s\S]*?<\/button>/)?.[0] || '';
+  includes(button, 'class="btn header-icon-btn"');
   includes(button, 'title="Open settings."');
-  includes(button, '>Settings</button>');
+  includes(button, '<svg');
+  includes(button, '<span class="header-btn-label">Settings</span>');
 });
 
 test('themes / integration', 'Settings button sits with the other header actions, before the auth controls', () => {

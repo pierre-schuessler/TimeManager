@@ -316,7 +316,10 @@ export function toggleDetails() {
     app.isTimeScaleDetailsVisible = expanded;
   });
   const button = document.getElementById("toggle-details-button");
-  if (button) button.textContent = app.isTimeScaleDetailsVisible ? "Hide Details" : "Show Details";
+  const label = button?.querySelector(".header-btn-label");
+  const labelText = app.isTimeScaleDetailsVisible ? "Hide Details" : "Show Details";
+  if (label) label.textContent = labelText;
+  else if (button) button.textContent = labelText;
 }
 
 export function updateTimeScalesRender(agendaData = null) {

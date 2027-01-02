@@ -4352,6 +4352,108 @@ header .btn:not(.btn-primary):hover {
     background: rgba(15, 23, 42, 0.08);
 }
 
+/* Header actions: round icon-only buttons that widen into labelled pills on
+   hover, keyboard focus, while marked .is-expanded (the last button hovered
+   stays open while the pointer remains near the action cluster), or when
+   pinned open with .is-always-expanded (Save progress). The label sits to the
+   right of the icon and fades in with a short rightward drift as the button's
+   right padding grows, so no letters are ever clipped. */
+html header .btn.header-icon-btn {
+    --header-icon-btn-size: 2.35rem;
+    /* Header pill timing: expansion/collapse, label fade, and collapse delay. */
+    --header-action-duration: 0.32s;
+    --header-action-fade-duration: 0.18s;
+    --header-action-close-delay: 0.08s;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    min-width: var(--header-icon-btn-size);
+    height: var(--header-icon-btn-size);
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+    border-radius: 999px;
+    white-space: nowrap;
+    transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition), padding-right var(--header-action-duration) cubic-bezier(0.22, 1, 0.36, 1) var(--header-action-close-delay), transform 0.1s ease;
+}
+
+html header .btn.header-icon-btn .header-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 var(--header-icon-btn-size);
+    width: var(--header-icon-btn-size);
+    height: 100%;
+}
+
+html header .btn.header-icon-btn .header-btn-icon svg {
+    display: block;
+    flex: 0 0 auto;
+    width: 1.15rem;
+    height: 1.15rem;
+}
+
+html header .btn.header-icon-btn .header-btn-label {
+    display: block;
+    max-width: 0;
+    margin-left: 0;
+    overflow: hidden;
+    opacity: 0;
+    transform: translateX(-0.45rem);
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    transition: max-width var(--header-action-duration) cubic-bezier(0.22, 1, 0.36, 1) var(--header-action-close-delay), margin-left var(--header-action-duration) cubic-bezier(0.22, 1, 0.36, 1) var(--header-action-close-delay), opacity var(--header-action-fade-duration) ease var(--header-action-close-delay), transform var(--header-action-duration) cubic-bezier(0.22, 1, 0.36, 1) var(--header-action-close-delay);
+}
+
+html header .btn.header-icon-btn:is(:hover, :focus-visible, .is-expanded, .is-always-expanded) {
+    padding-right: calc(var(--pad-unit, 0.15rem) * 6);
+    transition-delay: 0s;
+}
+
+html header .btn.header-icon-btn:is(:hover, :focus-visible, .is-expanded, .is-always-expanded) .header-btn-label {
+    max-width: 12rem;
+    margin-left: calc(var(--pad-unit, 0.15rem) * 0.75);
+    opacity: 1;
+    transform: translateX(0);
+    transition-delay: 0s;
+}
+
+/* Text-only pinned actions (Save progress, Log in) have no icon slot, so the
+   label is always visible and the pill keeps ordinary padding on both sides. */
+html header .btn.header-icon-btn.header-text-btn {
+    min-width: 0;
+    padding: 0 calc(var(--pad-unit, 0.15rem) * 4);
+    transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition), transform 0.1s ease;
+}
+
+html header .btn.header-icon-btn.header-text-btn:is(:hover, :focus-visible, .is-expanded, .is-always-expanded) {
+    padding-right: calc(var(--pad-unit, 0.15rem) * 4);
+}
+
+html header .btn.header-icon-btn.header-text-btn .header-btn-label {
+    max-width: 12rem;
+    margin-left: 0;
+    opacity: 1;
+    transform: none;
+}
+
+/* A pinned non-primary action (Log in) shows its label from the start but
+   keeps its button border/surface hidden until it is actually hovered. */
+html header .btn.header-icon-btn.is-always-expanded:not(.btn-primary):not(:hover) {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html header .btn.header-icon-btn,
+    html header .btn.header-icon-btn .header-btn-label {
+        transition: none;
+    }
+}
+
 .profile-menu-wrap {
     position: relative;
     display: inline-flex;
