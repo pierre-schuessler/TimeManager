@@ -354,6 +354,28 @@ function markMorphing(groups) {
   });
 }
 
+// Mobile (<=768px), time-scale groups only: an ANIMATED variant of the
+// desktop rail's pinned flight. The generic morph measures ring boxes,
+// flips the card to the stacked-bar layout, then animates the card height
+// underneath bars that are still re-reading live layout every frame --
+// the "weird layout before it animates" glitch. So, like `morphRail`, we
+// measure BOTH settled endpoint layouts up front (synchronously, no paint
+// in between), pin the items/bars at their expanded boxes, and let
+// `run()` fly the coil between the captured boxes while the card height
+// animates on the same clock. On mobile the card WIDTH never changes
+// (full-width stack either way), so there is no rail-width animation --
+// the card's height is the only frame clock. Pins release only at settle,
+// when the live layout has reached the destination boxes. The first
+// implementation of this simply snapped `bar._t` to its endpoint (no
+// flight at all); this restores the animation without the measuring
+// glitch. Task/friend groups are untouched: they keep the generic morph.
+// Mobile (<=768px) time scales intentionally use the generic morph
+// below -- the same measured-box coil flight (with the shell height
+// animation and staggered run()) that predates the desktop rail, so
+// the mobile animation matches that behaviour exactly. The mobile CSS
+// in style.css only supplies the settled ring/bar boxes. Desktop rail
+// groups are diverted to morphRail in attach/toggles, never here.
+
 function morph(groups, mutate, initialLayout = null) {
   const shells = groups.map(shellOf);
   const heights = initialLayout?.heights || shells.map((s) => s.getBoundingClientRect().height);
@@ -542,7 +564,14 @@ export function setAllProgressItemsExpanded(expanded, update = () => {}) {
   const current = ++version;
   update();
   const details = [...document.querySelectorAll(".detail")];
-  const groups = [...document.querySelectorAll(GROUPS)].filter((group) => !group.closest("#focused-task-root"));
+  // Desktop rail cards are hover-only: "Show Details" must never expand
+  // their circle indicators (hovering is what opens them). Those groups
+  // are excluded from the morph entirely -- the detail blocks themselves
+  // still show/hide below, so the Pace circles appear/disappear in place.
+  // Phone widths have no rail, so mobile groups keep the generic morph.
+  const groups = [...document.querySelectorAll(GROUPS)].filter(
+    (group) => !group.closest("#focused-task-root") && !(isRailGroup(group) && railActive(group)),
+  );
   details.forEach((item) => {
     item.getAnimations().forEach((animation) => animation.cancel());
     restoreDetailOverlay(item);
@@ -678,9 +707,9 @@ const railActive = (group) => {
   try { return !matchMedia("(max-width: 768px)").matches; } catch { return true; }
 };
 // At the mobile breakpoint the scales are not a hover rail at all: they
-// render and behave exactly as before the rail redesign (collapsed rings,
-// tap-to-expand via the generic morph). `mobileExpanded()` is the single
-// gate - attach and toggles consult it to fall back to the plain path.
+// render as a plain stacked panel (collapsed rings, tap-to-expand via
+// the generic morph). `mobileExpanded()` is the single gate: attach and
+// toggles consult it to skip the desktop rail flight on phones.
 const mobileExpanded = () => {
   try { return matchMedia("(max-width: 768px)").matches; } catch { return false; }
 };

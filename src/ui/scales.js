@@ -128,10 +128,60 @@ function scaleTotals(scaleId) {
   }, { elapsed: 0, goal: 0 });
 }
 
+// The mobile stack and the desktop rail are two completely separate
+// layouts with different markup. A resize across the 768px breakpoint must
+// therefore RE-RENDER (not just let CSS restyle the other layout nodes):
+// a desktop-rendered node resized down kept its rail state/classes and
+// rendered as the broken cards in the mobile screenshots (truncated
+// names, squashed rings, clipped icons). Wire resize once: when the
+// breakpoint classification flips, re-render the scales and the tasks
+// (which re-plants the task "+ New" pill). The per-second
+// updateTimeScalesRender never flips classification, so it stays cheap.
+let lastScalesMobile = null;
+function wireScalesResizeRerender() {
+  if (wireScalesResizeRerender._wired) return;
+  wireScalesResizeRerender._wired = true;
+  const onResize = () => {
+    let nowMobile = false;
+    try { nowMobile = matchMedia("(max-width: 768px)").matches; } catch { /* desktop */ }
+    if (lastScalesMobile === null) lastScalesMobile = nowMobile;
+    if (nowMobile === lastScalesMobile) return;
+    lastScalesMobile = nowMobile;
+    app.actions?.renderTimeScales?.();
+    app.actions?.renderTasks?.();
+  };
+  try { matchMedia("(max-width: 768px)").addEventListener?.("change", onResize); } catch { /* fallback below */ }
+  window.addEventListener?.("resize", onResize);
+  document.addEventListener?.("resize", onResize);
+}
+
+// Desktop rail: when the cards stack taller than the viewport, drop the
+// sticky pin so the whole page scrolls through them instead of the rail
+// hiding its bottom cards ("rail-tall" in style.css).
+function syncRailScrollMode(container) {
+  if (!container) return;
+  let narrow = false;
+  try { narrow = matchMedia("(max-width: 768px)").matches; } catch { /* desktop */ }
+  const height = container.getBoundingClientRect?.().height || 0;
+  const viewport = (typeof window !== "undefined" && window.innerHeight) || Infinity;
+  container.classList.toggle("rail-tall", !narrow && height + 16 > viewport);
+}
+
+function wireRailScrollMode(container) {
+  if (!container || container._railScrollWired) return;
+  container._railScrollWired = true;
+  const sync = () => syncRailScrollMode(container);
+  window.addEventListener?.("resize", sync);
+  if (typeof ResizeObserver === "function") {
+    try { new ResizeObserver(sync).observe(container); } catch { /* observer unavailable */ }
+  }
+}
+
 export function renderTimeScales() {
   if (checkTimeScaleDone()) return;
   const container = document.getElementById("root-time-scales");
   if (!container) return;
+  wireScalesResizeRerender();
   // Touch devices have no hover: tapping a mini ring toggles the rail open
   // (all cards in their horizontal rows), and tapping anywhere else on the
   // page closes it again. Mouse users never get `.rail-open` — their
@@ -233,9 +283,11 @@ export function renderTimeScales() {
   // full-width "+ New Time Scale" card first in the list, cards starting
   // collapsed. Desktop keeps the rail head + round "+ New" pill.
   container.innerHTML = mobileExpanded ? `
-    <h3>Time Scales</h3>
+    <div class="time-scales-mobile-head">
+      <h3 class="time-scales-heading">Time Scales</h3>
+      <button type="button" class="time-scale mobile-time-scale-add" data-action="create" aria-label="New time scale"><span class="add-pill"><span class="add-plus" aria-hidden="true">+</span><span class="add-label"> New</span></span></button>
+    </div>
     <div id="time-scale-list-container">
-      <div class="time-scale" data-action="create" style="text-align: center; cursor: pointer;">+ New Time Scale</div>
       ${cardsHtml}
     </div>` : `
     <div class="time-scales-rail-head">
@@ -248,6 +300,8 @@ export function renderTimeScales() {
       ${cardsHtml}
     </div>`;
 
+  wireRailScrollMode(container);
+  syncRailScrollMode(container);
   attachProgressHover(container, ".time-scale-progress-section", ".time-scale-progress-section");
   if (typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => requestAnimationFrame(() => updateTimeScalesRender()));
