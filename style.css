@@ -5705,15 +5705,17 @@ button {
        moves. The shell is transparent and its padding absorbs the
        pill's hover growth, keeping the pill clear of the cards below. */
     /* Pinned at its collapsed-rail x. Centred only inside the COLLAPSED
-       rail: `width: var(--rail-collapsed)` + this fixed margin (half of
-       6.5rem - 2.3rem) keeps the circle at the same spot when a hovered
-       scale below widens the rail - the old `align-self: center` /
-       auto margins re-centred it in the widened rail and dragged it
-       sideways. When the button itself expands into the pill, its left
-       edge stays put too (it grows rightwards from the same x). */
+       rail: the margin is measured from the rail's CONTENT box, so it
+       must subtract the rail's left padding from the true centring
+       offset ((rail - shell) / 2). This keeps the circle at the same
+       spot when a hovered scale below widens the rail - the old
+       `align-self: center` / auto margins re-centred it in the widened
+       rail and dragged it sideways. When the button itself expands into
+       the pill, its left edge stays put too (it grows rightwards from
+       the same x). */
     align-self: flex-start;
     justify-self: start;
-    margin-left: calc(var(--pad-unit, 0.15rem) * 14);
+    margin-left: calc((var(--rail-collapsed) - 2.3rem) / 2 - var(--pad-unit, 0.15rem) * 1.75);
     margin-right: 0;
     margin-top: 0;
     margin-bottom: 0;
