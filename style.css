@@ -1,6 +1,10 @@
-﻿:root {
+:root {
     --progress-morph-duration: 750ms;
     --progress-morph-fade-duration: 0.8s;
+    /* Time-scales rail hover (progress-morph.js `morphRail`): snappier than
+       the shared morph so a hovered card answers immediately and reversing
+       mid-flight feels continuous, while still settling smoothly. */
+    --time-scale-hover-duration: 520ms;
     --background1: hsl(0, 0%, 82%);
     --background2: hsl(0, 0%, 88%);
     --background3: hsl(0, 0%, 100%);
@@ -57,10 +61,15 @@ header > * {
 main {
     display: grid;
     grid-template-areas:
-        "tasks time-scale"
-        "tasks agenda"
-        "tasks agenda";
-    grid-template-columns: 1fr 1fr;
+        "time-scale tasks agenda"
+        "time-scale tasks agenda";
+    /* Rail column | tasks (left) | agenda (right). The rail column is only
+       as wide as the collapsed rail; the expanded rail overlays tasks with a
+       shadow (see the rail rules at the file's end), so tasks/agenda never
+       shift and stay two columns. */
+    /* Slim collapsed rail (ring diameter + label room); the expanded rail
+       (~19rem, see the rail rules at the file's end) overlays tasks. */
+    grid-template-columns: 6.5rem 1fr 1fr;
     gap: var(--spacing-xl);
     margin: var(--spacing-xl) 0;
     transition: filter 0.4s ease;
@@ -72,7 +81,8 @@ main.give-up-locked {
     user-select: none;
 }
 
-main > div {
+main > div,
+main > section {
     border: var(--border-standard);
     padding: var(--spacing-lg);
     border-radius: var(--radius-xl);
@@ -84,6 +94,84 @@ footer {
 
 #root-tasks {
     grid-area: tasks;
+}
+
+/* To-do title row: "To-do List" left, the compact \"+ New\" pill right-aligned
+   on the same line - the task-list counterpart of the time-scale rail head.
+   The pill always shows its label on desktop and mobile alike. */
+#root-tasks .tasks-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+    width: 100%;
+    box-sizing: border-box;
+}
+#root-tasks .tasks-heading {
+    margin: 0;
+    text-align: left;
+    width: auto;
+    min-height: 0;
+    margin-right: auto;
+    white-space: nowrap;
+}
+#root-tasks .task-add-btn {
+    display: block;
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 2.3rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+}
+#root-tasks .task-add-btn .add-pill {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 2.3rem;
+    max-height: none;
+    flex: 0 0 auto;
+    border: var(--border-standard);
+    border-radius: 999px;
+    padding: calc(var(--pad-unit, 0.15rem) * 1.5) calc(var(--pad-unit, 0.15rem) * 3);
+    box-sizing: border-box;
+    background: var(--primary);
+    overflow: hidden;
+}
+#root-tasks .task-add-btn .add-plus {
+    display: block;
+    flex: 0 0 auto;
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1;
+}
+#root-tasks .task-add-btn .add-label {
+    display: inline;
+    max-width: none;
+    margin-left: calc(var(--pad-unit, 0.15rem) * 2);
+    opacity: 1;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+#root-tasks .task-add-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
 }
 
 #root-agenda {
@@ -119,7 +207,10 @@ footer {
 }
 
 
-#root-time-scale {
+#root-time-scales {
+    /* The rail head sits in the `time-scale` grid cell at the top of the
+       left column; the cards are in the `time-scale-cards` cell below it
+       (see the rail rules at the end of this file). */
     grid-area: time-scale;
 }
 
@@ -3217,7 +3308,8 @@ html:not(.app-ready) #profile-menu-wrap {
         margin: var(--spacing-lg) 0;
     }
     
-    main > div {
+    main > div,
+    main > section {
         padding: var(--spacing-md);
     }
     
@@ -3259,6 +3351,7 @@ html {
 
 @media (max-width: 600px) {
     main > div,
+    main > section,
     .time-scale {
         box-sizing: border-box;
         width: 100%;
@@ -3351,7 +3444,8 @@ main {
     margin: calc(var(--pad-unit, 0.15rem) * 3.25) 0;
 }
 
-main > div {
+main > div,
+main > section {
     padding: calc(var(--pad-unit, 0.15rem) * 3.25);
 }
 
@@ -3649,7 +3743,8 @@ textarea {
         margin: calc(var(--pad-unit, 0.15rem) * 2.25) 0;
     }
 
-    main > div {
+    main > div,
+    main > section {
         padding: calc(var(--pad-unit, 0.15rem) * 2.25);
     }
 
@@ -5299,7 +5394,7 @@ button {
 }
 
 /* Duration control centred on the axis line; the line passes behind it.
-   This is the one place to change a block's length: − / + steppers,
+   This is the one place to change a block's length: - / + steppers,
    drag up/down to scrub, scroll wheel, arrow keys, type-in on focus. */
 .focus-axis-dur {
     width: calc(var(--focus-axis-x) * 2);
@@ -5466,4 +5561,811 @@ button {
 
 .focus-add-btn {
     flex: 1;
+}
+
+/* ---------------------------------------------------------------------------
+   Time-scales sidebar rail (vertical cards, readable when collapsed)
+   ---------------------------------------------------------------------------
+   A fine rail cell on the LEFT of the two-column layout (tasks and agenda
+   keep their original two columns to its right). It stays fairly slim, but
+   the FULL vertical card is readable even collapsed: name, duration badge,
+   streak flame, ONE progress ring per row, stats, edit. Hovering/focusing
+   the rail (or tapping a ring on touch) grows it to ~19rem over the tasks
+   column and the rings uncoil into detailed bars; tasks/agenda never shift.
+   Nothing is `visibility`-hidden any more: hiding rows removed their layout
+   boxes, which looked empty and broke the scroll height, so every row now
+   stays in flow at a readable size and the rail itself scrolls instead.
+
+   Widths: collapsed ~6.5rem (main's left column, below) sized to the ring
+   diameter plus label room; expanded ~19rem over tasks, animated. */
+
+/* -- Rail cell --------------------------------------------------------------
+   One grid cell spanning both rows on the far left (tasks and agenda stay
+   the two columns to its right). Sticky so the "+" and every scale card stay
+   reachable while scrolling tasks/agenda; scrolls internally when the cards
+   run past the viewport height. */
+#root-time-scales {
+    grid-area: time-scale;
+    --rail-collapsed: 6.5rem;
+    --rail-expanded: 19rem;
+    position: sticky;
+    top: 0.5rem;
+    z-index: 5;
+    align-self: start;
+    width: var(--rail-collapsed);
+    /* Fixed height: the rail must never grow/shrink as a card expands —
+       its height (and everything after it) stays put during the morph. */
+    height: calc(100dvh - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: calc(var(--pad-unit, 0.15rem) * 2.5);
+    padding: calc(var(--pad-unit, 0.15rem) * 2.5) calc(var(--pad-unit, 0.15rem) * 1.75);
+    box-sizing: border-box;
+    overflow-y: auto;
+    overflow-x: hidden;
+    /* The rail keeps its panel chrome at every width so the collapsed stack
+       reads as a proper sidebar, not a floating sliver over the page. */
+    background: var(--background2);
+    border: var(--border-standard);
+    border-radius: var(--radius-xl);
+    box-shadow: 2px 0 10px rgba(15, 23, 42, 0.12);
+    /* Width animates both ways (grow on hover, shrink back on leave) so the
+       return to the default collapsed layout is a smooth animation. */
+    transition: width 0.45s cubic-bezier(0.3, 0.9, 0.3, 1), box-shadow 0.45s ease;
+}
+
+/* Width is driven per-card by JS (progress-morph.js `morphRail`): hovering
+   ANYWHERE on the rail no longer widens it. Only the hovered/focused/
+   clicked scale expands, and the rail grows just to that card's widest
+   element (`--rail-active-width`, measured in JS). `.rail-open` (touch
+   taps) still grows it to the default expanded width.
+   Note: do NOT re-add `:hover` width here — the inline `width` set by JS
+   must win, and a CSS :hover rule would fight it. */
+#root-time-scales.rail-open {
+    width: var(--rail-expanded);
+    box-shadow: 4px 0 18px rgba(15, 23, 42, 0.28);
+}
+#root-time-scales.rail-card-active {
+    box-shadow: 4px 0 18px rgba(15, 23, 42, 0.28);
+}
+
+/* Settle guard (progress-morph.js `morphRail` close): while the class is
+   on, no transitions can fire — the settle commits the final width, flips
+   the layout, releases every pin and redraws the labels in one
+   synchronous block. Any transition that did fire would paint an
+   intermediate label position for a frame (the end-of-collapse flicker). */
+#root-time-scales.rail-settling, #root-time-scales.rail-settling * {
+    transition: none !important;
+}
+
+/* Legacy selectors kept for the JS/test hooks. The heading wraps to two
+   lines at the collapsed rail width ("Time Scales" on one line when the
+   rail widens to show a card) — pin it to its two-line height so widening
+   or narrowing the rail can never shrink/grow it and shift everything
+   below it (the "+" button, then every card). It also stays put at its
+   COLLAPSED x while a scale is hovered: the box is only as wide as the
+   collapsed rail (left-aligned), so the centred text never slides right
+   just because the rail widened for a card below it. */
+/* Desktop: the head wrapper is transparent to layout (`display: contents`), so the heading and the "+" keep their exact rail positions. Only the mobile block below turns it into a real row. */
+#root-time-scales .time-scales-rail-head {
+    display: contents;
+}
+#root-time-scales .time-scales-rail-heading {
+    margin: 0;
+    text-align: center;
+    align-self: flex-start;
+    width: var(--rail-collapsed, 6.5rem);
+    max-width: 100%;
+    box-sizing: border-box;
+    min-height: 2.93em; /* fallback: two lines at this heading's line-height */
+    min-height: 2lh;    /* exactly two of its own lines, either rail width */
+}
+#time-scale-list-container {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--pad-unit, 0.15rem) * 2.5);
+}
+#root-time-scales .time-scale-progress-section .progress-indicator-value { font-size: 0.62rem; }
+
+/* -- Round "+" add button ---------------------------------------------------
+   The button is the first card in the list container (its historic home, and
+   how the rail reads top-to-bottom: "+", then each vertical card). It lives
+   in the cards cell, so its selectors hang off #root-time-scales. */
+#root-time-scales .time-scale.time-scale-add-btn {
+    flex: 0 0 auto;
+    flex-shrink: 0;
+    /* The button element itself is a transparent, fixed-size shell. The
+       visible circle/pill is the inner .add-pill (below), centred inside
+       it - so hovering grows the pill SYMMETRICALLY about the button's
+       centre while the shell (and thus its collapsed-rail centre) never
+       moves. The shell is transparent and its padding absorbs the
+       pill's hover growth, keeping the pill clear of the cards below. */
+    /* Pinned at its collapsed-rail x. Centred only inside the COLLAPSED
+       rail: `width: var(--rail-collapsed)` + this fixed margin (half of
+       6.5rem - 2.3rem) keeps the circle at the same spot when a hovered
+       scale below widens the rail - the old `align-self: center` /
+       auto margins re-centred it in the widened rail and dragged it
+       sideways. When the button itself expands into the pill, its left
+       edge stays put too (it grows rightwards from the same x). */
+    align-self: flex-start;
+    justify-self: start;
+    margin-left: calc(var(--pad-unit, 0.15rem) * 14);
+    margin-right: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    /* Centred in the rail's CONTENT box - see the hover rule below. */
+    /* Fixed shell size in both states (the visible pill inside does the
+       growing). A fixed width - not auto/max-width - so neither the
+       shell nor anything after it in the column ever moves when the
+       pill expands. */
+    width: 2.3rem;
+    height: 2.3rem;
+    min-width: 2.3rem;
+    max-width: 2.3rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    font-size: 1.4rem;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    /* One permanent flex row (was: grid at rest flipping to flex on
+       hover — display flips can't transition, so the expansion jumped).
+       The "+" and the label are laid out identically in both states;
+       the label's `max-width`/`opacity` crossfade below does the
+       expand/collapse, and the button's width animates with it. */
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    /* The shell is a flex item of the list container and a flex parent
+       of the pill. Flex items shrink to their container by default -
+       `flex-shrink: 0` on the pill (below) is what stops the shell's
+       fixed 2.3rem box squeezing the pill back to a circle. */
+    gap: 0; /* overrides the .time-scale card gap, which would offset the "+" in the collapsed circle */
+    /* No overflow:hidden - the pill is allowed to paint outside the
+       shell's box (that is what makes the growth symmetrical). */
+    transition: background-color 0.2s ease;
+}
+
+#root-time-scales .time-scale.time-scale-add-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* While the BUTTON itself is hovered/focused, centre it in the widened
+   rail so the symmetrically expanding pill has room on BOTH sides (the
+   rail's fit-content width is driven by the visible pill + margin, so
+   this centres the shell - and therefore the pill - in the rail).
+   When a scale below is hovered instead, this rule does not match and
+   the button stays pinned at its fixed margin (previous rule). */
+#root-time-scales .time-scale.time-scale-add-btn:hover,
+#root-time-scales .time-scale.time-scale-add-btn:focus-visible {
+    align-self: flex-start;
+    justify-self: start;
+}
+
+/* The visible circle/pill: a flex row centred in the fixed shell, so it
+   starts as the resting 2.3rem circle and grows symmetrically (left AND
+   right) into the labelled pill on hover. `max-width` (not width)
+   drives the growth - it interpolates both ways, so the expansion and
+   the shrink on leave both glide. Horizontal padding only: height
+   stays locked at 2.3rem, so the pill never grows taller. */
+#root-time-scales .time-scale.time-scale-add-btn .add-pill {
+    flex: 0 0 auto; /* never shrink into the shell's fixed box - the pill overflows it symmetrically */
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    /* border-box + min-width: at rest the content is just "+", so
+       without a floor the pill would collapse to a narrow oval
+       instead of the resting circle. */
+    box-sizing: border-box;
+    width: auto;
+    min-width: 2.3rem;
+    max-width: 2.3rem;
+    height: 2.3rem;
+    min-height: 2.3rem;
+    max-height: 2.3rem;
+    padding: 0;
+    border: var(--border-standard);
+    border-radius: 50%;
+    background: var(--primary);
+    overflow: hidden;
+    transition: max-width 0.45s cubic-bezier(0.3, 0.9, 0.3, 1), padding 0.45s cubic-bezier(0.3, 0.9, 0.3, 1),
+      border-radius 0.45s cubic-bezier(0.3, 0.9, 0.3, 1), background-color 0.2s ease;
+}
+
+#root-time-scales .time-scale.time-scale-add-btn:hover .add-pill,
+#root-time-scales .time-scale.time-scale-add-btn:focus-visible .add-pill {
+    width: auto;
+    max-width: 7rem;
+    height: 2.3rem;
+    min-height: 2.3rem;
+    max-height: 2.3rem;
+    border-radius: 999px;
+    padding: 0 calc(var(--pad-unit, 0.15rem) * 3);
+    box-sizing: border-box;
+}
+
+/* The "+" glyph: big and perfectly centered in the round button by
+   default; it only shrinks when the BUTTON itself is hovered/focused —
+   hovering elsewhere in the rail must not expand it. `transform` is used
+   (not `font-size`, which jumps) so the shrink glides smoothly. */
+#root-time-scales .time-scale.time-scale-add-btn .add-plus {
+    display: block;
+    flex: 0 0 auto;
+    font-size: 1.9rem;
+    font-weight: 700;
+    line-height: 1;
+    transform: translateY(-0.06em) scale(1);
+    transition: transform 0.45s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+
+#root-time-scales .time-scale.time-scale-add-btn:hover .add-plus,
+#root-time-scales .time-scale.time-scale-add-btn:focus-visible .add-plus {
+    /* 1.9rem at scale 1 → ~1.15rem at scale(0.605), matching the old size. */
+    transform: translateY(-0.06em) scale(0.605);
+}
+
+/* The add button's text label: present in the layout at all times, but
+   collapsed to zero width and transparent at rest; on hover/focus the
+   `max-width` opens it out while the opacity crossfades — both
+   transitioned, so the pill grows smoothly instead of popping in via
+   `display: none`. `overflow: hidden` on the label keeps the text from
+   spilling while the width is animating. */
+#root-time-scales .time-scale.time-scale-add-btn .add-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin-left: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 0;
+    opacity: 0;
+    transition: max-width 0.45s cubic-bezier(0.3, 0.9, 0.3, 1), margin-left 0.45s cubic-bezier(0.3, 0.9, 0.3, 1),
+      opacity 0.25s ease;
+}
+
+#root-time-scales .time-scale.time-scale-add-btn:hover .add-label,
+#root-time-scales .time-scale.time-scale-add-btn:focus-visible .add-label {
+    max-width: 12rem;
+    margin-left: calc(var(--pad-unit, 0.15rem) * 2);
+    opacity: 1;
+}
+
+/* Only hovering the button itself turns the round "+" into a labelled
+   pill — never the whole rail. Matches the short `+ New` button the
+   app had before the rail. While (and only while) the "+" itself is
+   hovered/focused, the rail fits the expanded pill — the collapsed rail
+   is too narrow for the full label and `overflow-x: hidden` would clip
+   it. The rail's own `width` transition (0.45s) animates the fit, and
+   the pill's width/padding/border-radius animate on the same clock, so
+   rail and button grow together instead of snapping. Title and cards
+   stay pinned at their collapsed x; only this button expands. The pill
+   stays horizontally centred in the widened rail (auto margins). */
+#root-time-scales:has(.time-scale.time-scale-add-btn:hover),
+#root-time-scales:has(.time-scale.time-scale-add-btn:focus-visible) {
+    /* Fit the symmetrically expanded pill (plus the shell's fixed
+       margin + the rail extras). The pill overflows its shell, so
+       max-content alone would under-size the rail on the left - add
+       the one-sided overhang: (pill natural width - shell) / 2, via
+       the pill's own width minus the shell's 2.3rem. */
+    /* Fixed width that fits the fully expanded pill (141.5px ≈ 8.85rem)
+       plus the rail's horizontal padding (2 × pad-unit × 1.75).
+       Sized for the short "+ New" label (~5.6rem pill).
+       fit-content alone under-sizes: it measures the shell (2.3rem),
+       not the pill overflowing it, and the 104px heading/cards cap it.
+       The rail's 0.45s width transition animates to this on the same
+       clock as the pill's max-width growth. */
+    /* The short "+ New" pill (~4.2rem) already fits the collapsed
+       rail, so keep the rail at its collapsed width - only the
+       shell re-centres (hover rule above) for symmetric growth. */
+    width: var(--rail-collapsed);
+    overflow-x: visible; /* the pill overflows its shell symmetrically */
+    /* Extra room for the pill's left overhang (it paints outside the
+       shell, past the rail's content edge). Padding is added to the
+       fit-content box, which calc() cannot do with fit-content. */
+    padding-left: calc(var(--pad-unit, 0.15rem) * 1.75);
+}
+/* While the pill is expanded the rail must not shrink the card column.
+   The pill paints outside its shell, so the rail's own box stays the
+   fit-content one; this only stops the list container (a flex column
+   child) from clipping the overhang on the left. */
+#root-time-scales:has(.time-scale.time-scale-add-btn:hover) #time-scale-list-container,
+#root-time-scales:has(.time-scale.time-scale-add-btn:focus-visible) #time-scale-list-container {
+    overflow: visible;
+}
+
+
+/* -- Vertical scale cards ----------------------------------------------------
+   Every child of the rail card is its own full-width row, stacked in order:
+   name ? period ? streak flame ? Tasks ring ? Pace ring ? Needed-pace ring ?
+   Free-time ring ? Time ring ? stats ? edit. One thing per row, always. */
+#root-time-scales .time-scale {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+    margin: 0;
+    padding: calc(var(--pad-unit, 0.15rem) * 2) calc(var(--pad-unit, 0.15rem) * 1.25);
+    /* NOT overflow:hidden — that clipped the translated ring labels and,
+       together with the fixed 3.4rem header height below, squashed every
+       card to a sliver. The header's own h3/period ellipsis still applies. */
+    overflow: visible;
+    text-align: center;
+    /* Non-hovered scales keep the collapsed rail width even while another
+       card has widened the rail: they must NOT stretch full-width with it
+       (align-self: stretch in the flex column would do exactly that).
+       Left-aligned so a collapsed card stays put at the rail's edge (and
+       at the same x) whether the rail is narrow or widened by a sibling.
+       Scoped to real scale cards ([data-scale-id]) — the "+" add button
+       also carries `.time-scale` but must keep its own round 2.3rem size. */
+    align-self: flex-start;
+    box-sizing: border-box;
+    min-width: 0;
+}
+#root-time-scales .time-scale[data-scale-id] {
+    width: var(--rail-collapsed, 6.5rem);
+    max-width: 100%;
+}
+/* Touch-open stretch applies to scale cards only: the "+" keeps its
+   collapsed position (its own hover pill handles button hover), and the
+   heading rule above already caps it at collapsed width. */
+#root-time-scales .time-scale.rail-card-expanded,
+#root-time-scales.rail-open .time-scale[data-scale-id] {
+    align-self: stretch;
+    width: auto;
+}
+
+/* The header wrapper becomes a vertical stack too (it holds the rows).
+   `height: auto` defeats the base `.time-scale-header { height: 3.4rem }`
+   rule, which was the real culprit: the whole stack tried to fit in 3.4rem. */
+#root-time-scales .time-scale-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: calc(var(--pad-unit, 0.15rem) * 1.5);
+    height: auto;
+    min-height: 0;
+    width: 100%;
+}
+
+#root-time-scales .time-scale-header > h3 { margin: 0; text-align: center; }
+
+#root-time-scales .time-scale-period {
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 1);
+}
+
+#root-time-scales .streak-badge {
+    transform-origin: center center;
+    margin: 0 auto;
+}
+
+#root-time-scales .stats-icon,
+#root-time-scales .edit-icon {
+    align-self: center;
+    line-height: 1;
+}
+
+/* Collapsed: stats (📊) and edit/settings (⚙) stay out of the slim stack —
+   they fade in only on the expanded card. `visibility` (not `display`)
+   keeps their layout boxes so the card height doesn't jump when they
+   appear. Only the ACTIVE card shows them; hovering the rail elsewhere
+   must not reveal them on every card. */
+#root-time-scales:not(.rail-open) .time-scale:not(.rail-card-expanded) .stats-icon,
+#root-time-scales:not(.rail-open) .time-scale:not(.rail-card-expanded) .edit-icon {
+    visibility: hidden;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* Progress section: one ring per row, centered and stacked vertically.
+   `display: contents` lets the morph JS's section selectors still match
+   while the blocks themselves flow as individual rows. */
+#root-time-scales .time-scale-progress-section {
+    display: contents;
+}
+
+#root-time-scales .time-scale-progress-block {
+    justify-self: center;
+    /* Each collapsed row is ring + its label on its OWN line underneath.
+       The block's inner grid is `0 [label] 2.25rem [ring] 0` and the label
+       used to be translated down onto the ring's bottom edge, spilling into
+       the next row below it. The label offset is now 0 (below), so the row
+       is simply ring row + label row, no overlap. */
+    height: calc(var(--ring-size, 2rem) + 1.1rem);
+}
+
+/* Collapsed ring size: big enough to read the percent, small enough that
+   five stacked rings + flame fit the rail's scroll height. The morph JS
+   reads `--circle-size` to fit the percent label, so this also drives the
+   label size. */
+#root-time-scales .time-scale-progress-bar {
+    --circle-size: 2rem;
+}
+
+/* Collapsed: the label sits in its own grid row under the ring — no
+   downward translation, so it can never overlap the row below. (The morph
+   JS animates `--label-offset` between ring and bar states; pinning it to
+   0 here keeps the collapsed stack clean in both states.) */
+#root-time-scales .time-scale-progress-meta {
+    --label-offset: 0rem;
+    transform: translateY(var(--label-offset, 0rem));
+}
+
+/* Expanded progress (hover/click on a ring): only the hovered/clicked ring
+   expands into a bar — the same ring stroke uncoils via the morph JS (`--t`),
+   so the animation comes from progress-morph.js. The bar takes its full row
+   width but KEEPS the collapsed row height (ring + its label line), so
+   nothing below it moves. */
+#root-time-scales .time-scale-progress-section .time-scale-progress-block.expanded {
+    width: 100%;
+    height: calc(var(--ring-size, 2rem) + 1.1rem);
+}
+
+/* -- Expanded card: back to the ORIGINAL (pre-rail) horizontal layout -----
+   ONLY the hovered/focused/clicked scale (`.rail-card-expanded`, set by the
+   morph JS) returns to its original horizontal row: name · period ·
+   streak flame · progress · stats · edit. Every other scale keeps the
+   collapsed vertical single-column stack. Once this card's rings are
+   expanded into bars, the progress section drops onto its own full-width
+   line below that row (order 10, as the base expanded rules intend) with
+   each bar at the collapsed row height, so the card height stays put.
+   Stats/edit reappear in flow (they were visibility-clipped while
+   collapsed). The same rules apply to a hidden measuring clone and,
+   on touch, to every card while the rail is tapped open (`.rail-open`). */
+#root-time-scales .time-scale.rail-card-expanded,
+#root-time-scales.rail-open .time-scale {
+    display: block;
+    padding: calc(var(--pad-unit, 0.15rem) * 3.25);
+    /* No vertical margin in the rail: the collapsed card has none, and any
+       margin here would move the card down (and the following cards with
+       it) the moment it expands. The flex gap between cards already gives
+       the spacing. */
+    margin: 0;
+    /* Clipped, so a morphing bar/coil can never sweep outside the card
+       over the page while the rail narrows (the rail itself already clips
+       x, but the card edge is the boundary users read). Settled content
+       fits inside by construction, so this changes nothing at rest. */
+    overflow: hidden;
+    text-align: left;
+}
+
+#root-time-scales .time-scale.rail-card-expanded .time-scale-header,
+#root-time-scales.rail-open .time-scale-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: calc(var(--pad-unit, 0.15rem) * 2.25);
+    row-gap: calc(var(--pad-unit, 0.15rem) * 1.75);
+    height: auto;
+    min-height: 0;
+    width: 100%;
+}
+
+#root-time-scales .time-scale.rail-card-expanded .time-scale-header > h3,
+#root-time-scales.rail-open .time-scale-header > h3 {
+    text-align: left;
+}
+
+#root-time-scales .time-scale.rail-card-expanded .time-scale-period,
+#root-time-scales.rail-open .time-scale-period {
+    flex-direction: row;
+    align-items: center;
+    gap: calc(var(--pad-unit, 0.15rem) * 3);
+}
+
+#root-time-scales .time-scale.rail-card-expanded .streak-badge,
+#root-time-scales.rail-open .streak-badge {
+    transform-origin: left center;
+    margin: 0;
+}
+
+/* Stats/edit reappear in the header row (they were clipped while collapsed). */
+#root-time-scales .time-scale.rail-card-expanded .stats-icon,
+#root-time-scales .time-scale.rail-card-expanded .edit-icon,
+#root-time-scales.rail-open .stats-icon,
+#root-time-scales.rail-open .edit-icon {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    visibility: visible;
+    align-self: center;
+}
+
+/* Progress at the expanded width: the section is a real box again (not
+   `display: contents`) holding the rings in the original grid. */
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section,
+#root-time-scales.rail-open .time-scale-progress-section {
+    display: grid;
+    grid-template-columns: repeat(3, 3.4rem);
+    grid-auto-rows: 3.4rem;
+    justify-content: start;
+    align-content: start;
+    gap: calc(var(--pad-unit, 0.15rem) * 2);
+    flex: 0 0 auto;
+    margin-left: auto;
+    margin-right: auto;
+    width: max-content;
+    max-width: 100%;
+}
+
+/* Hovering a time scale turns ALL of its rings into bars: the section
+   wraps onto its own full-width line below the header row, and every
+   block takes that full width at the collapsed row height, so nothing
+   below the card moves. The bar itself starts centred in that same row
+   (where its circle was) and uncoils to full width — the morph JS
+   interpolates from the captured circle box, so the row height never
+   changes and the animation visibly starts at the circle. These rules
+   out-specify the base section rules that key off `:has(> .expanded)`
+   (full-width section, 4.5rem rows) for the whole group. */
+/* Specificity note: these MUST out-rank the expanded-card grid rule above
+   (`#root-time-scales .time-scale.rail-card-expanded
+   .time-scale-progress-section`, specificity 1-3-0 — three classes). The
+   `:has(> .expanded)` argument adds a fourth class, so prefixing with
+   `.time-scale.rail-card-expanded` (or `.rail-open` on the rail) wins and
+   the bars go back to one full-width row each instead of 3 squeezed
+   columns in a grid cell. */
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section:has(> .expanded),
+#root-time-scales.rail-open .time-scale-progress-section:has(> .expanded) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex-basis: 100%;
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0;
+    margin-right: 0;
+    order: 10;
+}
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section:has(> .expanded) .time-scale-progress-block,
+#root-time-scales.rail-open .time-scale-progress-section:has(> .expanded) .time-scale-progress-block {
+    width: 100%;
+    height: calc(var(--ring-size, 2rem) + 1.1rem);
+}
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section:has(> .expanded) .time-scale-progress-bar,
+#root-time-scales.rail-open .time-scale-progress-section:has(> .expanded) .time-scale-progress-bar {
+    width: 100%;
+    height: 1.4rem;
+}
+#root-time-scales .time-scale.rail-card-expanded .time-scale-header:has(> .time-scale-progress-section > .expanded),
+#root-time-scales.rail-open .time-scale-header:has(> .time-scale-progress-section > .expanded) {
+    flex-wrap: wrap;
+}
+
+/* Compact bar content inside the collapsed-height row. The expanded block
+   is a grid whose rows are 0 / 2.25rem / 0, and the base expanded rules
+   grow them to 1.1rem / 1.4rem / 1.1rem + gap — at the default 16px root
+   that totals 3.6rem + gaps, taller than the collapsed 3.1rem row, so the
+   detail line spilled onto the sibling ring row. Shrink the rows and gap
+   to fit exactly a label line, the 1.4rem bar, and a detail line inside
+   the collapsed height. */
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section:has(> .expanded)
+    .time-scale-progress-block.expanded .time-scale-progress-expanded-content,
+#root-time-scales.rail-open .time-scale-progress-section:has(> .expanded)
+    .time-scale-progress-block.expanded .time-scale-progress-expanded-content {
+    grid-template-rows: 0.8rem 1.4rem 0.8rem;
+    gap: calc(var(--pad-unit, 0.15rem) * 0.33);
+    align-content: center;
+    height: 100%;
+}
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section:has(> .expanded)
+    .time-scale-progress-block.expanded .time-scale-progress-meta,
+#root-time-scales.rail-open .time-scale-progress-section:has(> .expanded)
+    .time-scale-progress-block.expanded .time-scale-progress-meta {
+    height: 0.8rem;
+    line-height: 0.8rem;
+    font-size: 0.62rem;
+    overflow: visible;
+}
+#root-time-scales .time-scale.rail-card-expanded .time-scale-progress-section:has(> .expanded)
+    .time-scale-progress-block.expanded .time-scale-progress-expanded,
+#root-time-scales.rail-open .time-scale-progress-section:has(> .expanded)
+    .time-scale-progress-block.expanded .time-scale-progress-expanded {
+    height: 0.8rem;
+    line-height: 0.8rem;
+    font-size: 0.62rem;
+    overflow: visible;
+}
+
+/* Ring labels keep their own-line position at every width (see the
+   collapsed pin above); the morph JS still animates `--label-offset`
+   between ring and bar, but in the rail the collapsed row height is kept,
+   so the label never moves onto the row below. */
+
+/* Collapsed rail: the full stack stays readable (see the header note) —
+   every ring row is shown, just at the compact collapsed size. Only the
+   expanded detail text (`.time-scale-progress-expanded`, shown when a ring
+   is clicked/hovered into its bar) stays hidden until then; the morph JS
+   drives its visibility via `--t`, so no hiding rules are needed here. */
+
+/* Collapsed name/period rows: readable, but elongated text ellipsizes
+   instead of stretching the slim rail (the base header rules already do
+   this; pin it here so the vertical stack can't overflow sideways). */
+#root-time-scales .time-scale-header > h3,
+#root-time-scales .time-scale-header > .time-scale-period {
+    max-width: 100%;
+    min-width: 0;
+}
+
+#root-time-scales .time-scale.rail-card-expanded {
+    /* The active card may be wider than the collapsed rail; allow it to
+       be measured and laid out at its natural expanded width. */
+    min-width: 0;
+}
+
+/* -- Reduced motion --------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+    #root-time-scales { transition: none; }
+    #root-time-scales .time-scale.time-scale-add-btn { transition: none; }
+}
+
+/* -- Small screens: pre-rail look restored ------------------------------
+   At phone widths the time scales look EXACTLY as they did before the
+   desktop rail redesign (i.e. as at HEAD~1): a plain full-width panel,
+   the plain "Time Scales" heading, the full-width "+ New Time Scale"
+   card, and cards starting collapsed with small rings in their header
+   rows (wrapping per the original 768px/600px rules above). Every rail
+   rule is neutralised here, in every state (incl. a stray `.rail-open`
+   or synthesized hover from a tap), so the original responsive rules
+   win exactly as they did. Desktop keeps the full rail. */
+@media (max-width: 768px) {
+    /* Rail shell becomes the plain panel it was before the rail: static,
+       full width, normal height/content flow, no sticky/scroll/width
+       animation, no rail gap/padding (the `main > section` panel rules
+       above supply padding exactly as they did for the old div). */
+    #root-time-scales,
+    #root-time-scales:hover,
+    #root-time-scales:focus-within,
+    #root-time-scales.rail-open,
+    #root-time-scales.rail-card-active {
+        --rail-collapsed: auto;
+        --rail-expanded: auto;
+        position: static;
+        top: auto;
+        z-index: auto;
+        align-self: auto;
+        width: 100%;
+        max-width: 100%;
+        height: auto;
+        max-height: none;
+        min-height: 0;
+        display: block;
+        gap: normal;
+        /* Original panel padding (the compact `main > section` rule that
+           supplied it for the old div) - the rail's own padding is undone. */
+        padding: calc(var(--pad-unit, 0.15rem) * 3.25);
+        overflow: visible;
+        box-shadow: none;
+        transition: none;
+    }
+    /* No rail head wrapper on phones (plain <h3>), no pill - belt and
+       braces in case a desktop-rendered node lingers across a resize. */
+    #root-time-scales .time-scales-rail-head { display: contents; }
+    #root-time-scales .time-scales-rail-heading {
+        width: auto;
+        min-height: 0;
+        max-height: none;
+        text-align: left;
+        align-self: auto;
+        margin: 0;
+    }
+    #time-scale-list-container { display: block; }
+    /* Cards back to the base horizontal form, collapsed rings and all,
+       in every state: undo the always-on vertical stack, the collapsed
+       icon clipping and the forced expanded widths. The pre-rail base
+       rules (`.time-scale`, `.time-scale-header`, the 600px grid) then
+       lay the card out exactly as they did before. */
+    #root-time-scales .time-scale,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        height: auto;
+        min-height: 0;
+        margin: calc(var(--pad-unit, 0.15rem) * 1.75) 0;
+        padding: calc(var(--pad-unit, 0.15rem) * 3.25);
+        overflow: visible;
+        text-align: left;
+        box-sizing: border-box;
+    }
+    #root-time-scales .time-scale,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale {
+        gap: normal;
+    }
+    #root-time-scales .time-scale-header,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale-header {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        /* Height back to auto: the base rule pins 3.4rem, the expanded
+           (tap) form grows it - the pre-rail behaviour. */
+        height: auto;
+        min-height: 0;
+        width: auto;
+        margin-left: 0;
+        margin-right: 0;
+    }
+    #root-time-scales .time-scale-header > h3 { text-align: left; }
+    #root-time-scales .time-scale-period,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale-period {
+        flex-direction: row;
+    }
+    /* Stats/settings always present on phones - undo the collapsed
+       clipping in EVERY state (the desktop `:not(...)` selector carries
+       more classes, so these `:not` forms are repeated to out-rank it). */
+    #root-time-scales .stats-icon,
+    #root-time-scales .edit-icon,
+    #root-time-scales:not(:hover):not(:focus-within):not(.rail-open) .stats-icon,
+    #root-time-scales:not(:hover):not(:focus-within):not(.rail-open) .edit-icon,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .stats-icon,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .edit-icon,
+    #root-time-scales:not(.rail-open) .time-scale:not(.rail-card-expanded) .stats-icon,
+    #root-time-scales:not(.rail-open) .time-scale:not(.rail-card-expanded) .edit-icon,
+    #root-time-scales .time-scale:not(.rail-card-expanded) .stats-icon,
+    #root-time-scales .time-scale:not(.rail-card-expanded) .edit-icon {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
+        white-space: normal;
+        visibility: visible;
+        align-self: center;
+    }
+    /* Progress section back to the pre-rail base grid: small ring cells
+       on one line when collapsed, one column when a tap expands a group
+       (the `:has(> .expanded)` / `.hover-expanded` rules above are the
+       originals - they apply unchanged once the rail forms are undone). */
+    #root-time-scales .time-scale-progress-section,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale-progress-section {
+        display: grid;
+        width: auto;
+        max-width: none;
+        flex-basis: auto;
+        order: 0;
+        margin-left: 0;
+        margin-right: 0;
+    }
+    #root-time-scales .time-scale-progress-block,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale-progress-block {
+        justify-self: auto;
+        width: auto;
+        height: auto;
+    }
+    #root-time-scales .time-scale-progress-section .time-scale-progress-bar {
+        width: auto;
+        height: auto;
+    }
+    /* The pre-rail create card keeps its base card look: undo the rail
+       add-button shell constraints if a pill node ever lingers here. */
+    #root-time-scales .time-scale-add-btn,
+    #root-time-scales:is(:hover, :focus-within, .rail-open) .time-scale-add-btn {
+        display: block;
+        width: 100%;
+        max-width: none;
+        height: auto;
+        min-height: 0;
+        margin-left: 0;
+        margin-right: 0;
+    }
 }

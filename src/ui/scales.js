@@ -132,13 +132,42 @@ export function renderTimeScales() {
   if (checkTimeScaleDone()) return;
   const container = document.getElementById("root-time-scales");
   if (!container) return;
+  // Touch devices have no hover: tapping a mini ring toggles the rail open
+  // (all cards in their horizontal rows), and tapping anywhere else on the
+  // page closes it again. Mouse users never get `.rail-open` — their
+  // per-card expansion is handled by the morph JS hover handlers.
+  if (!container._railToggleWired) {
+    container._railToggleWired = true;
+    container.addEventListener("click", (event) => {
+      // Mouse presses must not toggle anything (rail cards expand on
+      // hover only) - this `.rail-open` path exists for touch taps.
+      // On narrow screens the scales are a permanently expanded stack,
+      // never a rail, so a tap there must not toggle rail state either:
+      // the desktop collapsed rules keyed off that state hid the
+      // stats/settings icons across every card and shifted the stack.
+      let narrow = false;
+      try { narrow = matchMedia("(max-width: 768px)").matches; } catch { /* desktop */ }
+      if (!narrow && event.pointerType === "touch" && event.target.closest?.(".time-scale-progress-block")) {
+        container.classList.toggle("rail-open");
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (!event.target.closest?.("#root-time-scales")) container.classList.remove("rail-open");
+    });
+  }
   const statistics = statisticsMap();
 
+  // Phone widths render the pre-last-commit (pre-rail) scales markup;
+  // desktop renders the rail head + pill. Cards start collapsed either
+  // way unless the user has expanded that group.
+  let mobileExpanded = false;
+  try { mobileExpanded = matchMedia("(max-width: 768px)").matches; } catch { /* desktop */ }
   const renderProgressBlocks = (scaleId) => {
     const progressKey = timeScaleProgressGroupKey(scaleId);
     const groupExpanded = expandedProgressGroups.has(progressKey);
     const hoverOnly = hoverOnlyProgressGroups.has(progressKey);
-    const itemExpanded = groupExpanded && !hoverOnly;
+    const railHoverOpen = hoverOnly && !mobileExpanded;
+    const itemExpanded = groupExpanded && (!hoverOnly || railHoverOpen);
     return PROGRESS_BLOCKS.map(({ label, detail = false, fillClass = "" }) => `
       <button type="button" class="time-scale-progress-block${detail ? " detail" : ""}${itemExpanded ? " expanded" : ""}" data-progress-label="${escapeHtml(label)}" ${detail && !app.isTimeScaleDetailsVisible ? 'style="display: none;"' : ""} aria-expanded="${groupExpanded}">
         <span class="time-scale-progress-expanded-content">
@@ -160,11 +189,7 @@ export function renderTimeScales() {
       </button>`).join("");
   };
 
-  container.innerHTML = `
-    <h3>Time Scales</h3>
-    <div id="time-scale-list-container">
-      <div class="time-scale" data-action="create" style="text-align: center; cursor: pointer;">+ New Time Scale</div>
-      ${sortedScales().map((scale) => {
+  const cardsHtml = sortedScales().map((scale) => {
         const streakCount = getTimeScaleStreak(scale.id, statistics);
         const totals = scaleTotals(scale.id);
         const isCompleted = totals.goal > 0 && totals.elapsed >= totals.goal;
@@ -181,7 +206,7 @@ export function renderTimeScales() {
           ? startDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
           : `${startDateLabel} – ${endDateLabel}`;
         return `
-          <div class="time-scale" data-scale-id="${escapeHtml(scale.id)}">
+          <div class="time-scale${hoverOnlyProgressGroups.has(timeScaleProgressGroupKey(scale.id)) && !mobileExpanded ? " rail-card-expanded" : ""}" data-scale-id="${escapeHtml(scale.id)}">
             <div class="time-scale-header" style="display: flex; align-items: center;">
               <h3 style="margin: 0;">${escapeHtml(scale.name)}</h3>
               <div class="time-scale-period">
@@ -201,7 +226,26 @@ export function renderTimeScales() {
               <div class="edit-icon" data-action="edit" style="cursor: pointer;">⚙</div>
             </div>
           </div>`;
-      }).join("")}
+      }).join("");
+
+  // On phone widths the scales render EXACTLY as before the desktop
+  // rail redesign (the pre-last-commit markup): plain heading, the
+  // full-width "+ New Time Scale" card first in the list, cards starting
+  // collapsed. Desktop keeps the rail head + round "+ New" pill.
+  container.innerHTML = mobileExpanded ? `
+    <h3>Time Scales</h3>
+    <div id="time-scale-list-container">
+      <div class="time-scale" data-action="create" style="text-align: center; cursor: pointer;">+ New Time Scale</div>
+      ${cardsHtml}
+    </div>` : `
+    <div class="time-scales-rail-head">
+      <h3 class="time-scales-rail-heading">Time Scales</h3>
+      <button type="button" class="time-scale time-scale-add-btn" data-action="create" aria-label="New">
+        <span class="add-pill"><span class="add-plus" aria-hidden="true">+</span><span class="add-label"> New</span></span>
+      </button>
+    </div>
+    <div id="time-scale-list-container">
+      ${cardsHtml}
     </div>`;
 
   attachProgressHover(container, ".time-scale-progress-section", ".time-scale-progress-section");
@@ -426,6 +470,11 @@ function updateTimeScalesRenderSync(agendaData = null) {
       try {
         color = getComputedStyle(fill).backgroundColor;
       } catch {}
+      // After a structural re-render mid-hover the card renders expanded
+      // (see renderTimeScales) but fresh bars start at _t=0; seed the
+      // morph position from the block state so the per-second refresh
+      // paints the open bar, not a ring, until the next hover flight.
+      if (block.classList.contains("expanded") && bar._t === undefined) bar._t = 1;
       updateProgressIndicator(bar, circlePercentage, color, indicatorLabel);
     });
 

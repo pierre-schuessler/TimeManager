@@ -207,9 +207,11 @@ export function renderTasks() {
     .join("");
 
   container.innerHTML = `
-    <h3>To-do List</h3>
+    <div class="tasks-head">
+      <h3 class="tasks-heading">To-do List</h3>
+      <button type="button" class="task-add-btn" data-action="create-task" aria-label="New task"><span class="add-pill"><span class="add-plus" aria-hidden="true">+</span><span class="add-label"> New</span></span></button>
+    </div>
     <div id="task-list-container">
-      <div class="task" data-action="create-task" style="text-align:center;cursor:pointer;">+ New Task</div>
       ${cards}
     </div>`;
 
@@ -355,6 +357,7 @@ export async function openEditTask(id, creation = false) {
     title: creation ? "Create Task" : "Edit Task",
     bodyHtml,
     submitLabel: creation ? "Create" : "Save Changes",
+    enterClassName: "mgr-modal-enter",
     extraButtonsHtml: extraButtons,
     onSubmit: async () => {
       const newName = document.getElementById("modal-taskName").value;
@@ -678,6 +681,7 @@ export async function openEditSubtaskModal(subtaskId, creation = false, knownTas
     title: creation ? "Create Subtask" : "Edit Subtask",
     bodyHtml,
     submitLabel: creation ? "Create" : "Save Changes",
+    enterClassName: "mgr-modal-enter",
     onSubmit: async () => {
       const name = document.getElementById("modal-subtaskName").value;
       const description = document.getElementById("modal-subtaskDescription").value;

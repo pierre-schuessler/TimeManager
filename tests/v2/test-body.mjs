@@ -1552,7 +1552,11 @@ check('time-scale indicator labels interpolate between their closed and open box
     includes(label.style.transform, 'translate(-10px, 0px)', 'label starts at its compact visual box');
     bar._t = 0.5;
     m.updateProgressIndicator(bar, 50, '');
-    includes(label.style.transform, 'translate(-40px, -30px)', 'label midpoint follows the bar between layout states');
+    // Labels travel on a delayed/clamped factor (`ease((t-0.15)/0.85)`)
+    // so they don't land on the still-wide coil mid-flight: at t=0.5
+    // the factor is ease(0.35/0.85)≈0.338 of the way (x 80→20 = 59.7,
+    // y 70→10 = 49.7 vs the natural box at 90,70 → -30.3px, -20.3px).
+    includes(label.style.transform, 'translate(-30.277689936380916px, -20.277689936380916px)', 'label midpoint lags the bar shape between layout states');
     bar._t = 1;
     m.updateProgressIndicator(bar, 50, '');
     includes(label.style.transform, 'translate(-70px, -60px)', 'label reaches its expanded visual box');
@@ -4943,7 +4947,7 @@ test('ui / boot rendering', 'signed-out boot shows "Save progress" + "Log in", D
     const scales = qa(doc, '.time-scale[data-scale-id]');
     eq(scales.length, 1);
     eq(scales[0].querySelector('h3').textContent, 'Daily');
-    assert.ok(doc.getElementById('root-tasks').textContent.includes('+ New Task'));
+    assert.ok(doc.getElementById('root-tasks').textContent.includes('+ New') && doc.querySelector('.task-add-btn .add-label')?.textContent.includes('New'));
     eq(qa(doc, '.agenda-cell').length, 288, 'minimum three days x 96 quarter-hour slots');
   });
 });
@@ -5436,8 +5440,8 @@ const cardOf = (h, id) => taskCards(h).find((c) => c.dataset.taskId === id);
 /** Create a task through the '+ New Task' modal, like a user. */
 async function uiCreateTask(h, { name = 'Study', isHabit = false, sessionDuration, scales = {} } = {}) {
   const doc = h.document;
-  const newTaskCard = qa(doc, '#task-list-container > .task').find((el) => el.textContent.includes('+ New Task'));
-  ok(newTaskCard, '+ New Task card present');
+  const newTaskCard = qa(doc, '.task-add-btn').find((el) => el.textContent.includes('+ New'));
+  ok(newTaskCard, '+ New Task button present');
   click(newTaskCard);
   await h.settle(2);
   const scaleIds = qa(doc, '.time-scale[data-scale-id]').map((el) => el.dataset.scaleId);
@@ -5878,7 +5882,7 @@ test('e2e / tasks', 'creating a habit task stores sessions, target and computed 
 
 test('e2e / tasks', 'submitting an empty task name alerts and stores nothing', async () => { await ensureThemeMods();
   await withApp({}, async (h) => {
-    click(qa(h.document, '#task-list-container > .task').find((el) => el.textContent.includes('+ New Task')));
+    click(qa(h.document, '.task-add-btn').find((el) => el.textContent.includes('+ New')));
     await h.settle(2);
     h.document.getElementById('modal-taskName').value = '';
     click(h.document.getElementById('btn-submit'));
@@ -5971,8 +5975,8 @@ __section('e2e / time scales');
 test('e2e / time scales', 'adding a scale backfills every task with a default entry', async () => {
   const habit = mkTask('t2', 'Habit', 0, 1800, { isHabit: true, sessionDuration: 1800 });
   await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'Std'), t2: habit } }) }, async (h) => {
-    const addCard = qa(h.document, '#time-scale-list-container > .time-scale')
-      .find((el) => el.textContent.includes('+ New Time Scale'));
+    const addCard = qa(h.document, '.time-scale.time-scale-add-btn')
+      .find((el) => el.textContent.includes('+ New'));
     click(addCard);
     await h.settle();
     eq(qa(h.document, '.time-scale[data-scale-id]').length, 2);
@@ -8589,7 +8593,7 @@ test('ui / tasks', 'declining type change while creating removes the unsaved dra
   await withApp({ storage: seedLocal({}) }, async (h) => {
     const doc = h.document;
     h.controls.confirm = () => false;
-    click(qa(doc, '#task-list-container > .task').find((el) => el.textContent.includes('+ New Task')));
+    click(qa(doc, '.task-add-btn').find((el) => el.textContent.includes('+ New')));
     await h.settle(2);
     doc.getElementById('modal-taskName').value = 'Draft habit';
     toggleCheckbox(doc.getElementById('modal-isHabit'), true);
@@ -9095,7 +9099,7 @@ test('ui / focused view', 'deleting the focused task from its edit modal closes 
 
 __section('ui / time scales');
 
-test('ui / time scales', 'Show/Hide Details toggles the detail blocks and a progress block expands and collapses the scale group', async () => { await ensureThemeMods();
+test('ui / time scales', 'Show/Hide Details toggles the detail blocks and clicking a progress block leaves the hover-only rail scale unchanged', async () => { await ensureThemeMods();
   await withApp({ storage: seedLocal({ tasks: { t1: mkTask('t1', 'T', 1800, 3600) } }) }, async (h) => {
     const doc = h.document;
     await h.settle(3);
@@ -9126,15 +9130,16 @@ test('ui / time scales', 'Show/Hide Details toggles the detail blocks and a prog
     const ctx = await import(h.moduleUrl('src/ui/context.js'));
     const morph = await import(h.moduleUrl('src/progress-morph.js'));
     eq(tasksBlock.classList.contains('expanded'), false);
+    // Rail cards are HOVER-only: pressing a progress block must neither
+    // expand nor collapse the scale - only hovering the card does that
+    // (covered by the hover test right below).
     click(tasksBlock);
-    ok(tasksBlock.classList.contains('expanded'), 'clicked block expanded');
-    eq(tasksBlock.getAttribute('aria-expanded'), 'true');
-    ok(morph.expandedProgressGroups.has('time-scale:s1'), 'group key recorded as expanded');
-    eq(blocks().every((b) => b.classList.contains('expanded')), true, 'all blocks in the group expanded');
-    click(tasksBlock);
-    eq(tasksBlock.classList.contains('expanded'), false, 'second click collapses the group');
+    await h.advance(1000);
+    await h.settle(4);
+    eq(tasksBlock.classList.contains('expanded'), false, 'click does not expand the rail scale');
     eq(tasksBlock.getAttribute('aria-expanded'), 'false');
-    eq(morph.expandedProgressGroups.has('time-scale:s1'), false, 'group key removed');
+    eq(morph.expandedProgressGroups.has('time-scale:s1'), false, 'click does not record the group as expanded');
+    eq(blocks().every((b) => b.classList.contains('expanded')), false, 'no block expanded by the click');
     void ctx;
   });
 });
@@ -9148,15 +9153,17 @@ test('ui / time scales', 'hover expansion stays open while the pointer remains o
     const block = section.querySelector('.time-scale-progress-block');
     const compactRect = { left: 100, top: 50, width: 150, height: 54, right: 250, bottom: 104 };
     const expandedRect = { left: 20, top: 150, width: 400, height: 100, right: 420, bottom: 250 };
-    section.getBoundingClientRect = () =>
-      (section.classList.contains('hover-expanded') || block.classList.contains('expanded')) ? expandedRect : compactRect;
+    // In the rail the hover is bound to the whole time-scale card, so stub
+    // the card rect: compact while collapsed, shifted away once expanded.
+    card.getBoundingClientRect = () =>
+      block.classList.contains('expanded') ? expandedRect : compactRect;
 
-    fireEvent(section, 'pointerenter', { pointerType: 'mouse', clientX: 140, clientY: 70 });
+    fireEvent(card, 'pointerenter', { pointerType: 'mouse', clientX: 140, clientY: 70 });
     await h.advance(850);
     await h.settle(6);
     eq(block.classList.contains('expanded'), true, 'hover opens the indicators');
 
-    fireEvent(section, 'pointerleave', { pointerType: 'mouse', clientX: 140, clientY: 70 });
+    fireEvent(card, 'pointerleave', { pointerType: 'mouse', clientX: 140, clientY: 70 });
     await h.advance(450);
     await h.settle(6);
     eq(block.classList.contains('expanded'), true, 'stationary pointer retains hover after layout moves away');
@@ -9181,8 +9188,8 @@ test('ui / time scales', 'adding a scale while a task runs resets its baseline s
     const initialStartedAt = readV2Tasks(h).t1.startedAt;
     await h.advance(2000);
     await h.settle();
-    const addCard = qa(doc, '#time-scale-list-container > .time-scale')
-      .find((el) => el.textContent.includes('+ New Time Scale'));
+    const addCard = qa(doc, '.time-scale.time-scale-add-btn')
+      .find((el) => el.textContent.includes('+ New'));
     click(addCard);
     await h.settle();
     const afterAdd = readV2Tasks(h).t1;
